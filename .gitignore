@@ -13,33 +13,20 @@ secrets*.json
 cookie*.txt
 cookies*.json
 
-# --- 本地个人数据 / 记忆 ---
-data/private/
-data/personal/
-memory/*.local.*
-*.sqlite
-*.sqlite3
-*.db
-*.db-wal
-*.db-shm
-
-# --- Python ---
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-build/
-dist/
-*.egg-info/
+# --- 审查包与本地记忆：默认不进版本库 ---
+review_outbox/
+AgentMemory/
+*.zip
+*.manifest.json
 
 # --- Node ---
 node_modules/
-.pnpm-store/
-*.log
 npm-debug.log*
+*.log
+
+# --- Python（仅运行辅助脚本时产生）---
+__pycache__/
+.venv/
 
 # --- 编辑器 / 系统 ---
 .vscode/
@@ -48,8 +35,9 @@ npm-debug.log*
 Thumbs.db
 desktop.ini
 
-# --- 产物 / 临时 ---
+# --- 临时产物 ---
 out/
 tmp/
+.tmp*/
 *.tmp
 *.bak

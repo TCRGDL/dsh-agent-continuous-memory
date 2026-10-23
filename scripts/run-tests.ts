@@ -1,0 +1,16 @@
+/**
+ * Single-process test entry point.
+ *
+ * `node --test tests/` is the normal way to run this suite, but some restricted
+ * environments forbid the runner from spawning one child process per file
+ * (`spawn EPERM`). Importing the suites into one process runs exactly the same
+ * tests without spawning anything, so both environments can be verified.
+ *
+ * Usage: node scripts/run-tests.ts
+ */
+
+import '../tests/memory.test.ts';
+import '../tests/isolation.test.ts';
+import '../tests/indexer.test.ts';
+import '../tests/policy.test.ts';
+import '../tests/review-pack.test.ts';

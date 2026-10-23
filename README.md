@@ -1,0 +1,104 @@
+# Agent 个体连续性记忆系统（原型）
+
+让每个 Agent 保有自己的经历与关系历史：记忆默认留在**用户自己的磁盘**上，Agent 自己整理、按需回忆，分享与否由用户在边界内决定。
+
+本仓库对应分阶段计划书的**阶段 0 + 阶段 1 的最小切片**，还不是完整系统。计划书见 `Agent_个体连续性记忆系统_分阶段计划书_v0.3.md`。
+
+## 不是什么
+
+- 不是云服务：没有任何网络代码，不会自动上传。
+- 不是知识图谱：只有 Markdown 记忆卡 + 可重建的 JSON 索引。
+- 不绑定 DSH：`src/index.ts` 是唯一适配入口，`core/` 不知道自己运行在哪个宿主里。
+
+## 目录
+
+```text
+agent_individual_continuous_memory_system/
+├── src/
+│   ├── index.ts                 # 对外入口（唯一可以知道宿主存在的地方）
+│   ├── cli.ts                   # 命令行入口
+│   ├── core/
+│   │   ├── memory-service.ts    # 记忆增删查改 + 对外发闸门
+│   │   ├── memory-types.ts      # 数据类型
+│   │   ├── access-policy.ts     # agent 身份校验、路径包含、授权开关
+│   │   ├── paths.ts             # 记忆根与各目录的唯一定义处
+│   │   ├── hash.ts
+│   │   └── errors.ts
+│   ├── storage/
+│   │   ├── local-store.ts       # 单 agent 的本地文件读写
+│   │   └── frontmatter.ts       # front matter 序列化/解析
+│   ├── indexing/
+│   │   └── indexer.ts           # 可重建索引 + 关键词检索
+│   └── review/
+│       ├── review-pack.ts       # 本地审查包生成器
+│       └── zip.ts               # 无依赖 ZIP 写入/回读
+├── tests/                       # node:test
+├── scripts/run-tests.ts         # 单进程测试入口（受限环境兜底）
+└── docs/
+```
+
+依赖：Node ≥ 24（原生 TypeScript 类型擦除），**零第三方运行时依赖**。
+
+## 记忆放在哪里
+
+默认 `~/AgentMemory`，可用环境变量 `AGENT_MEMORY_ROOT` 覆盖：
+
+```text
+<root>/
+├── policy/policy.json            # 用户授权开关
+└── agents/<agent_id>/
+    ├── memories/mem-YYYYMMDD-HHMMSS-xxxx.md
+    └── index.json                # 派生物，删掉会自动重建
+```
+
+规则：**记忆根必须在代码目录之外**。打包器会拒绝"记忆根位于项目内部"的情况，因为一次 `git clean` 或重装插件不该带走多年的记忆。
+
+## 用法
+
+```bash
+node src/cli.ts init    --agent agent_a
+node src/cli.ts write   --agent agent_a --kind lesson --title "标题" --source conv-1 --body "正文"
+node src/cli.ts list    --agent agent_a
+node src/cli.ts search  --agent agent_a --query 关键词
+node src/cli.ts read    --agent agent_a --id mem-20261023-124121-f80a
+node src/cli.ts reindex --agent agent_a
+node src/cli.ts policy  --set allowCloudContext=true
+```
+
+## 权限开关
+
+`policy/policy.json`，四个开关**默认全为 false**：
+
+| 开关 | 含义 |
+| --- | --- |
+| `allowCloudContext` | 允许把记忆正文放进远程模型上下文 |
+| `allowCrossAgentShare` | 允许把经验卡分享给其他 Agent |
+| `allowRawConversationEgress` | 允许原始私人对话外发 |
+| `allowForwardShared` | 允许接收方转发共享卡 |
+
+`MemoryService.contextForModel()` 在开关关闭时直接抛 `PolicyError`，而不是"安静地不发送"。
+
+## 测试
+
+```bash
+node --test tests/            # 常规
+node scripts/run-tests.ts     # 单进程兜底：某些受限环境下 --test 无法 spawn 子进程
+```
+
+当前 31 个测试，覆盖：写入/读取/删除、跨 Agent 隔离（含路径穿越与伪造归属）、索引重建与失效检测、授权闸门、审查包白名单与敏感扫描。
+
+## 审查包
+
+```bash
+node src/cli.ts pack --project . --out ../review_outbox \
+  --include src,tests,package.json --review docs/REVIEW_TEMPLATE.md \
+  --test-results ../../test-output.txt
+```
+
+生成 `review_package_YYYYMMDD_NNN.zip` + 旁车 `.manifest.json`。打包器只写本地文件，**不联网**；详见 `docs/REVIEW_PACKAGE.md`。
+
+## 当前边界
+
+已实现：单 Agent Markdown 记忆、可重建索引、关键词检索、跨 Agent 隔离、四类授权开关、本地审查包。
+
+未实现（不在本切片内）：自动整理与摘要、时间/未来记忆、跨 Agent 分享卡、向量检索、DSH 插件挂载、备份导出。

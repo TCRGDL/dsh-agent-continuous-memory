@@ -1,0 +1,101 @@
+/**
+ * Derived, rebuildable index.
+ *
+ * Never a source of truth: it is produced by scanning the Markdown files and it
+ * records each file's sha256 so staleness is detectable. Deleting `index.json`
+ * is always safe.
+ */
+
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { relative } from 'node:path';
+import { agentIndexPath } from '../core/paths.ts';
+import { hashFile } from '../core/hash.ts';
+import type { IndexEntry, MemoryIndex } from '../core/memory-types.ts';
+import type { LocalMemoryStore } from '../storage/local-store.ts';
+
+function toIndexPath(store: LocalMemoryStore, filePath: string): string {
+  return relative(store.root, filePath).replace(/\\/g, '/');
+}
+
+/** Scan every memory file and rewrite `index.json` atomically. */
+export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
+  const entries: IndexEntry[] = store.list().map((record) => ({
+    id: record.meta.id,
+    kind: record.meta.kind,
+    title: record.meta.title,
+    sourceId: record.meta.sourceId,
+    eventTime: record.meta.eventTime,
+    recordedAt: record.meta.recordedAt,
+    sha256: hashFile(record.filePath),
+    path: toIndexPath(store, record.filePath),
+  }));
+
+  const index: MemoryIndex = {
+    version: 1,
+    agentId: store.agentId,
+    generatedAt: new Date().toISOString(),
+    entries,
+  };
+
+  const target = agentIndexPath(store.root, store.agentId);
+  const temp = `${target}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8' });
+  renameSync(temp, target);
+  return index;
+}
+
+export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
+  const file = agentIndexPath(store.root, store.agentId);
+  if (!existsSync(file)) return null;
+  const raw: unknown = JSON.parse(readFileSync(file, { encoding: 'utf8' }));
+  if (typeof raw !== 'object' || raw === null) return null;
+  const index = raw as MemoryIndex;
+  if (index.version !== 1 || index.agentId !== store.agentId || !Array.isArray(index.entries)) {
+    return null;
+  }
+  return index;
+}
+
+/**
+ * An index is fresh when it covers exactly the files on disk and every recorded
+ * hash still matches. Any add, edit, delete or manual tamper makes it stale.
+ */
+export function indexIsFresh(store: LocalMemoryStore, index: MemoryIndex): boolean {
+  const records = store.list();
+  if (records.length !== index.entries.length) return false;
+  const byId = new Map(index.entries.map((entry) => [entry.id, entry]));
+  return records.every((record) => {
+    const entry = byId.get(record.meta.id);
+    if (!entry) return false;
+    return entry.sha256 === hashFile(record.filePath);
+  });
+}
+
+/** Load a fresh index, or rebuild one. */
+export function ensureIndex(store: LocalMemoryStore): MemoryIndex {
+  const existing = loadIndex(store);
+  if (existing && indexIsFresh(store, existing)) return existing;
+  return rebuildIndex(store);
+}
+
+/**
+ * Keyword search over the index. Deliberately dumb: case-insensitive substring
+ * over title/source/kind. Semantic recall is out of scope until real misses show up.
+ */
+export function searchIndex(index: MemoryIndex, query: string): IndexEntry[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return [];
+  return index.entries.filter((entry) =>
+    [entry.title, entry.sourceId, entry.kind].join(' ').toLowerCase().includes(needle),
+  );
+}
+
+export function summarizeIndex(index: MemoryIndex): string {
+  const byKind = new Map<string, number>();
+  for (const entry of index.entries) {
+    byKind.set(entry.kind, (byKind.get(entry.kind) ?? 0) + 1);
+  }
+  const parts = [...byKind.entries()].sort().map(([kind, count]) => `${kind}=${count}`);
+  const suffix = parts.length ? ` (${parts.join(', ')})` : '';
+  return `agent=${index.agentId} entries=${index.entries.length}${suffix}`;
+}

@@ -1,0 +1,66 @@
+/**
+ * Public entry point — the only file that may know about the host runtime.
+ *
+ * Everything below this layer (core, storage, indexing, review) is plain Node
+ * with no host imports. When the DSH plugin interface changes, the adapter here
+ * is what gets rewritten; the memory logic does not move.
+ *
+ * Deliberately no `@deepseek-ai/*` import: this package must stay usable from a
+ * plain Node process (tests, CLI, a future desktop shell) and reviewable by a
+ * model that has never seen DSH.
+ */
+
+export { MemoryService, timestampPrefix } from './core/memory-service.ts';
+export type { MemoryServiceOptions } from './core/memory-service.ts';
+
+export {
+  assertAgentId,
+  assertMemoryId,
+  defaultPolicy,
+  isInside,
+  loadPolicy,
+  requireCloudContext,
+  requireCrossAgentShare,
+  requireRawConversationEgress,
+  savePolicy,
+  setPolicyFlag,
+} from './core/access-policy.ts';
+
+export {
+  agentDir,
+  agentMemoriesDir,
+  defaultMemoryRoot,
+  memoryFilePath,
+  resolveMemoryRoot,
+} from './core/paths.ts';
+
+export { LocalMemoryStore } from './storage/local-store.ts';
+export { ensureIndex, indexIsFresh, loadIndex, rebuildIndex, searchIndex, summarizeIndex } from './indexing/indexer.ts';
+export { buildReviewPack, exclusionReason, scanText } from './review/review-pack.ts';
+
+export {
+  AppError,
+  NotFoundError,
+  PolicyError,
+  SecurityError,
+  ValidationError,
+} from './core/errors.ts';
+
+export type {
+  CreateMemoryInput,
+  IndexEntry,
+  MemoryIndex,
+  MemoryKind,
+  MemoryMeta,
+  MemoryRecord,
+  Policy,
+  PolicyKey,
+} from './core/memory-types.ts';
+
+import { MemoryService } from './core/memory-service.ts';
+import type { MemoryServiceOptions } from './core/memory-service.ts';
+
+/** Convenience factory used by hosts; identical to `new MemoryService(options)`. */
+export function createMemoryService(options: MemoryServiceOptions): MemoryService {
+  return new MemoryService(options);
+}

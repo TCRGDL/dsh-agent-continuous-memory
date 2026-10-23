@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+/**
+ * Small CLI over the library. Dependency-free and boring on purpose: every
+ * command maps to one service call, so tests and humans exercise the same code.
+ */
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { MemoryService } from './core/memory-service.ts';
+import { ensureIndex, rebuildIndex, searchIndex, summarizeIndex } from './indexing/indexer.ts';
+import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
+import { buildReviewPack } from './review/review-pack.ts';
+import { ValidationError } from './core/errors.ts';
+import type { PolicyKey } from './core/memory-types.ts';
+
+interface Args {
+  [key: string]: string | boolean | undefined;
+}
+
+const BOOLEAN_FLAGS = new Set(['json', 'allow-sensitive', 'help']);
+
+function parseArgs(argv: readonly string[]): { command: string; args: Args } {
+  const [command = '', ...rest] = argv;
+  const args: Args = {};
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i]!;
+    if (!token.startsWith('--')) throw new ValidationError(`unexpected argument: ${token}`);
+    const name = token.slice(2);
+    if (BOOLEAN_FLAGS.has(name)) {
+      args[name] = true;
+      continue;
+    }
+    const value = rest[i + 1];
+    if (value === undefined || value.startsWith('--')) {
+      throw new ValidationError(`flag --${name} needs a value`);
+    }
+    args[name] = value;
+    i += 1;
+  }
+  return { command, args };
+}
+
+function required(args: Args, name: string): string {
+  const value = args[name];
+  if (typeof value !== 'string' || value === '') {
+    throw new ValidationError(`missing required flag --${name}`);
+  }
+  return value;
+}
+
+function optional(args: Args, name: string): string | undefined {
+  const value = args[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function serviceFrom(args: Args): MemoryService {
+  return new MemoryService({ root: optional(args, 'root'), agentId: required(args, 'agent') });
+}
+
+function main(argv: readonly string[]): number {
+  const { command, args } = parseArgs(argv);
+
+  switch (command) {
+    case 'init': {
+      const service = serviceFrom(args);
+      service.init();
+      console.log(`initialised agent ${service.agentId} at ${service.store.memoriesDir}`);
+      return 0;
+    }
+
+    case 'write': {
+      const service = serviceFrom(args);
+      const bodyFile = optional(args, 'body-file');
+      const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : optional(args, 'body');
+      if (!body) throw new ValidationError('provide --body or --body-file');
+      const record = service.create({
+        kind: required(args, 'kind') as never,
+        title: required(args, 'title'),
+        sourceId: required(args, 'source'),
+        body,
+        eventTime: optional(args, 'event-time') ?? null,
+        tags: optional(args, 'tags')?.split(',').map((tag) => tag.trim()).filter(Boolean) ?? [],
+      });
+      console.log(record.meta.id);
+      return 0;
+    }
+
+    case 'read': {
+      const service = serviceFrom(args);
+      const record = service.read(required(args, 'id'));
+      if (args['json']) {
+        console.log(JSON.stringify(record.meta, null, 2));
+      } else {
+        console.log(`# ${record.meta.title}\n`);
+        console.log(record.body);
+      }
+      return 0;
+    }
+
+    case 'list': {
+      const service = serviceFrom(args);
+      const records = service.list();
+      if (args['json']) {
+        console.log(JSON.stringify(records.map((record) => record.meta), null, 2));
+      } else if (records.length === 0) {
+        console.log('(no memories)');
+      } else {
+        for (const record of records) {
+          console.log(`${record.meta.id}\t${record.meta.kind}\t${record.meta.title}`);
+        }
+      }
+      return 0;
+    }
+
+    case 'delete': {
+      const service = serviceFrom(args);
+      const id = required(args, 'id');
+      service.remove(id);
+      console.log(`deleted ${id}`);
+      return 0;
+    }
+
+    case 'reindex': {
+      const service = serviceFrom(args);
+      console.log(summarizeIndex(rebuildIndex(service.store)));
+      return 0;
+    }
+
+    case 'search': {
+      const service = serviceFrom(args);
+      const hits = searchIndex(ensureIndex(service.store), required(args, 'query'));
+      for (const hit of hits) console.log(`${hit.id}\t${hit.kind}\t${hit.title}`);
+      if (hits.length === 0) console.log('(no matches)');
+      return 0;
+    }
+
+    case 'policy': {
+      const root = optional(args, 'root');
+      const set = optional(args, 'set');
+      if (set) {
+        const [key, raw] = set.split('=');
+        if (!key || (raw !== 'true' && raw !== 'false')) {
+          throw new ValidationError('--set expects key=true|false');
+        }
+        console.log(JSON.stringify(setPolicyFlag(root, key as PolicyKey, raw === 'true'), null, 2));
+      } else {
+        console.log(JSON.stringify(loadPolicy(root), null, 2));
+      }
+      return 0;
+    }
+
+    case 'pack': {
+      const include = required(args, 'include')
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const resultsFile = optional(args, 'test-results');
+      const result = buildReviewPack({
+        projectRoot: required(args, 'project'),
+        outputDir: required(args, 'out'),
+        include,
+        reviewMarkdown: readFileSync(resolve(required(args, 'review')), 'utf8'),
+        testResults: resultsFile ? readFileSync(resolve(resultsFile), 'utf8') : undefined,
+        memoryRoot: optional(args, 'memory-root'),
+        allowSensitive: args['allow-sensitive'] === true,
+      });
+      console.log(`zip:      ${result.zipPath}`);
+      console.log(`manifest: ${result.sidecarPath}`);
+      console.log(`files:    ${result.files.length} (${result.totalBytes} bytes)`);
+      console.log(`entries:  ${result.zipEntries.length}`);
+      return 0;
+    }
+
+    default:
+      console.log(
+        [
+          'usage: node src/cli.ts <command> [flags]',
+          '',
+          '  init     --root <dir> --agent <id>',
+          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> (--body <b> | --body-file <f>)',
+          '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
+          '  list     --root <dir> --agent <id> [--json]',
+          '  delete   --root <dir> --agent <id> --id <memory-id>',
+          '  reindex  --root <dir> --agent <id>',
+          '  search   --root <dir> --agent <id> --query <text>',
+          '  policy   --root <dir> [--set key=true|false]',
+          '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-sensitive]',
+        ].join('\n'),
+      );
+      return command === '' || command === 'help' ? 0 : 2;
+  }
+}
+
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'ERROR';
+  console.error(`[${code}] ${message}`);
+  process.exitCode = 1;
+}
