@@ -15,6 +15,7 @@ cookies*.json
 
 # --- 审查包与本地记忆：默认不进版本库 ---
 review_outbox/
+.artifacts/
 AgentMemory/
 *.zip
 *.manifest.json

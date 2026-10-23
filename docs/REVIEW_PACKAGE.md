@@ -16,10 +16,10 @@
 ```bash
 node src/cli.ts pack \
   --project . \
-  --out ../review_outbox \
+  --out review_outbox \
   --include src,tests,package.json \
   --review docs/REVIEW_TEMPLATE.md \
-  --test-results ../test-output.txt
+  --test-results .artifacts/test-output.txt
 ```
 
 输出：

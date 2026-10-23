@@ -64,7 +64,7 @@ export const EXCLUDE_RULES: readonly ExcludeRule[] = [
   { reason: 'memory directory', pattern: /(^|\/)AgentMemory(\/|$)/ },
   { reason: 'private directory', pattern: /(^|\/)(private|secrets)(\/|$)/i },
   { reason: 'credential-like name', pattern: /(^|\/)[^/]*(token|credential|passwd|password|cookie)[^/]*$/i },
-  { reason: 'review output', pattern: /(^|\/)review_outbox(\/|$)/ },
+  { reason: 'review output', pattern: /(^|\/)(review_outbox|\.artifacts)(\/|$)/ },
   { reason: 'archive', pattern: /\.zip$/i },
 ];
 

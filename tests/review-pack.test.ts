@@ -166,6 +166,8 @@ describe('review packer', () => {
     assert.equal(exclusionReason('src/.env'), 'env file');
     assert.equal(exclusionReason('AgentMemory/agents/a/memories/m.md'), 'memory directory');
     assert.equal(exclusionReason('node_modules/x/index.js'), 'dependencies');
+    assert.equal(exclusionReason('review_outbox/review_package_1.zip'), 'review output');
+    assert.equal(exclusionReason('.artifacts/test-output.txt'), 'review output');
     assert.equal(exclusionReason('src/store.ts'), null);
 
     assert.deepEqual(scanText('nothing here'), []);

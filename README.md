@@ -112,9 +112,9 @@ node scripts/run-tests.ts     # 单进程兜底：某些受限环境下 --test �
 ## 审查包
 
 ```bash
-node src/cli.ts pack --project . --out ../review_outbox \
+node src/cli.ts pack --project . --out review_outbox \
   --include src,tests,package.json --review docs/REVIEW_TEMPLATE.md \
-  --test-results ../../test-output.txt
+  --test-results .artifacts/test-output.txt
 ```
 
 生成 `review_package_YYYYMMDD_NNN.zip` + 旁车 `.manifest.json`。打包器只写本地文件，**不联网**；详见 `docs/REVIEW_PACKAGE.md`。
