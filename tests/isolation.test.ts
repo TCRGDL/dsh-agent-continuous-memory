@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { isInside, setPolicyFlag } from '../src/core/access-policy.ts';
-import { agentMemoriesDir, memoryFilePath } from '../src/core/paths.ts';
+import { agentDir, agentMemoriesDir, memoryFilePath } from '../src/core/paths.ts';
 import { rebuildIndex } from '../src/indexing/indexer.ts';
 
 const roots: string[] = [];
@@ -56,9 +65,9 @@ describe('agent isolation', () => {
     const stolen = readFileSync(card.filePath, 'utf8');
 
     b.init();
-    writeFileSync(memoryFilePath(root, 'agent_b', 'mem-20260101-000000-ffff'), stolen, 'utf8');
+    writeFileSync(memoryFilePath(root, 'agent_b', 'mem-20260101-000000-ffff00'), stolen, 'utf8');
 
-    assert.throws(() => b.read('mem-20260101-000000-ffff'), { name: 'SecurityError' });
+    assert.throws(() => b.read('mem-20260101-000000-ffff00'), { name: 'SecurityError' });
   });
 
   test('each agent resolves to its own directory, and paths stay inside it', () => {
@@ -70,7 +79,52 @@ describe('agent isolation', () => {
     assert.ok(!isInside(join(root, 'agents', 'agent_a'), bDir));
 
     mkdirSync(aDir, { recursive: true });
-    assert.ok(isInside(aDir, memoryFilePath(root, 'agent_a', 'mem-20260101-000000-aaaa')));
+    assert.ok(isInside(aDir, memoryFilePath(root, 'agent_a', 'mem-20260101-000000-aaaa00')));
+  });
+
+  test('a linked agent directory is refused instead of crossing into another agent', (t) => {
+    const root = tempRoot();
+    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const card = b.create({ kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
+
+    rmSync(agentDir(root, 'agent_a'), { recursive: true, force: true });
+    try {
+      symlinkSync(
+        agentDir(root, 'agent_b'),
+        agentDir(root, 'agent_a'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+    } catch {
+      return t.skip('cannot create directory links here');
+    }
+
+    const a = new MemoryService({ root, agentId: 'agent_a' });
+    assert.throws(() => a.remove(card.meta.id), { name: 'SecurityError' });
+    assert.throws(() => a.list(), { name: 'SecurityError' });
+    assert.throws(() => a.create({ kind: 'fact', title: 'x', sourceId: 'c', body: 'y' }), {
+      name: 'SecurityError',
+    });
+
+    assert.equal(existsSync(card.filePath), true, 'B memory must survive');
+    assert.equal(b.list().length, 1);
+  });
+
+  test('a foreign file hard-linked into the agent directory is refused', (t) => {
+    const root = tempRoot();
+    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const card = b.create({ kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
+    const a = new MemoryService({ root, agentId: 'agent_a' });
+    a.init();
+
+    const planted = memoryFilePath(root, 'agent_a', 'mem-20260101-000000-aaaa00');
+    try {
+      linkSync(card.filePath, planted);
+    } catch {
+      return t.skip('cannot create hard links here');
+    }
+
+    assert.throws(() => a.read('mem-20260101-000000-aaaa00'), { name: 'SecurityError' });
+    assert.equal(a.list().length, 0, 'a foreign file must not appear in A list');
   });
 
   test('cross-agent sharing stays closed until the user enables it', () => {
@@ -87,7 +141,7 @@ describe('agent isolation', () => {
     const a = new MemoryService({ root, agentId: 'agent_a' });
     const card = a.create({ kind: 'fact', title: 'real', sourceId: 'c', body: 'x' });
 
-    const renamed = 'mem-20260101-000000-beef';
+    const renamed = 'mem-20260101-000000-beef00';
     writeFileSync(memoryFilePath(root, 'agent_a', renamed), readFileSync(card.filePath, 'utf8'), 'utf8');
 
     const scan = a.store.scan();

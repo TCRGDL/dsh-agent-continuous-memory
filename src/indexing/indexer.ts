@@ -6,9 +6,10 @@
  * is always safe.
  */
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 import { agentIndexPath } from '../core/paths.ts';
+import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import { hashFile } from '../core/hash.ts';
 import type { IndexEntry, MemoryIndex } from '../core/memory-types.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
@@ -37,10 +38,8 @@ export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
     entries,
   };
 
-  const target = agentIndexPath(store.root, store.agentId);
-  const temp = `${target}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(index, null, 2)}\n`, { encoding: 'utf8' });
-  renameSync(temp, target);
+  const dir = store.agentDirPath();
+  writeFileAtomic(dir, 'index.json', `${JSON.stringify(index, null, 2)}\n`);
   return index;
 }
 
@@ -50,7 +49,7 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
 
   // Read errors (EACCES, EBUSY) must stay visible: they are an environment
   // problem, not a stale cache. Only malformed content is treated as stale.
-  const text = readFileSync(file, { encoding: 'utf8' });
+  const text = readFileVerified(file, 'index file').toString('utf8');
 
   let raw: unknown;
   try {
@@ -77,17 +76,27 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
 }
 
 /**
- * An index is fresh when it covers exactly the files on disk and every recorded
- * hash still matches. Any add, edit, delete or manual tamper makes it stale.
+ * An index is fresh only when it agrees with the files on disk **in every field
+ * it caches**. Checking just the body hash would let a hand-edited `title` or
+ * `kind` survive as "fresh" and be served by search.
  */
 export function indexIsFresh(store: LocalMemoryStore, index: MemoryIndex): boolean {
-  const records = store.list();
+  const records = store.scan().records;
   if (records.length !== index.entries.length) return false;
   const byId = new Map(index.entries.map((entry) => [entry.id, entry]));
+
   return records.every((record) => {
     const entry = byId.get(record.meta.id);
     if (!entry) return false;
-    return entry.sha256 === hashFile(record.filePath);
+    return (
+      entry.sha256 === hashFile(record.filePath) &&
+      entry.title === record.meta.title &&
+      entry.kind === record.meta.kind &&
+      entry.sourceId === record.meta.sourceId &&
+      entry.eventTime === record.meta.eventTime &&
+      entry.recordedAt === record.meta.recordedAt &&
+      entry.path === toIndexPath(store, record.filePath)
+    );
   });
 }
 

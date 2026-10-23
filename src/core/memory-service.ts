@@ -109,29 +109,38 @@ export class MemoryService {
     }
 
     const now = input.recordedAt ?? new Date();
-    let id = '';
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const suffix = randomBytes(2).toString('hex').slice(0, 4);
-      id = `mem-${timestampPrefix(now)}-${suffix}`;
-      if (!this.store.exists(id)) break;
-      if (attempt === 4) throw new ValidationError('could not allocate a unique memory id');
+    const contentClass = input.contentClass ?? 'distilled';
+    if (contentClass !== 'distilled' && contentClass !== 'raw') {
+      throw new ValidationError(`unknown content class: ${JSON.stringify(contentClass)}`);
     }
 
-    const meta = {
-      id,
-      agentId: this.agentId,
-      kind: input.kind as MemoryKind,
-      title,
-      sourceId,
-      eventTime,
-      recordedAt: now.toISOString(),
-      tags,
-      containsRawConversation: input.rawConversation === true,
-    };
+    let record: MemoryRecord | null = null;
+    for (let attempt = 0; attempt < 8 && record === null; attempt += 1) {
+      const suffix = randomBytes(3).toString('hex').slice(0, 6);
+      const id = `mem-${timestampPrefix(now)}-${suffix}`;
+      const meta = {
+        id,
+        agentId: this.agentId,
+        kind: input.kind as MemoryKind,
+        title,
+        sourceId,
+        eventTime,
+        recordedAt: now.toISOString(),
+        tags,
+        containsRawConversation: contentClass === 'raw',
+      };
+      try {
+        const filePath = this.store.write(meta, body);
+        record = { meta, body, filePath };
+      } catch (error) {
+        // A collision is a retry, not an error: ids are exclusive-created.
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    }
+    if (record === null) throw new ValidationError('could not allocate a unique memory id');
 
-    const filePath = this.store.write(meta, body);
     rebuildIndex(this.store);
-    return { meta, body, filePath };
+    return record;
   }
 
   read(memoryId: string): MemoryRecord {

@@ -75,6 +75,8 @@ agent_individual_continuous_memory_system/
 
 规则：**记忆根必须在代码目录之外**。打包器会拒绝"记忆根位于项目内部"的情况，因为一次 `git clean` 或重装插件不该带走多年的记忆。
 
+存储层同样不信任文件系统：`agents/<id>`、`memories` 各级目录每次读写前都会被逐级核验，链接、junction、别名路径一律拒绝；记忆文件用 `O_EXCL` 创建；索引通过随机临时文件 + 原子替换写入；删除前先读回并校验归属。这样即使有人把 A 的目录替换成指向 B 的链接，A 也无法读、写或删 B 的记忆。
+
 本机当前布局：
 
 ```text
@@ -86,13 +88,21 @@ H:\workwork\AgentMemory\                                  # 记忆数据（AGENT
 
 ```bash
 node src/cli.ts init    --agent agent_a
-node src/cli.ts write   --agent agent_a --kind lesson --title "标题" --source conv-1 --body "正文"
+node src/cli.ts write   --agent agent_a --kind lesson --title "标题" --source conv-1 \
+                        --content-class distilled --body "正文"
 node src/cli.ts list    --agent agent_a
 node src/cli.ts search  --agent agent_a --query 关键词
-node src/cli.ts read    --agent agent_a --id mem-20261023-124121-f80a
+node src/cli.ts read    --agent agent_a --id mem-20261023-124121-f80a00
 node src/cli.ts reindex --agent agent_a
 node src/cli.ts policy  --set allowCloudContext=true
 ```
+
+`--content-class` 决定正文性质：
+
+- `distilled`：Agent 自己整理的摘要，受一般云端开关约束。
+- `raw`：逐字对话，另需 `allowRawConversationEgress`。
+
+不写这个参数时**默认按 `raw` 处理并打印警告**——宁可多要一次授权，也不让一段直接粘进来的对话被当成摘要放行。
 
 ## 权限开关
 
@@ -116,7 +126,7 @@ node --test tests/            # 常规
 node scripts/run-tests.ts     # 单进程兜底：某些受限环境下 --test 无法 spawn 子进程
 ```
 
-当前 45 个测试（本机 44 通过、1 跳过），覆盖：写入/读取/删除、跨 Agent 隔离（含路径穿越与伪造归属）、索引重建与损坏恢复、授权闸门与撤销即时生效、审查包白名单/符号链接拒绝/敏感扫描/回读校验。
+当前 53 个测试（本机 52 通过、1 跳过），覆盖：写入/读取/删除、跨 Agent 隔离（含目录与文件链接、伪造归属）、索引重建/损坏恢复/元数据篡改检测、授权闸门与撤销即时生效、审查包白名单/链接拒绝/排他输出/敏感扫描/回读校验。
 
 跳过项是"文件符号链接"用例：Windows 下创建文件符号链接需要管理员权限，目录联接（junction）不需要，所以目录穿越的回归测试是实跑的。Linux 上该项会正常执行。
 
@@ -144,6 +154,10 @@ node src/cli.ts pack --project . --out review_outbox \
 
 - 记忆是**明文 Markdown**，没有静态加密。依赖设备账号与磁盘保护，以及你自己的备份。
 - 敏感扫描是正则，只能发现"长得像密钥"的东西。自然语言里的隐私它看不见，外发前必须人工看清单。
+- **不防御拥有同等文件系统权限的任意代码**：这套隔离是路径与 API 层面的，不是操作系统沙箱。用户把 A 的内容粘进 B 的卡片，也不会被自动识别。
+- 别名路径（NTFS 8.3 短名、`subst`、UNC、卷挂载点）没有逐一枚举；`realpath` 与链接计数是纵深防御，不是形式化证明。
+- TOCTOU 窗口已用"打开句柄 + fstat 复核 + 从同一句柄读取"收紧，但仍不是在内核层面原子化。
+- 硬链接检查会误伤合法的多链接文件（构建产物、部分包管理器布局）。
 - 检索是逐文件匹配正文（O(n)），个人规模够用，规模变大再换。
 - 共享只有权限开关占位，尚未实现逐条分享、来源标记与转发规则。
 

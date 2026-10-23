@@ -44,7 +44,8 @@ MANIFEST.json        # 每个文件的字节数、sha256、扫描状态
 4. **排除规则**：`.env`、`*.pem/key`、`.git`、`node_modules`、`memories/`、`AgentMemory/`、`review_outbox/`、`.artifacts/` 等命中即报错（显式指定也报错，不能靠 `allowSensitive` 绕过）。
 5. **敏感扫描**：API key、GitHub token、AWS key、私钥块、`key = "..."`、Cookie 头。**`REVIEW.md` 与 `test_results.txt` 一起扫**，任一处命中默认中止，不生成 ZIP。
 6. **体积上限**：单文件 2 MB、总计 20 MB、审查说明 64 KB、测试日志 256 KB。
-7. **写入后复核**：重新打开 ZIP 读中央目录，逐条核对文件名与预期一致，并确认没有排除项漏进去。
+7. **输出安全**：创建输出目录前先解析最近的已存在祖先，拒绝经过链接或别名的路径；ZIP 与旁车清单都用排他创建（`O_EXCL`），已存在就换下一个序号，绝不覆盖；旁车写不出来时删除刚生成的 ZIP，不留半成品。
+8. **写入后复核**：重新打开 ZIP 读中央目录，逐条核对文件名与预期一致，并确认没有排除项漏进去。
 
 清单里不写本机绝对路径：只有 `memory_root_excluded: true` 这类状态，避免把用户名和目录布局随包外发。
 

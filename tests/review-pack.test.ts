@@ -289,6 +289,58 @@ describe('review packer', () => {
     );
   });
 
+  test('refuses an output path that passes through a link into the memory root', (t) => {
+    const { project, memory } = workspace();
+    const link = join(project, 'link');
+    if (!linkDir(memory, link)) return t.skip('cannot create directory links here');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: join(link, 'nested', 'out'),
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: 'x',
+        }),
+      { name: 'SecurityError' },
+    );
+
+    assert.equal(
+      existsSync(join(memory, 'nested')),
+      false,
+      'no directory may be created inside the memory root',
+    );
+  });
+
+  test('never overwrites a planted sidecar manifest', (t) => {
+    const { base, project, memory, out } = workspace();
+    const now = new Date(2026, 9, 23, 12, 0, 0);
+    const stamp = '20261023';
+    mkdirSync(out, { recursive: true });
+
+    const victim = join(base, 'victim.json');
+    writeFileSync(victim, 'ORIGINAL', 'utf8');
+    const planted = join(out, `review_package_${stamp}_001.manifest.json`);
+    try {
+      linkSync(victim, planted);
+    } catch {
+      return t.skip('cannot create hard links here');
+    }
+
+    const result = buildReviewPack({
+      projectRoot: project,
+      outputDir: out,
+      memoryRoot: memory,
+      include: ['src/store.ts'],
+      reviewMarkdown: 'x',
+      now,
+    });
+
+    assert.equal(readFileSync(victim, 'utf8'), 'ORIGINAL');
+    assert.match(result.zipPath, /_002\.zip$/);
+  });
+
   test('refuses an output directory that is a link into the memory root', (t) => {
     const { base, project, memory } = workspace();
     const linkedOut = join(base, 'linked_out');

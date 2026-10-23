@@ -51,8 +51,13 @@ export interface CreateMemoryInput {
   sourceId: string;
   eventTime?: string | null;
   tags?: string[];
-  /** Marks the body as verbatim conversation; gates egress separately. */
-  rawConversation?: boolean;
+  /**
+   * What the body is. `raw` means verbatim conversation and is gated by its own
+   * egress switch; `distilled` means a summary the agent wrote itself.
+   * Omitting it defaults to `distilled` — callers that accept arbitrary text
+   * (the CLI) must ask the user instead of guessing.
+   */
+  contentClass?: 'distilled' | 'raw';
   /** Test hook: pin the timestamp instead of using `new Date()`. */
   recordedAt?: Date;
 }

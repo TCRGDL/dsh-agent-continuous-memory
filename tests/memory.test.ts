@@ -149,7 +149,7 @@ describe('MemoryService', () => {
       title: '用户原话',
       sourceId: 'conv-raw',
       body: '这里放的是逐字对话',
-      rawConversation: true,
+      contentClass: 'raw',
     });
 
     setPolicyFlag(root, 'allowCloudContext', true);

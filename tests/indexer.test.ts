@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
@@ -12,7 +20,7 @@ import {
   searchIndex,
   summarizeIndex,
 } from '../src/indexing/indexer.ts';
-import { agentIndexPath } from '../src/core/paths.ts';
+import { agentDir, agentIndexPath } from '../src/core/paths.ts';
 
 const roots: string[] = [];
 
@@ -84,6 +92,60 @@ describe('index', () => {
     assert.equal(searchIndex(index, 'lesson').length, 1);
     assert.equal(searchIndex(index, '   ').length, 0);
     assert.match(summarizeIndex(index), /entries=2/);
+  });
+
+  test('a planted index.json.tmp link is never written through', (t) => {
+    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    const dir = agentDir(service.root, 'agent_a');
+    const victim = join(service.root, 'victim.txt');
+    writeFileSync(victim, 'ORIGINAL', 'utf8');
+
+    try {
+      linkSync(victim, join(dir, 'index.json.tmp'));
+    } catch {
+      return t.skip('cannot create hard links here');
+    }
+
+    rebuildIndex(service.store);
+    assert.equal(readFileSync(victim, 'utf8'), 'ORIGINAL');
+  });
+
+  test('a linked index.json is replaced rather than written through', (t) => {
+    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    const indexPath = agentIndexPath(service.root, 'agent_a');
+    const victim = join(service.root, 'victim.txt');
+    writeFileSync(victim, 'ORIGINAL', 'utf8');
+
+    rmSync(indexPath);
+    try {
+      linkSync(victim, indexPath);
+    } catch {
+      return t.skip('cannot create hard links here');
+    }
+
+    const index = rebuildIndex(service.store);
+    assert.equal(index.entries.length, 1);
+    assert.equal(readFileSync(victim, 'utf8'), 'ORIGINAL');
+    assert.equal(lstatSync(indexPath).isSymbolicLink(), false);
+  });
+
+  test('hand-edited index metadata is detected as stale even when the hash matches', () => {
+    service.create({ kind: 'fact', title: 'REAL TITLE', sourceId: 'c', body: 'x' });
+    rebuildIndex(service.store);
+    const file = agentIndexPath(service.root, 'agent_a');
+
+    const forged = JSON.parse(readFileSync(file, 'utf8'));
+    forged.entries[0].title = 'FORGED TITLE';
+    forged.entries[0].kind = 'error';
+    writeFileSync(file, JSON.stringify(forged), 'utf8');
+
+    const loaded = loadIndex(service.store);
+    assert.ok(loaded);
+    assert.equal(indexIsFresh(service.store, loaded), false);
+
+    const refreshed = ensureIndex(service.store);
+    assert.equal(refreshed.entries[0]!.title, 'REAL TITLE');
+    assert.equal(refreshed.entries[0]!.kind, 'fact');
   });
 
   test('a truncated index.json is treated as a stale cache and rebuilt', () => {

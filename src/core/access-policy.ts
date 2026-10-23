@@ -4,20 +4,27 @@
  * Isolation lives here rather than in callers: an id is validated against a
  * strict pattern, containment is decided by one function, and every egress path
  * has an explicit gate that defaults to "denied".
+ *
+ * The policy file is read and written with the same no-links rules as the memory
+ * store, so a planted `policy.json` symlink cannot redirect writes.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { PolicyError, ValidationError } from './errors.ts';
 import { policyPath, resolveMemoryRoot } from './paths.ts';
+import { ensureSafeSubdir, readFileVerified, realPath, writeFileAtomic } from './fs-safe.ts';
 import type { Policy, PolicyKey } from './memory-types.ts';
 
 /** Lowercase, 2..32 chars, no separators, no dots — nothing that can traverse. */
 export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 
-/** Fixed shape so ids are greppable and can never contain a path separator. */
-export const MEMORY_ID_RE = /^mem-\d{8}-\d{6}-[a-z0-9]{4}$/;
+/**
+ * Fixed shape so ids are greppable and can never contain a path separator.
+ * The suffix length is a range because early cards used 4 characters and newer
+ * ones use 6; both must stay readable so an upgrade never hides old memories.
+ */
+export const MEMORY_ID_RE = /^mem-\d{8}-\d{6}-[a-z0-9]{4,12}$/;
 
 export function assertAgentId(agentId: unknown): string {
   if (typeof agentId !== 'string' || !AGENT_ID_RE.test(agentId)) {
@@ -37,7 +44,7 @@ export function assertMemoryId(memoryId: unknown): string {
   return memoryId;
 }
 
-/** True when `child` is `parent` or lives underneath it (case-insensitive on Windows). */
+/** True when `child` is `parent` or lives underneath it. */
 export function isInside(parent: string, child: string): boolean {
   const rel = relative(resolve(parent), resolve(child));
   if (rel === '') return true;
@@ -63,13 +70,22 @@ export function defaultPolicy(now: Date = new Date()): Policy {
   };
 }
 
+function canonicalRoot(root?: string): string {
+  const resolved = resolveMemoryRoot(root);
+  if (!existsSync(resolved)) mkdirSync(resolved, { recursive: true });
+  return realPath(resolved);
+}
+
 export function loadPolicy(root?: string): Policy {
-  const file = policyPath(resolveMemoryRoot(root));
+  const base = resolveMemoryRoot(root);
+  const file = policyPath(base);
   if (!existsSync(file)) return defaultPolicy();
-  const raw: unknown = JSON.parse(readFileSync(file, { encoding: 'utf8' }));
+
+  const raw: unknown = JSON.parse(readFileVerified(file, 'policy file').toString('utf8'));
   if (typeof raw !== 'object' || raw === null) {
     throw new ValidationError('policy file is not a JSON object');
   }
+
   const record = raw as Record<string, unknown>;
   const policy = defaultPolicy();
   for (const key of POLICY_KEYS) {
@@ -85,11 +101,11 @@ export function loadPolicy(root?: string): Policy {
 }
 
 export function savePolicy(root: string | undefined, policy: Policy): Policy {
-  const base = resolveMemoryRoot(root);
+  const base = canonicalRoot(root);
   const next: Policy = { ...policy, version: 1, updatedAt: new Date().toISOString() };
-  const file = policyPath(base);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8' });
+  const dir = ensureSafeSubdir(base, ['policy'], true);
+  if (!dir) throw new ValidationError('could not create the policy directory');
+  writeFileAtomic(dir, 'policy.json', `${JSON.stringify(next, null, 2)}\n`);
   return next;
 }
 

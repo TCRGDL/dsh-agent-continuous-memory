@@ -73,6 +73,21 @@ function main(argv: readonly string[]): number {
       const bodyFile = optional(args, 'body-file');
       const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : optional(args, 'body');
       if (!body) throw new ValidationError('provide --body or --body-file');
+
+      // Fail closed: text of unknown provenance is treated as verbatim
+      // conversation, which is gated by its own egress switch. A distilled card
+      // must say so explicitly.
+      const rawClass = optional(args, 'content-class');
+      const contentClass = rawClass === 'distilled' ? 'distilled' : 'raw';
+      if (rawClass === undefined) {
+        console.error(
+          '[warn] content class not given; recording as "raw" (verbatim conversation). ' +
+            'Pass --content-class distilled for a summary the agent wrote itself.',
+        );
+      } else if (contentClass === 'raw' && rawClass !== 'raw') {
+        throw new ValidationError('--content-class expects "raw" or "distilled"');
+      }
+
       const record = service.create({
         kind: required(args, 'kind') as never,
         title: required(args, 'title'),
@@ -80,6 +95,7 @@ function main(argv: readonly string[]): number {
         body,
         eventTime: optional(args, 'event-time') ?? null,
         tags: optional(args, 'tags')?.split(',').map((tag) => tag.trim()).filter(Boolean) ?? [],
+        contentClass,
       });
       console.log(record.meta.id);
       return 0;
@@ -171,6 +187,12 @@ function main(argv: readonly string[]): number {
       console.log(`manifest: ${result.sidecarPath}`);
       console.log(`files:    ${result.files.length} (${result.totalBytes} bytes)`);
       console.log(`entries:  ${result.zipEntries.length}`);
+      const flagged = result.files.filter((file) => file.scan === 'flagged');
+      console.log(`flagged:  ${flagged.length}`);
+      for (const file of flagged) console.log(`  ! ${file.path} [${file.findings.join(', ')}]`);
+      if (args['allow-sensitive'] === true) {
+        console.error('[warn] --allow-sensitive was used: the secret scan was bypassed for this package.');
+      }
       return 0;
     }
 
@@ -180,7 +202,7 @@ function main(argv: readonly string[]): number {
           'usage: node src/cli.ts <command> [flags]',
           '',
           '  init     --root <dir> --agent <id>',
-          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> (--body <b> | --body-file <f>)',
+          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> (--body <b> | --body-file <f>) [--content-class raw|distilled]',
           '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
           '  list     --root <dir> --agent <id> [--json]',
           '  delete   --root <dir> --agent <id> --id <memory-id>',

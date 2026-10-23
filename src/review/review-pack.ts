@@ -3,31 +3,36 @@
  *
  * Contract, in the order the checks run:
  *   1. only explicitly selected files are considered (whitelist, never "zip the project");
- *   2. symlinks / junctions are refused — a link inside the project can point at the
- *      memory root, so lexical containment alone is not evidence of containment;
- *   3. real paths are resolved for project root, memory root, output dir and every
- *      selected file, and each is re-verified immediately before it is read;
- *   4. excluded patterns (.env, keys, memory dirs, .git, node_modules, ...) are hard errors;
- *   5. file contents, REVIEW.md and test_results.txt are all scanned for credential
- *      shapes; a hit aborts before any ZIP is written;
- *   6. sizes are bounded, so a mistake cannot turn into a multi-gigabyte archive;
- *   7. the ZIP is re-opened after writing and its real entry list is verified;
- *   8. nothing is uploaded, ever — this module has no network code at all.
+ *   2. symlinks / junctions / hard links are refused, and real paths are re-checked
+ *      immediately before each read, through a file handle;
+ *   3. excluded patterns are pruned during traversal and are hard errors when
+ *      explicitly selected;
+ *   4. file contents, relative paths, REVIEW.md and test_results.txt are all scanned;
+ *   5. sizes are bounded;
+ *   6. the output path is proven safe *before* any directory is created, and every
+ *      output file is created exclusively — a planted `.manifest.json` link must
+ *      not be able to redirect a write into the memory root;
+ *   7. the ZIP is re-opened and its real entry list is verified; if the sidecar
+ *      cannot be written safely, the ZIP is removed rather than left half-done;
+ *   8. nothing is uploaded, ever — this module has no network code.
  */
 
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
+  openSync,
   readdirSync,
   realpathSync,
-  writeFileSync,
+  unlinkSync,
+  writeSync,
 } from 'node:fs';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { SecurityError, ValidationError } from '../core/errors.ts';
 import { isInside } from '../core/access-policy.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
+import { readFileVerified, samePath, tryWriteExclusive } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import { createZip, listZipEntries } from './zip.ts';
 
@@ -71,6 +76,8 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 export const MAX_REVIEW_BYTES = 64 * 1024;
 export const MAX_TEST_RESULTS_BYTES = 256 * 1024;
+export const MAX_ENTRIES = 2000;
+export const MAX_DEPTH = 24;
 
 /** Default deny list. Explicitly not claimed to be sufficient on its own. */
 export const EXCLUDE_RULES: readonly ExcludeRule[] = [
@@ -118,23 +125,15 @@ function realPathOf(path: string): string {
   return realpathSync.native(path);
 }
 
-/** Windows paths are case-insensitive; POSIX paths are not. */
-function samePath(left: string, right: string): boolean {
-  const a = resolve(left);
-  const b = resolve(right);
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-}
-
 /**
  * Refuse anything that is a symlink or junction, prove the real target is still
  * where the lexical path claims, and refuse multiply-linked files.
  *
  * The hard-link case matters: `lstat` reports a hard link as a plain regular
  * file, `realpath` returns the same path, and the path is inside the project —
- * yet its content is a file stored outside. `nlink > 1` is the only local tell,
- * so a review package accepts only singly-linked regular files.
+ * yet its content is a file stored outside. `nlink > 1` is the only local tell.
  */
-function assertNoLink(abs: string, label: string): void {
+function assertNotLinked(abs: string, label: string): void {
   const stat = lstatSync(abs);
   if (stat.isSymbolicLink()) {
     throw new SecurityError(`${label} is a symlink or junction; refusing to follow it: ${abs}`);
@@ -168,38 +167,34 @@ function collectFiles(
   include: readonly string[],
 ): Collected[] {
   const found = new Map<string, string>();
+  let visited = 0;
 
-  const walk = (abs: string, explicit: boolean): void => {
+  const walk = (abs: string, rel: string, depth: number): void => {
+    if (depth > MAX_DEPTH) throw new ValidationError(`directory nesting exceeds ${MAX_DEPTH} at ${rel}`);
+    visited += 1;
+    if (visited > MAX_ENTRIES) throw new ValidationError(`more than ${MAX_ENTRIES} entries; narrow --include`);
+
     const stat = lstatSync(abs);
     if (stat.isSymbolicLink()) {
-      throw new SecurityError(
-        `${explicit ? 'include path' : 'entry'} is a symlink or junction; refusing to follow it: ${abs}`,
-      );
+      throw new SecurityError(`entry is a symlink or junction; refusing to follow it: ${abs}`);
     }
 
     if (stat.isDirectory()) {
-      for (const child of readdirSync(abs)) walk(join(abs, child), false);
+      for (const child of readdirSync(abs)) {
+        const childRel = normalizeRelative(rel === '' ? child : `${rel}/${child}`);
+        // Prune before descending: `--include .` must not walk .git or node_modules.
+        if (exclusionReason(childRel) !== null) continue;
+        walk(join(abs, child), childRel, depth + 1);
+      }
       return;
     }
     if (!stat.isFile()) return;
 
-    assertNoLink(abs, explicit ? 'include path' : 'entry');
+    assertNotLinked(abs, rel);
     const real = realPathOf(abs);
     assertInside(real, projectReal, 'file');
     if (isInside(memoryReal, real)) {
       throw new SecurityError(`file resolves inside the memory root: ${real}`);
-    }
-
-    const rel = normalizeRelative(relative(projectReal, real));
-    const reason = exclusionReason(rel);
-    if (reason) {
-      if (explicit) {
-        throw new SecurityError(
-          `${rel} matches the exclusion rule "${reason}"; excluded names cannot be packed, ` +
-            'rename the file or move the content',
-        );
-      }
-      return;
     }
     found.set(rel, real);
   };
@@ -211,17 +206,31 @@ function collectFiles(
     }
     const abs = resolve(projectReal, rel);
     if (!existsSync(abs)) throw new ValidationError(`include path does not exist: ${raw}`);
-    walk(abs, true);
+
+    const reason = exclusionReason(rel);
+    if (reason) {
+      throw new SecurityError(
+        `${rel} matches the exclusion rule "${reason}"; excluded names cannot be packed, ` +
+          'rename the file or move the content',
+      );
+    }
+    walk(abs, rel, 0);
   }
 
   if (found.size === 0) throw new ValidationError('no files selected for the review package');
-  return [...found.entries()].map(([rel, abs]) => ({ rel, abs })).sort((a, b) => a.rel.localeCompare(b.rel));
+  return [...found.entries()]
+    .map(([rel, abs]) => ({ rel, abs }))
+    .sort((left, right) => left.rel.localeCompare(right.rel));
+}
+
+function packageName(stamp: string, sequence: number): string {
+  return `review_package_${stamp}_${String(sequence).padStart(3, '0')}.zip`;
 }
 
 function nextSequence(outputDir: string, stamp: string): number {
   const names = existsSync(outputDir) ? readdirSync(outputDir) : [];
   const used = names
-    .map((name) => new RegExp(`^review_package_${stamp}_(\\d{3})\\.zip$`).exec(name))
+    .map((name) => new RegExp(`^review_package_${stamp}_(\\d+)\\.zip$`).exec(name))
     .filter((match): match is RegExpExecArray => match !== null)
     .map((match) => Number(match[1]));
   return used.length === 0 ? 1 : Math.max(...used) + 1;
@@ -235,6 +244,37 @@ function stampOf(at: Date): string {
 function assertSize(bytes: number, limit: number, label: string): void {
   if (bytes > limit) {
     throw new ValidationError(`${label} is ${bytes} bytes, above the ${limit}-byte limit`);
+  }
+}
+
+/** Walk up to the nearest existing ancestor; callers decide what to do with it. */
+function nearestExisting(path: string): string {
+  let current = resolve(path);
+  for (;;) {
+    if (existsSync(current)) return current;
+    const parent = dirname(current);
+    if (parent === current) return current;
+    current = parent;
+  }
+}
+
+/**
+ * Prove the output location is safe *before* creating anything. A `mkdir -p`
+ * through a junction into the memory root would otherwise create directories
+ * inside the user's memory before the later check has a chance to fail.
+ */
+function assertSafeOutputPath(outputDir: string, memoryReal: string): void {
+  const ancestor = nearestExisting(outputDir);
+  const stat = lstatSync(ancestor);
+  if (stat.isSymbolicLink()) {
+    throw new SecurityError(`output path passes through a link: ${ancestor}`);
+  }
+  const real = realPathOf(ancestor);
+  if (!samePath(real, ancestor)) {
+    throw new SecurityError(`output path passes through an alias: ${ancestor} -> ${real}`);
+  }
+  if (isInside(memoryReal, real)) {
+    throw new SecurityError('review packages must not be written into the memory root');
   }
 }
 
@@ -257,14 +297,14 @@ export function buildReviewPack(input: PackInput): PackResult {
   if (isInside(memoryReal, outputDir)) {
     throw new SecurityError('review packages must not be written into the memory root');
   }
+  assertSafeOutputPath(outputDir, memoryReal);
 
   const now = input.now ?? new Date();
 
   const reviewBytes = Buffer.byteLength(input.reviewMarkdown, 'utf8');
   assertSize(reviewBytes, MAX_REVIEW_BYTES, 'REVIEW.md');
   const testDocRaw = input.testResults?.trim() ? input.testResults.trim() : '（本次未提供测试结果）';
-  const testBytes = Buffer.byteLength(testDocRaw, 'utf8');
-  assertSize(testBytes, MAX_TEST_RESULTS_BYTES, 'test_results.txt');
+  assertSize(Buffer.byteLength(testDocRaw, 'utf8'), MAX_TEST_RESULTS_BYTES, 'test_results.txt');
 
   const collected = collectFiles(projectReal, memoryReal, input.include);
 
@@ -273,23 +313,21 @@ export function buildReviewPack(input: PackInput): PackResult {
   let totalBytes = 0;
 
   for (const item of collected) {
-    // Re-verify right before reading: a path that passed collection may have
-    // been swapped for a link in between.
-    assertNoLink(item.abs, item.rel);
+    // Re-verify the path, then read through a handle so the bytes provably come
+    // from the file that was checked (fstat on the open descriptor).
+    assertNotLinked(item.abs, item.rel);
     const real = realPathOf(item.abs);
     assertInside(real, projectReal, item.rel);
-    if (isInside(memoryReal, real)) {
-      throw new SecurityError(`file resolves inside the memory root: ${item.rel}`);
-    }
 
-    const data = readFileSync(real);
+    const data = readFileVerified(real, item.rel);
     assertSize(data.length, MAX_FILE_BYTES, item.rel);
     totalBytes += data.length;
     if (totalBytes > MAX_TOTAL_BYTES) {
       throw new ValidationError(`package exceeds the ${MAX_TOTAL_BYTES}-byte total limit`);
     }
 
-    const findings = scanText(data.toString('utf8'));
+    // Paths end up in the ZIP and the manifest, so they are scanned too.
+    const findings = [...new Set([...scanText(data.toString('utf8')), ...scanText(item.rel)])];
     files.push({
       path: item.rel,
       bytes: data.length,
@@ -300,8 +338,6 @@ export function buildReviewPack(input: PackInput): PackResult {
     contents.set(item.rel, data);
   }
 
-  // REVIEW.md and test_results.txt leave the machine just like source files do,
-  // so they go through the same scanner instead of being trusted by construction.
   const reviewFindings = scanText(input.reviewMarkdown);
   const testFindings = scanText(testDocRaw);
 
@@ -326,8 +362,8 @@ export function buildReviewPack(input: PackInput): PackResult {
   const manifest = {
     generated_at: now.toISOString(),
     project: basename(projectReal),
-    // Deliberately no absolute paths: the manifest is sent to a reviewer and the
-    // local machine layout (user name, drive, directory names) is not their business.
+    // No absolute paths: the manifest is sent to a reviewer, and the local
+    // machine layout (user name, drive, directory names) is not their business.
     memory_root_excluded: true,
     memory_root_is_outside_project: true,
     note: 'zip_entries 只记录在旁车文件中；本文件在包内。',
@@ -363,8 +399,7 @@ export function buildReviewPack(input: PackInput): PackResult {
     { name: 'MANIFEST.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8') },
   ];
 
-  // Only now, with every check passed, does anything touch the output directory.
-  // An aborted pack therefore leaves no artifact behind at all.
+  // Create only after every check has passed, and never over an existing file.
   mkdirSync(outputDir, { recursive: true });
   const outputReal = realPathOf(outputDir);
   if (isInside(memoryReal, outputReal)) {
@@ -372,38 +407,74 @@ export function buildReviewPack(input: PackInput): PackResult {
   }
 
   const stamp = stampOf(now);
-  const sequence = nextSequence(outputReal, stamp);
-  const zipName = `review_package_${stamp}_${String(sequence).padStart(3, '0')}.zip`;
-  const zipPath = join(outputReal, zipName);
+  let sequence = nextSequence(outputReal, stamp);
+  let zipPath = '';
+  let fd = -1;
 
-  writeFileSync(zipPath, createZip(entries, now));
-
-  // Post-write verification against the real archive, not against our intent.
-  const zipEntries = listZipEntries(readFileSync(zipPath));
-  const expected = entries.map((entry) => entry.name).sort();
-  if (
-    zipEntries.length !== expected.length ||
-    [...zipEntries].sort().join('|') !== expected.join('|')
-  ) {
-    throw new SecurityError('zip entry list does not match the intended file list');
-  }
-  for (const entry of zipEntries) {
-    const reason = exclusionReason(entry.replace(/^changed_files\//, ''));
-    if (reason) {
-      throw new SecurityError(`excluded file leaked into the package: ${entry} (${reason})`);
+  for (let attempt = 0; attempt < 1000 && fd < 0; attempt += 1) {
+    const candidate = join(outputReal, packageName(stamp, sequence));
+    const sidecar = candidate.replace(/\.zip$/, '.manifest.json');
+    // A pre-planted sidecar is a collision too: never write next to it.
+    if (existsSync(sidecar) || existsSync(candidate)) {
+      sequence += 1;
+      continue;
+    }
+    try {
+      fd = openSync(candidate, 'wx');
+      zipPath = candidate;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      sequence += 1;
     }
   }
+  if (fd < 0) throw new SecurityError('could not allocate a free package name');
 
-  const sidecarPath = zipPath.replace(/\.zip$/, '.manifest.json');
-  writeFileSync(
-    sidecarPath,
-    `${JSON.stringify(
-      { ...manifest, zip: zipName, zip_entries: zipEntries, verified_at: new Date().toISOString() },
-      null,
-      2,
-    )}\n`,
-    { encoding: 'utf8' },
-  );
+  try {
+    writeSync(fd, createZip(entries, now));
+  } finally {
+    closeSync(fd);
+  }
 
-  return { zipPath, sidecarPath, files, zipEntries, totalBytes };
+  try {
+    // Post-write verification against the real archive, not against our intent.
+    const zipEntries = listZipEntries(readFileVerified(zipPath, 'package'));
+    const expected = entries.map((entry) => entry.name).sort();
+    if (
+      zipEntries.length !== expected.length ||
+      [...zipEntries].sort().join('|') !== expected.join('|')
+    ) {
+      throw new SecurityError('zip entry list does not match the intended file list');
+    }
+    for (const entry of zipEntries) {
+      const reason = exclusionReason(entry.replace(/^changed_files\//, ''));
+      if (reason) {
+        throw new SecurityError(`excluded file leaked into the package: ${entry} (${reason})`);
+      }
+    }
+
+    const sidecarPath = zipPath.replace(/\.zip$/, '.manifest.json');
+    const written = tryWriteExclusive(
+      sidecarPath,
+      `${JSON.stringify(
+        { ...manifest, zip: basename(zipPath), zip_entries: zipEntries, verified_at: new Date().toISOString() },
+        null,
+        2,
+      )}\n`,
+    );
+    if (!written) {
+      throw new SecurityError(
+        `refusing to overwrite an existing manifest: ${sidecarPath}; nothing was kept`,
+      );
+    }
+
+    return { zipPath, sidecarPath, files, zipEntries, totalBytes };
+  } catch (error) {
+    // No half-packages: if anything after the ZIP write fails, remove the ZIP.
+    try {
+      unlinkSync(zipPath);
+    } catch {
+      // best effort
+    }
+    throw error;
+  }
 }

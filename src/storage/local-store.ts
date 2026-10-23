@@ -1,17 +1,27 @@
 /**
  * File-level storage for one agent.
  *
- * This layer knows nothing about kinds, validation or semantics — it reads and
- * writes Markdown files at paths it derives itself, and it re-checks ownership
- * after parsing. There is no parameter anywhere that names a *different* agent,
- * so "read agent B's file while holding agent A's store" is not expressible.
+ * This layer knows nothing about kinds, validation or semantics — but it does
+ * not trust the filesystem either. Before every read, write or delete it
+ * resolves the layout one component at a time and refuses links, junctions and
+ * aliased paths, so `agents/agent_a` cannot silently be `agents/agent_b`.
+ *
+ * There is no parameter anywhere that names a *different* agent, so "read agent
+ * B's file while holding agent A's store" is not expressible even before the
+ * filesystem checks run.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { NotFoundError, SecurityError } from '../core/errors.ts';
 import { MEMORY_ID_RE, assertAgentId, assertMemoryId } from '../core/access-policy.ts';
-import { agentDir, agentMemoriesDir, memoryFilePath, resolveMemoryRoot } from '../core/paths.ts';
+import { memoryFilePath, resolveMemoryRoot } from '../core/paths.ts';
+import {
+  ensureSafeSubdir,
+  readFileVerified,
+  realPath,
+  writeExclusive,
+} from '../core/fs-safe.ts';
 import { parseMemory, serializeMemory } from './frontmatter.ts';
 import type { MemoryMeta, MemoryRecord } from '../core/memory-types.ts';
 
@@ -31,40 +41,73 @@ export class LocalMemoryStore {
   readonly agentId: string;
 
   constructor(root: string | undefined, agentId: string) {
-    this.root = resolveMemoryRoot(root);
+    const resolved = resolveMemoryRoot(root);
+    // Canonicalise once so a junctioned parent cannot make two spellings of the
+    // same tree look like two different roots.
+    this.root = existsSync(resolved) ? realPath(resolved) : resolved;
     this.agentId = assertAgentId(agentId);
   }
 
-  get dir(): string {
-    return agentDir(this.root, this.agentId);
-  }
+  /**
+   * Resolve `root/agents/<id>/memories`, refusing any linked component.
+   * Returns null when the tree does not exist and `create` is false.
+   */
+  private layout(create: boolean): { agentDir: string; memoriesDir: string } | null {
+    if (!existsSync(this.root)) {
+      if (!create) return null;
+      mkdirSync(this.root, { recursive: true });
+    }
 
-  get memoriesDir(): string {
-    return agentMemoriesDir(this.root, this.agentId);
+    const agentDir = ensureSafeSubdir(this.root, ['agents', this.agentId], create);
+    if (!agentDir) return null;
+    const memoriesDir = ensureSafeSubdir(
+      this.root,
+      ['agents', this.agentId, 'memories'],
+      create,
+    );
+    if (!memoriesDir) return null;
+
+    return { agentDir, memoriesDir };
   }
 
   /** Create the agent's directory skeleton. Idempotent. */
   init(): void {
-    mkdirSync(this.memoriesDir, { recursive: true });
+    this.layout(true);
+  }
+
+  /** The agent's own directory, with the link checks applied. */
+  agentDirPath(): string {
+    const result = this.layout(true);
+    if (!result) throw new SecurityError('could not initialise the memory layout');
+    return result.agentDir;
   }
 
   exists(memoryId: string): boolean {
+    const result = this.layout(false);
+    if (!result) return false;
     return existsSync(memoryFilePath(this.root, this.agentId, memoryId));
   }
 
+  /** Writes a new card. Throws `EEXIST` if the id is already taken. */
   write(meta: MemoryMeta, body: string): string {
+    this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
-    mkdirSync(this.memoriesDir, { recursive: true });
-    writeFileSync(filePath, serializeMemory(meta, body), { encoding: 'utf8' });
+    writeExclusive(filePath, serializeMemory(meta, body));
     return filePath;
   }
 
   read(memoryId: string): MemoryRecord {
     assertMemoryId(memoryId);
+    const result = this.layout(false);
+    if (!result) {
+      throw new NotFoundError(`memory ${memoryId} does not exist for agent ${this.agentId}`);
+    }
+
     const filePath = memoryFilePath(this.root, this.agentId, memoryId);
     if (!existsSync(filePath)) {
       throw new NotFoundError(`memory ${memoryId} does not exist for agent ${this.agentId}`);
     }
+
     const record = this.parseRecord(filePath);
     if (record.meta.id !== memoryId) {
       throw new SecurityError(
@@ -81,19 +124,24 @@ export class LocalMemoryStore {
    * how "memory aliasing" starts.
    */
   scan(): ScanResult {
-    if (!existsSync(this.memoriesDir)) return { records: [], issues: [] };
+    const result = this.layout(false);
+    if (!result) return { records: [], issues: [] };
 
     const records: MemoryRecord[] = [];
     const issues: StoreIssue[] = [];
 
-    for (const name of readdirSync(this.memoriesDir).filter((entry) => entry.endsWith('.md')).sort()) {
+    const names = readdirSync(result.memoriesDir)
+      .filter((entry) => entry.endsWith('.md'))
+      .sort();
+
+    for (const name of names) {
       const expectedId = name.slice(0, -3);
       if (!MEMORY_ID_RE.test(expectedId)) {
         issues.push({ file: name, reason: 'filename is not a valid memory id' });
         continue;
       }
       try {
-        const record = this.parseRecord(join(this.memoriesDir, name));
+        const record = this.parseRecord(join(result.memoriesDir, name));
         if (record.meta.id !== expectedId) {
           issues.push({
             file: name,
@@ -120,21 +168,26 @@ export class LocalMemoryStore {
     return this.scan().records;
   }
 
+  /**
+   * Deletion always reads the record first: ownership is verified before
+   * anything leaves the disk, and the read path itself rejects links.
+   */
   remove(memoryId: string): void {
     assertMemoryId(memoryId);
-    const filePath = memoryFilePath(this.root, this.agentId, memoryId);
-    if (!existsSync(filePath)) {
-      throw new NotFoundError(`memory ${memoryId} does not exist for agent ${this.agentId}`);
+    const record = this.read(memoryId);
+    const expected = memoryFilePath(this.root, this.agentId, memoryId);
+    if (record.filePath !== expected) {
+      throw new SecurityError('refusing to delete a file outside the expected path');
     }
-    rmSync(filePath);
+    rmSync(record.filePath);
   }
 
   /**
-   * Parse a file already known to be inside this agent's directory. A file whose
-   * front matter names another agent is treated as tampering, not imported.
+   * Parse a file already known to be inside this agent's directory, reading it
+   * through a handle so the bytes come from the file that was verified.
    */
   parseRecord(filePath: string): MemoryRecord {
-    const { meta, body } = parseMemory(readFileSync(filePath, { encoding: 'utf8' }), filePath);
+    const { meta, body } = parseMemory(readFileVerified(filePath).toString('utf8'), filePath);
     if (meta.agentId !== this.agentId) {
       throw new SecurityError(
         `memory file belongs to agent ${meta.agentId}, but store is for ${this.agentId}`,
