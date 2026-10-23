@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MemoryService } from './core/memory-service.ts';
-import { ensureIndex, rebuildIndex, searchIndex, summarizeIndex } from './indexing/indexer.ts';
+import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { ValidationError } from './core/errors.ts';
@@ -128,8 +128,11 @@ function main(argv: readonly string[]): number {
 
     case 'search': {
       const service = serviceFrom(args);
-      const hits = searchIndex(ensureIndex(service.store), required(args, 'query'));
-      for (const hit of hits) console.log(`${hit.id}\t${hit.kind}\t${hit.title}`);
+      const hits = service.search(required(args, 'query'));
+      for (const hit of hits) {
+        console.log(`${hit.entry.id}\t${hit.entry.kind}\t${hit.entry.title}`);
+        if (hit.matchedIn === 'body') console.log(`    … ${hit.excerpt}`);
+      }
       if (hits.length === 0) console.log('(no matches)');
       return 0;
     }

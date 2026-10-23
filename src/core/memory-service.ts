@@ -12,14 +12,14 @@ import { loadPolicy, requireCloudContext } from './access-policy.ts';
 import { MEMORY_KINDS } from './memory-types.ts';
 import type {
   CreateMemoryInput,
-  IndexEntry,
   MemoryIndex,
   MemoryKind,
   MemoryRecord,
   Policy,
 } from './memory-types.ts';
 import { LocalMemoryStore } from '../storage/local-store.ts';
-import { ensureIndex, rebuildIndex, searchIndex } from '../indexing/indexer.ts';
+import { rebuildIndex, searchStore } from '../indexing/indexer.ts';
+import type { SearchHit } from '../indexing/indexer.ts';
 
 const MAX_TITLE = 200;
 const MAX_SOURCE_ID = 128;
@@ -144,8 +144,8 @@ export class MemoryService {
     return rebuildIndex(this.store);
   }
 
-  search(query: string): IndexEntry[] {
-    return searchIndex(ensureIndex(this.store), query);
+  search(query: string): SearchHit[] {
+    return searchStore(this.store, query);
   }
 
   /**

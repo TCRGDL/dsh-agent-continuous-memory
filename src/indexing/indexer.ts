@@ -90,6 +90,52 @@ export function searchIndex(index: MemoryIndex, query: string): IndexEntry[] {
   );
 }
 
+export interface SearchHit {
+  entry: IndexEntry;
+  /** Whether the keyword was found in metadata or in the body text. */
+  matchedIn: 'meta' | 'body';
+  /** A short window around the body match, for the CLI. Empty for meta hits. */
+  excerpt: string;
+}
+
+function excerptAround(body: string, needle: string, radius = 40): string {
+  const index = body.toLowerCase().indexOf(needle);
+  if (index < 0) return '';
+  const start = Math.max(0, index - radius);
+  const end = Math.min(body.length, index + needle.length + radius);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < body.length ? '…' : '';
+  return `${prefix}${body.slice(start, end).replace(/\s+/g, ' ')}${suffix}`;
+}
+
+/**
+ * Search metadata first, then body text.
+ *
+ * Body matching reads each memory file, so cost is O(files) per query. That is
+ * acceptable for a personal store (hundreds of cards); it is the honest tradeoff
+ * for not maintaining a full-text index yet. Revisit if a real store gets slow.
+ */
+export function searchStore(store: LocalMemoryStore, query: string): SearchHit[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === '') return [];
+
+  const hits: SearchHit[] = [];
+  for (const entry of ensureIndex(store).entries) {
+    const record = store.read(entry.id);
+    const metaText = [record.meta.title, record.meta.sourceId, record.meta.kind, ...record.meta.tags]
+      .join(' ')
+      .toLowerCase();
+    if (metaText.includes(needle)) {
+      hits.push({ entry, matchedIn: 'meta', excerpt: '' });
+      continue;
+    }
+    if (record.body.toLowerCase().includes(needle)) {
+      hits.push({ entry, matchedIn: 'body', excerpt: excerptAround(record.body, needle) });
+    }
+  }
+  return hits;
+}
+
 export function summarizeIndex(index: MemoryIndex): string {
   const byKind = new Map<string, number>();
   for (const entry of index.entries) {

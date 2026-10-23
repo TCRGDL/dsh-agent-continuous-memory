@@ -10,6 +10,28 @@
 - 不是知识图谱：只有 Markdown 记忆卡 + 可重建的 JSON 索引。
 - 不绑定 DSH：`src/index.ts` 是唯一适配入口，`core/` 不知道自己运行在哪个宿主里。
 
+## 第一版范围（五项）
+
+| # | 能力 | 实现位置 | 覆盖测试 |
+| --- | --- | --- | --- |
+| 1 | 保存记忆 | `core/memory-service.ts` + `storage/local-store.ts` | `memory.test.ts` |
+| 2 | 查找记忆（先元数据，再正文；返回摘要片段） | `indexing/indexer.ts: searchStore` | `indexer.test.ts` |
+| 3 | 隔离不同 Agent（含路径穿越与伪造归属） | `core/access-policy.ts` + `core/paths.ts` | `isolation.test.ts` |
+| 4 | 重建索引（删了能重生成，篡改能识别） | `indexing/indexer.ts` | `indexer.test.ts` |
+| 5 | 生成审查包（白名单 + 排除 + 扫描 + 回读校验） | `review/review-pack.ts` | `review-pack.test.ts` |
+
+检索实现是"先索引元数据、再逐文件匹配正文"，没有引入倒排索引或向量库：个人记忆规模（数百张卡）下够用，等真的慢了再换，避免第一版背复杂度。
+
+## 目标环境（已核实）
+
+| 项 | 值 |
+| --- | --- |
+| DSH 桌面运行时 | `0.2.1-rc.2` |
+| Cordis | `4.0.5`（loader `1.0.6`） |
+| Node | `24.21.0`（DSH 自带运行时） |
+
+DSH 仍处于开发预览，插件接口不保证稳定。因此本仓库**尚未挂载为插件**：`src/index.ts` 目前只是库入口，真正的适配与启动验证放在下一阶段，届时以实际安装版本为准重新确认接口。
+
 ## 目录
 
 ```text

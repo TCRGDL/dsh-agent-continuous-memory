@@ -35,7 +35,16 @@ export {
 } from './core/paths.ts';
 
 export { LocalMemoryStore } from './storage/local-store.ts';
-export { ensureIndex, indexIsFresh, loadIndex, rebuildIndex, searchIndex, summarizeIndex } from './indexing/indexer.ts';
+export {
+  ensureIndex,
+  indexIsFresh,
+  loadIndex,
+  rebuildIndex,
+  searchIndex,
+  searchStore,
+  summarizeIndex,
+} from './indexing/indexer.ts';
+export type { SearchHit } from './indexing/indexer.ts';
 export { buildReviewPack, exclusionReason, scanText } from './review/review-pack.ts';
 
 export {

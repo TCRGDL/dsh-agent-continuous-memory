@@ -85,4 +85,25 @@ describe('index', () => {
     assert.equal(searchIndex(index, '   ').length, 0);
     assert.match(summarizeIndex(index), /entries=2/);
   });
+
+  test('search reaches body text and returns a short excerpt', () => {
+    service.create({
+      kind: 'lesson',
+      title: '一个看不出内容的标题',
+      sourceId: 'conv-9',
+      body: '当时 Node 报 EPERM，原因是管道 stdio 在受限环境里不可用。',
+    });
+    service.create({ kind: 'fact', title: '无关', sourceId: 'conv-10', body: '什么都没有' });
+
+    const bodyHits = service.search('eperm');
+    assert.equal(bodyHits.length, 1);
+    assert.equal(bodyHits[0]!.matchedIn, 'body');
+    assert.match(bodyHits[0]!.excerpt, /EPERM/);
+
+    const metaHits = service.search('看不出');
+    assert.equal(metaHits[0]!.matchedIn, 'meta');
+    assert.equal(metaHits[0]!.excerpt, '');
+
+    assert.deepEqual(service.search('  '), []);
+  });
 });
