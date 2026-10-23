@@ -48,12 +48,15 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
   const file = agentIndexPath(store.root, store.agentId);
   if (!existsSync(file)) return null;
 
+  // Read errors (EACCES, EBUSY) must stay visible: they are an environment
+  // problem, not a stale cache. Only malformed content is treated as stale.
+  const text = readFileSync(file, { encoding: 'utf8' });
+
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(file, { encoding: 'utf8' }));
+    raw = JSON.parse(text);
   } catch {
-    // Truncated or hand-edited JSON is a stale cache, not a fatal error: the
-    // Markdown files are the source of truth, so we rebuild from them.
+    // Truncated or hand-edited JSON: the Markdown files are the source of truth.
     return null;
   }
 

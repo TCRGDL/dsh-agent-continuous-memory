@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -263,6 +264,28 @@ describe('review packer', () => {
           reviewMarkdown: 'x',
         }),
       { name: 'SecurityError' },
+    );
+  });
+
+  test('refuses a hard link to a memory file', (t) => {
+    const { project, memory, out } = workspace();
+    const link = join(project, 'src', 'hard.md');
+    try {
+      linkSync(join(memory, 'private.md'), link);
+    } catch {
+      return t.skip('cannot create hard links on this filesystem');
+    }
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/hard.md'],
+          reviewMarkdown: 'x',
+        }),
+      (error: Error) => /hard links/.test(error.message),
     );
   });
 

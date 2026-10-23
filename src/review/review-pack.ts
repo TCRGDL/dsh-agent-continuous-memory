@@ -126,14 +126,24 @@ function samePath(left: string, right: string): boolean {
 }
 
 /**
- * Refuse anything that is a symlink or junction, then prove the real target is
- * still where the lexical path claims. A junction inside the project pointing at
- * the memory root passes every string check and fails this one.
+ * Refuse anything that is a symlink or junction, prove the real target is still
+ * where the lexical path claims, and refuse multiply-linked files.
+ *
+ * The hard-link case matters: `lstat` reports a hard link as a plain regular
+ * file, `realpath` returns the same path, and the path is inside the project —
+ * yet its content is a file stored outside. `nlink > 1` is the only local tell,
+ * so a review package accepts only singly-linked regular files.
  */
 function assertNoLink(abs: string, label: string): void {
   const stat = lstatSync(abs);
   if (stat.isSymbolicLink()) {
     throw new SecurityError(`${label} is a symlink or junction; refusing to follow it: ${abs}`);
+  }
+  if (stat.isFile() && stat.nlink > 1) {
+    throw new SecurityError(
+      `${label} has ${stat.nlink} hard links; refusing to pack a file that may alias ` +
+        `content outside the project: ${abs}`,
+    );
   }
   const real = realPathOf(abs);
   if (!samePath(real, abs)) {
@@ -173,6 +183,7 @@ function collectFiles(
     }
     if (!stat.isFile()) return;
 
+    assertNoLink(abs, explicit ? 'include path' : 'entry');
     const real = realPathOf(abs);
     assertInside(real, projectReal, 'file');
     if (isInside(memoryReal, real)) {

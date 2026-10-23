@@ -132,7 +132,7 @@ node src/cli.ts pack --project . --out review_outbox \
 
 几条硬规则：
 
-- 拒绝跟随符号链接与目录联接，并对真实路径做包含检查——项目里一个指向记忆目录的 junction 不能变成后门。
+- 拒绝跟随符号链接与目录联接，并对真实路径做包含检查；也拒绝 `nlink > 1` 的硬链接文件（硬链接不报 isSymbolicLink、realpath 不变，只能靠链接计数识别）。
 - `REVIEW.md`、`test_results.txt` 与源码一起过敏感扫描，任一处命中就中止，不写出 ZIP。
 - 单个文件 2 MB、包总计 20 MB、审查说明 64 KB、测试日志 256 KB 上限。
 - 清单里不写本机绝对路径，只写"已排除记忆根"这种状态。
