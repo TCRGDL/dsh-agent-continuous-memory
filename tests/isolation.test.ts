@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { isInside } from '../src/core/access-policy.ts';
+import { isInside, setPolicyFlag } from '../src/core/access-policy.ts';
 import { agentMemoriesDir, memoryFilePath } from '../src/core/paths.ts';
+import { rebuildIndex } from '../src/indexing/indexer.ts';
 
 const roots: string[] = [];
 
@@ -76,5 +77,27 @@ describe('agent isolation', () => {
     const root = tempRoot();
     const a = new MemoryService({ root, agentId: 'agent_a' });
     assert.throws(() => a.assertCanShare(), { name: 'PolicyError' });
+
+    setPolicyFlag(root, 'allowCrossAgentShare', true);
+    assert.doesNotThrow(() => a.assertCanShare());
+  });
+
+  test('a file whose name disagrees with its front matter id is reported, not indexed', () => {
+    const root = tempRoot();
+    const a = new MemoryService({ root, agentId: 'agent_a' });
+    const card = a.create({ kind: 'fact', title: 'real', sourceId: 'c', body: 'x' });
+
+    const renamed = 'mem-20260101-000000-beef';
+    writeFileSync(memoryFilePath(root, 'agent_a', renamed), readFileSync(card.filePath, 'utf8'), 'utf8');
+
+    const scan = a.store.scan();
+    assert.equal(scan.records.length, 1);
+    assert.equal(scan.issues.length, 1);
+    assert.match(scan.issues[0]!.reason, /does not match filename/);
+    assert.equal(a.diagnostics().length, 1);
+
+    rebuildIndex(a.store);
+    assert.equal(a.reindex().entries.length, 1);
+    assert.equal(a.reindex().entries[0]!.id, card.meta.id);
   });
 });

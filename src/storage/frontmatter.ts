@@ -46,6 +46,7 @@ export function serializeMemory(meta: MemoryMeta, body: string): string {
     `event_time: ${meta.eventTime === null ? 'null' : JSON.stringify(meta.eventTime)}`,
     `recorded_at: ${JSON.stringify(meta.recordedAt)}`,
     `tags: ${JSON.stringify(meta.tags)}`,
+    `contains_raw_conversation: ${meta.containsRawConversation ? 'true' : 'false'}`,
     '---',
     '',
     body.replace(/\r\n/g, '\n').replace(/\s+$/, ''),
@@ -106,6 +107,11 @@ export function parseMemory(text: string, sourcePath: string): ParsedMemory {
     tags = parsed as string[];
   }
 
+  const rawFlag = (fields.get('contains_raw_conversation') ?? 'false').trim();
+  if (rawFlag !== 'true' && rawFlag !== 'false') {
+    throw new ValidationError(`${sourcePath}: "contains_raw_conversation" must be true or false`);
+  }
+
   const meta: MemoryMeta = {
     id: parseScalar(fields.get('id') ?? '', 'id'),
     agentId: parseScalar(fields.get('agent_id') ?? '', 'agent_id'),
@@ -115,6 +121,7 @@ export function parseMemory(text: string, sourcePath: string): ParsedMemory {
     eventTime,
     recordedAt: parseScalar(fields.get('recorded_at') ?? '', 'recorded_at'),
     tags,
+    containsRawConversation: rawFlag === 'true',
   };
 
   return { meta, body: body.replace(/\s+$/, '') };

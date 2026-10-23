@@ -86,6 +86,32 @@ describe('index', () => {
     assert.match(summarizeIndex(index), /entries=2/);
   });
 
+  test('a truncated index.json is treated as a stale cache and rebuilt', () => {
+    service.create({ kind: 'fact', title: 'survivor', sourceId: 'c', body: 'x' });
+    rebuildIndex(service.store);
+    const file = agentIndexPath(service.root, 'agent_a');
+
+    writeFileSync(file, '{"version":1,"agentId":"agent_a","entries":[', 'utf8');
+    const rebuilt = ensureIndex(service.store);
+    assert.equal(rebuilt.entries.length, 1);
+    assert.equal(rebuilt.entries[0]!.title, 'survivor');
+  });
+
+  test('an empty or structurally wrong index.json is rebuilt', () => {
+    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    rebuildIndex(service.store);
+    const file = agentIndexPath(service.root, 'agent_a');
+
+    writeFileSync(file, '', 'utf8');
+    assert.equal(ensureIndex(service.store).entries.length, 1);
+
+    writeFileSync(file, JSON.stringify({ version: 1, agentId: 'agent_a', entries: 'nope' }), 'utf8');
+    assert.equal(ensureIndex(service.store).entries.length, 1);
+
+    writeFileSync(file, JSON.stringify({ version: 1, agentId: 'agent_b', entries: [] }), 'utf8');
+    assert.equal(ensureIndex(service.store).entries.length, 1);
+  });
+
   test('search reaches body text and returns a short excerpt', () => {
     service.create({
       kind: 'lesson',

@@ -102,10 +102,12 @@ node src/cli.ts policy  --set allowCloudContext=true
 | --- | --- |
 | `allowCloudContext` | 允许把记忆正文放进远程模型上下文 |
 | `allowCrossAgentShare` | 允许把经验卡分享给其他 Agent |
-| `allowRawConversationEgress` | 允许原始私人对话外发 |
+| `allowRawConversationEgress` | 允许逐字对话外发 |
 | `allowForwardShared` | 允许接收方转发共享卡 |
 
-`MemoryService.contextForModel()` 在开关关闭时直接抛 `PolicyError`，而不是"安静地不发送"。
+每次外发判断都**重新读盘**，不缓存：撤销权限后，下一次调用立即拒绝，不需要重启进程。
+
+`contextForModel()` 有两道闸门：一般云端开关，以及针对 `containsRawConversation: true` 记忆卡的原始对话开关。已整理的记忆卡开一个开关就能用，逐字对话必须单独再开一个。
 
 ## 测试
 
@@ -114,7 +116,9 @@ node --test tests/            # 常规
 node scripts/run-tests.ts     # 单进程兜底：某些受限环境下 --test 无法 spawn 子进程
 ```
 
-当前 31 个测试，覆盖：写入/读取/删除、跨 Agent 隔离（含路径穿越与伪造归属）、索引重建与失效检测、授权闸门、审查包白名单与敏感扫描。
+当前 45 个测试（本机 44 通过、1 跳过），覆盖：写入/读取/删除、跨 Agent 隔离（含路径穿越与伪造归属）、索引重建与损坏恢复、授权闸门与撤销即时生效、审查包白名单/符号链接拒绝/敏感扫描/回读校验。
+
+跳过项是"文件符号链接"用例：Windows 下创建文件符号链接需要管理员权限，目录联接（junction）不需要，所以目录穿越的回归测试是实跑的。Linux 上该项会正常执行。
 
 ## 审查包
 
@@ -124,7 +128,24 @@ node src/cli.ts pack --project . --out review_outbox \
   --test-results .artifacts/test-output.txt
 ```
 
-生成 `review_package_YYYYMMDD_NNN.zip` + 旁车 `.manifest.json`。打包器只写本地文件，**不联网**；详见 `docs/REVIEW_PACKAGE.md`。
+生成 `review_package_YYYYMMDD_NNN.zip` + 旁车 `.manifest.json`。打包器只写本地文件，**不联网**。
+
+几条硬规则：
+
+- 拒绝跟随符号链接与目录联接，并对真实路径做包含检查——项目里一个指向记忆目录的 junction 不能变成后门。
+- `REVIEW.md`、`test_results.txt` 与源码一起过敏感扫描，任一处命中就中止，不写出 ZIP。
+- 单个文件 2 MB、包总计 20 MB、审查说明 64 KB、测试日志 256 KB 上限。
+- 清单里不写本机绝对路径，只写"已排除记忆根"这种状态。
+- 扫描是正则，不能保证发现自然语言里的隐私；外发前仍需人工看清单。
+
+详见 `docs/REVIEW_PACKAGE.md`。
+
+## 已知限制
+
+- 记忆是**明文 Markdown**，没有静态加密。依赖设备账号与磁盘保护，以及你自己的备份。
+- 敏感扫描是正则，只能发现"长得像密钥"的东西。自然语言里的隐私它看不见，外发前必须人工看清单。
+- 检索是逐文件匹配正文（O(n)），个人规模够用，规模变大再换。
+- 共享只有权限开关占位，尚未实现逐条分享、来源标记与转发规则。
 
 ## 当前边界
 

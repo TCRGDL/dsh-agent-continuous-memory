@@ -3,14 +3,27 @@
  *
  * Contract, in the order the checks run:
  *   1. only explicitly selected files are considered (whitelist, never "zip the project");
- *   2. the memory root must live outside the packaging root, and is refused if inside;
- *   3. excluded patterns (.env, keys, memory dirs, .git, node_modules, ...) are hard errors;
- *   4. every included file is scanned for credential shapes and the pack aborts on a hit;
- *   5. the ZIP is re-opened after writing and its real entry list is verified;
- *   6. nothing is uploaded, ever — this module has no network code at all.
+ *   2. symlinks / junctions are refused — a link inside the project can point at the
+ *      memory root, so lexical containment alone is not evidence of containment;
+ *   3. real paths are resolved for project root, memory root, output dir and every
+ *      selected file, and each is re-verified immediately before it is read;
+ *   4. excluded patterns (.env, keys, memory dirs, .git, node_modules, ...) are hard errors;
+ *   5. file contents, REVIEW.md and test_results.txt are all scanned for credential
+ *      shapes; a hit aborts before any ZIP is written;
+ *   6. sizes are bounded, so a mistake cannot turn into a multi-gigabyte archive;
+ *   7. the ZIP is re-opened after writing and its real entry list is verified;
+ *   8. nothing is uploaded, ever — this module has no network code at all.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { SecurityError, ValidationError } from '../core/errors.ts';
 import { isInside } from '../core/access-policy.ts';
@@ -54,6 +67,11 @@ export interface ExcludeRule {
   pattern: RegExp;
 }
 
+export const MAX_FILE_BYTES = 2 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+export const MAX_REVIEW_BYTES = 64 * 1024;
+export const MAX_TEST_RESULTS_BYTES = 256 * 1024;
+
 /** Default deny list. Explicitly not claimed to be sufficient on its own. */
 export const EXCLUDE_RULES: readonly ExcludeRule[] = [
   { reason: 'env file', pattern: /(^|\/)\.env(\..*)?$/i },
@@ -96,32 +114,83 @@ function normalizeRelative(input: string): string {
   return input.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
+function realPathOf(path: string): string {
+  return realpathSync.native(path);
+}
+
+/** Windows paths are case-insensitive; POSIX paths are not. */
+function samePath(left: string, right: string): boolean {
+  const a = resolve(left);
+  const b = resolve(right);
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * Refuse anything that is a symlink or junction, then prove the real target is
+ * still where the lexical path claims. A junction inside the project pointing at
+ * the memory root passes every string check and fails this one.
+ */
+function assertNoLink(abs: string, label: string): void {
+  const stat = lstatSync(abs);
+  if (stat.isSymbolicLink()) {
+    throw new SecurityError(`${label} is a symlink or junction; refusing to follow it: ${abs}`);
+  }
+  const real = realPathOf(abs);
+  if (!samePath(real, abs)) {
+    throw new SecurityError(`${label} resolves through a link to ${real}; refusing to pack it`);
+  }
+}
+
+function assertInside(real: string, rootReal: string, label: string): void {
+  if (!isInside(rootReal, real)) {
+    throw new SecurityError(`${label} is outside ${rootReal}: ${real}`);
+  }
+}
+
+interface Collected {
+  rel: string;
+  abs: string;
+}
+
 function collectFiles(
-  projectRoot: string,
+  projectReal: string,
+  memoryReal: string,
   include: readonly string[],
-  allowSensitive: boolean,
-): string[] {
-  const found = new Set<string>();
+): Collected[] {
+  const found = new Map<string, string>();
 
   const walk = (abs: string, explicit: boolean): void => {
-    const info = statSync(abs);
-    if (info.isDirectory()) {
+    const stat = lstatSync(abs);
+    if (stat.isSymbolicLink()) {
+      throw new SecurityError(
+        `${explicit ? 'include path' : 'entry'} is a symlink or junction; refusing to follow it: ${abs}`,
+      );
+    }
+
+    if (stat.isDirectory()) {
       for (const child of readdirSync(abs)) walk(join(abs, child), false);
       return;
     }
-    if (!info.isFile()) return;
-    const rel = normalizeRelative(relative(projectRoot, abs));
+    if (!stat.isFile()) return;
+
+    const real = realPathOf(abs);
+    assertInside(real, projectReal, 'file');
+    if (isInside(memoryReal, real)) {
+      throw new SecurityError(`file resolves inside the memory root: ${real}`);
+    }
+
+    const rel = normalizeRelative(relative(projectReal, real));
     const reason = exclusionReason(rel);
     if (reason) {
-      if (explicit && !allowSensitive) {
+      if (explicit) {
         throw new SecurityError(
-          `${rel} matches the exclusion rule "${reason}"; rename it, or pass allowSensitive ` +
-            'after reviewing the file by hand',
+          `${rel} matches the exclusion rule "${reason}"; excluded names cannot be packed, ` +
+            'rename the file or move the content',
         );
       }
       return;
     }
-    found.add(rel);
+    found.set(rel, real);
   };
 
   for (const raw of include) {
@@ -129,16 +198,13 @@ function collectFiles(
     if (rel === '' || rel.startsWith('/') || rel.split('/').includes('..')) {
       throw new ValidationError(`include path must be relative and must not traverse: ${raw}`);
     }
-    const abs = resolve(projectRoot, rel);
-    if (!isInside(projectRoot, abs)) {
-      throw new SecurityError(`include path escapes the project root: ${raw}`);
-    }
+    const abs = resolve(projectReal, rel);
     if (!existsSync(abs)) throw new ValidationError(`include path does not exist: ${raw}`);
     walk(abs, true);
   }
 
   if (found.size === 0) throw new ValidationError('no files selected for the review package');
-  return [...found].sort();
+  return [...found.entries()].map(([rel, abs]) => ({ rel, abs })).sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
 function nextSequence(outputDir: string, stamp: string): number {
@@ -155,62 +221,104 @@ function stampOf(at: Date): string {
   return `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}`;
 }
 
+function assertSize(bytes: number, limit: number, label: string): void {
+  if (bytes > limit) {
+    throw new ValidationError(`${label} is ${bytes} bytes, above the ${limit}-byte limit`);
+  }
+}
+
 export function buildReviewPack(input: PackInput): PackResult {
   const projectRoot = resolve(input.projectRoot);
   if (!existsSync(projectRoot)) {
     throw new ValidationError(`project root does not exist: ${projectRoot}`);
   }
+  const projectReal = realPathOf(projectRoot);
 
   const memoryRoot = resolveMemoryRoot(input.memoryRoot);
-  if (isInside(projectRoot, memoryRoot)) {
+  const memoryReal = existsSync(memoryRoot) ? realPathOf(memoryRoot) : memoryRoot;
+  if (isInside(projectReal, memoryReal)) {
     throw new SecurityError(
-      `memory root (${memoryRoot}) must live outside the packaging root (${projectRoot})`,
+      'the memory root is inside the packaging root; move it outside the project',
     );
   }
 
   const outputDir = resolve(input.outputDir);
-  if (isInside(memoryRoot, outputDir)) {
+  if (isInside(memoryReal, outputDir)) {
     throw new SecurityError('review packages must not be written into the memory root');
   }
 
   const now = input.now ?? new Date();
-  const relPaths = collectFiles(projectRoot, input.include, input.allowSensitive === true);
+
+  const reviewBytes = Buffer.byteLength(input.reviewMarkdown, 'utf8');
+  assertSize(reviewBytes, MAX_REVIEW_BYTES, 'REVIEW.md');
+  const testDocRaw = input.testResults?.trim() ? input.testResults.trim() : '（本次未提供测试结果）';
+  const testBytes = Buffer.byteLength(testDocRaw, 'utf8');
+  assertSize(testBytes, MAX_TEST_RESULTS_BYTES, 'test_results.txt');
+
+  const collected = collectFiles(projectReal, memoryReal, input.include);
 
   const files: PackFileResult[] = [];
   const contents = new Map<string, Buffer>();
+  let totalBytes = 0;
 
-  for (const rel of relPaths) {
-    const abs = join(projectRoot, rel);
-    if (isInside(memoryRoot, abs)) {
-      throw new SecurityError(`file is inside the memory root and cannot be packed: ${rel}`);
+  for (const item of collected) {
+    // Re-verify right before reading: a path that passed collection may have
+    // been swapped for a link in between.
+    assertNoLink(item.abs, item.rel);
+    const real = realPathOf(item.abs);
+    assertInside(real, projectReal, item.rel);
+    if (isInside(memoryReal, real)) {
+      throw new SecurityError(`file resolves inside the memory root: ${item.rel}`);
     }
-    const data = readFileSync(abs);
+
+    const data = readFileSync(real);
+    assertSize(data.length, MAX_FILE_BYTES, item.rel);
+    totalBytes += data.length;
+    if (totalBytes > MAX_TOTAL_BYTES) {
+      throw new ValidationError(`package exceeds the ${MAX_TOTAL_BYTES}-byte total limit`);
+    }
+
     const findings = scanText(data.toString('utf8'));
     files.push({
-      path: rel,
+      path: item.rel,
       bytes: data.length,
       sha256: sha256(data),
       scan: findings.length === 0 ? 'clean' : 'flagged',
       findings,
     });
-    contents.set(rel, data);
+    contents.set(item.rel, data);
   }
 
-  const flagged = files.filter((file) => file.scan === 'flagged');
-  if (flagged.length > 0 && input.allowSensitive !== true) {
-    const detail = flagged.map((file) => `${file.path} [${file.findings.join(', ')}]`).join('; ');
+  // REVIEW.md and test_results.txt leave the machine just like source files do,
+  // so they go through the same scanner instead of being trusted by construction.
+  const reviewFindings = scanText(input.reviewMarkdown);
+  const testFindings = scanText(testDocRaw);
+
+  const flagged =
+    files.filter((file) => file.scan === 'flagged').length +
+    (reviewFindings.length > 0 ? 1 : 0) +
+    (testFindings.length > 0 ? 1 : 0);
+
+  if (flagged > 0 && input.allowSensitive !== true) {
+    const detail: string[] = [];
+    for (const file of files.filter((entry) => entry.scan === 'flagged')) {
+      detail.push(`${file.path} [${file.findings.join(', ')}]`);
+    }
+    if (reviewFindings.length > 0) detail.push(`REVIEW.md [${reviewFindings.join(', ')}]`);
+    if (testFindings.length > 0) detail.push(`test_results.txt [${testFindings.join(', ')}]`);
     throw new SecurityError(
-      `secret scan failed for ${flagged.length} file(s): ${detail}. ` +
+      `secret scan failed for ${detail.length} item(s): ${detail.join('; ')}. ` +
         'Remove the content, or pass allowSensitive after a manual review.',
     );
   }
 
-  const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
-
   const manifest = {
     generated_at: now.toISOString(),
-    project: basename(projectRoot),
-    memory_root: memoryRoot,
+    project: basename(projectReal),
+    // Deliberately no absolute paths: the manifest is sent to a reviewer and the
+    // local machine layout (user name, drive, directory names) is not their business.
+    memory_root_excluded: true,
+    memory_root_is_outside_project: true,
     note: 'zip_entries 只记录在旁车文件中；本文件在包内。',
     files: files.map((file) => ({
       path: file.path,
@@ -219,14 +327,14 @@ export function buildReviewPack(input: PackInput): PackResult {
       scan: file.scan,
       findings: file.findings,
     })),
-    totals: { files: files.length, bytes: totalBytes, flagged: flagged.length },
+    totals: { files: files.length, bytes: totalBytes, flagged },
   };
 
   const reviewDoc = [
     '# 代码审查请求',
     '',
     `- 生成时间：${now.toISOString()}`,
-    `- 项目：${basename(projectRoot)}`,
+    `- 项目：${basename(projectReal)}`,
     `- 文件数：${files.length}`,
     `- 总字节：${totalBytes}`,
     '- 记忆根目录：未打包（已在打包器中排除）',
@@ -237,29 +345,35 @@ export function buildReviewPack(input: PackInput): PackResult {
     '',
   ].join('\n');
 
-  const testDoc = input.testResults?.trim()
-    ? input.testResults.trim()
-    : '（本次未提供测试结果）';
-
   const entries = [
     ...files.map((file) => ({ name: `changed_files/${file.path}`, data: contents.get(file.path)! })),
     { name: 'REVIEW.md', data: Buffer.from(reviewDoc, 'utf8') },
-    { name: 'test_results.txt', data: Buffer.from(testDoc, 'utf8') },
+    { name: 'test_results.txt', data: Buffer.from(testDocRaw, 'utf8') },
     { name: 'MANIFEST.json', data: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8') },
   ];
 
+  // Only now, with every check passed, does anything touch the output directory.
+  // An aborted pack therefore leaves no artifact behind at all.
   mkdirSync(outputDir, { recursive: true });
+  const outputReal = realPathOf(outputDir);
+  if (isInside(memoryReal, outputReal)) {
+    throw new SecurityError('review packages must not be written into the memory root');
+  }
+
   const stamp = stampOf(now);
-  const sequence = nextSequence(outputDir, stamp);
+  const sequence = nextSequence(outputReal, stamp);
   const zipName = `review_package_${stamp}_${String(sequence).padStart(3, '0')}.zip`;
-  const zipPath = join(outputDir, zipName);
+  const zipPath = join(outputReal, zipName);
 
   writeFileSync(zipPath, createZip(entries, now));
 
   // Post-write verification against the real archive, not against our intent.
   const zipEntries = listZipEntries(readFileSync(zipPath));
   const expected = entries.map((entry) => entry.name).sort();
-  if (zipEntries.length !== expected.length || [...zipEntries].sort().join('|') !== expected.join('|')) {
+  if (
+    zipEntries.length !== expected.length ||
+    [...zipEntries].sort().join('|') !== expected.join('|')
+  ) {
     throw new SecurityError('zip entry list does not match the intended file list');
   }
   for (const entry of zipEntries) {

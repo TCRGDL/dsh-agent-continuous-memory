@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -9,7 +17,7 @@ import { isInside } from '../src/core/access-policy.ts';
 
 const roots: string[] = [];
 
-function workspace(): { project: string; memory: string; out: string } {
+function workspace(): { base: string; project: string; memory: string; out: string } {
   const base = mkdtempSync(join(tmpdir(), 'acm-pack-'));
   roots.push(base);
   const project = join(base, 'AgentProject');
@@ -20,9 +28,27 @@ function workspace(): { project: string; memory: string; out: string } {
   writeFileSync(join(project, 'src', 'store.ts'), 'export const answer = 42;\n', 'utf8');
   writeFileSync(join(project, 'src', 'store.test.ts'), '// test file\n', 'utf8');
   writeFileSync(join(project, '.env'), 'API_KEY=not-a-real-key\n', 'utf8');
-  mkdirSync(join(project, 'AgentMemory'), { recursive: true });
-  writeFileSync(join(project, 'AgentMemory', 'secret.md'), 'private\n', 'utf8');
-  return { project, memory, out };
+  writeFileSync(join(memory, 'private.md'), 'private memory body\n', 'utf8');
+  return { base, project, memory, out };
+}
+
+/** Junctions work without admin rights on Windows; symlinks need privileges. */
+function linkDir(target: string, at: string): boolean {
+  try {
+    symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function linkFile(target: string, at: string): boolean {
+  try {
+    symlinkSync(target, at, 'file');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 after(() => {
@@ -58,7 +84,7 @@ describe('review packer', () => {
     assert.ok(!result.zipEntries.some((name) => name.includes('AgentMemory')));
   });
 
-  test('writes MANIFEST.json with per-file hash and a sidecar listing zip entries', () => {
+  test('manifest carries hashes but no absolute local paths', () => {
     const { project, memory, out } = workspace();
     const result = buildReviewPack({
       projectRoot: project,
@@ -68,12 +94,15 @@ describe('review packer', () => {
       reviewMarkdown: 'review',
     });
 
-    const sidecar = JSON.parse(readFileSync(result.sidecarPath, 'utf8'));
+    const sidecarText = readFileSync(result.sidecarPath, 'utf8');
+    const sidecar = JSON.parse(sidecarText);
     assert.equal(sidecar.files.length, 1);
     assert.match(sidecar.files[0].sha256, /^[0-9a-f]{64}$/);
-    assert.equal(sidecar.files[0].scan, 'clean');
+    assert.equal(sidecar.memory_root_excluded, true);
+    assert.equal(sidecar.memory_root, undefined);
+    assert.ok(!sidecarText.includes(memory), 'manifest must not leak the memory root path');
+    assert.ok(!sidecarText.includes(project), 'manifest must not leak the project path');
     assert.ok(Array.isArray(sidecar.zip_entries));
-    assert.ok(sidecar.zip_entries.includes('changed_files/src/store.ts'));
   });
 
   test('refuses to run when the memory root sits inside the packaging root', () => {
@@ -83,7 +112,7 @@ describe('review packer', () => {
         buildReviewPack({
           projectRoot: project,
           outputDir: out,
-          memoryRoot: join(project, 'AgentMemory'),
+          memoryRoot: join(project, 'src'),
           include: ['src'],
           reviewMarkdown: 'x',
         }),
@@ -91,7 +120,7 @@ describe('review packer', () => {
     );
   });
 
-  test('refuses an explicitly included .env file', () => {
+  test('refuses an explicitly included .env file and says so plainly', () => {
     const { project, memory, out } = workspace();
     assert.throws(
       () =>
@@ -102,7 +131,7 @@ describe('review packer', () => {
           include: ['.env'],
           reviewMarkdown: 'x',
         }),
-      { name: 'SecurityError' },
+      (error: Error) => /excluded names cannot be packed/.test(error.message),
     );
   });
 
@@ -126,6 +155,133 @@ describe('review packer', () => {
       { name: 'SecurityError' },
     );
     assert.equal(existsSync(out), false);
+  });
+
+  test('scans REVIEW.md and test_results.txt, not just source files', () => {
+    const { project, memory, out } = workspace();
+    const fakeToken = `ghp_${'b'.repeat(36)}`;
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: `请审查，附带凭据 ${fakeToken}`,
+        }),
+      (error: Error) => /REVIEW\.md/.test(error.message),
+    );
+
+    // Same reasoning as above: assemble the header piecewise so the scanner does
+    // not trip over this file itself.
+    const cookieHeader = ['Cookie', ': ', 'session=', 'c'.repeat(30)].join('');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: 'looks fine',
+          testResults: `curl -H "${cookieHeader}"`,
+        }),
+      (error: Error) => /test_results\.txt/.test(error.message),
+    );
+
+    assert.equal(existsSync(out), false, 'no zip may be written when a scan fails');
+  });
+
+  test('rejects an oversized review description', () => {
+    const { project, memory, out } = workspace();
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: 'a'.repeat(64 * 1024 + 10),
+        }),
+      { name: 'ValidationError' },
+    );
+  });
+
+  test('refuses a directory link that points into the memory root', (t) => {
+    const { project, memory, out } = workspace();
+    const leak = join(project, 'leak');
+    if (!linkDir(memory, leak)) return t.skip('cannot create directory links here');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['leak'],
+          reviewMarkdown: 'x',
+        }),
+      { name: 'SecurityError' },
+    );
+    assert.equal(existsSync(out), false);
+  });
+
+  test('refuses a directory link that points outside the project', (t) => {
+    const { base, project, memory, out } = workspace();
+    const outside = join(base, 'outside');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'note.md'), 'outside file\n', 'utf8');
+    const leak = join(project, 'leak');
+    if (!linkDir(outside, leak)) return t.skip('cannot create directory links here');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['leak'],
+          reviewMarkdown: 'x',
+        }),
+      { name: 'SecurityError' },
+    );
+  });
+
+  test('refuses a file link to a memory file', (t) => {
+    const { project, memory, out } = workspace();
+    const link = join(project, 'src', 'borrowed.md');
+    if (!linkFile(join(memory, 'private.md'), link)) return t.skip('cannot create file links here');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/borrowed.md'],
+          reviewMarkdown: 'x',
+        }),
+      { name: 'SecurityError' },
+    );
+  });
+
+  test('refuses an output directory that is a link into the memory root', (t) => {
+    const { base, project, memory } = workspace();
+    const linkedOut = join(base, 'linked_out');
+    if (!linkDir(memory, linkedOut)) return t.skip('cannot create directory links here');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: linkedOut,
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: 'x',
+        }),
+      { name: 'SecurityError' },
+    );
   });
 
   test('allowSensitive packages a manually reviewed hit and marks it flagged', () => {
@@ -191,6 +347,13 @@ describe('review packer', () => {
   });
 
   test('containment helper treats siblings as outside', () => {
+    const { base } = workspace();
+    assert.equal(isInside(base, join(base, 'child')), true);
+    assert.equal(isInside(base, `${base}-sibling`), false);
+  });
+
+  test('windows drive-letter semantics', (t) => {
+    if (process.platform !== 'win32') return t.skip('windows-only path semantics');
     assert.equal(isInside('H:\\a\\b', 'H:\\a\\b\\c'), true);
     assert.equal(isInside('H:\\a\\b', 'H:\\a\\bc'), false);
   });

@@ -1,11 +1,11 @@
-{
+﻿{
   "name": "agent-continuous-memory",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Local-first per-agent continuous memory system. Prototype covering plan stage 0 + first MVP slice.",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "test": "node --test tests/",
@@ -13,3 +13,4 @@
     "cli": "node src/cli.ts"
   }
 }
+

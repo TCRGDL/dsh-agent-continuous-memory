@@ -36,13 +36,17 @@ test_results.txt     # 实际测试输出（原样）
 MANIFEST.json        # 每个文件的字节数、sha256、扫描状态
 ```
 
-## 五道检查
+## 七道检查
 
 1. **白名单**：只有 `--include` 指定的路径进包，绝不做"先打包整个项目再删敏感文件"。
-2. **记忆根隔离**：记忆根位于项目目录内 → 直接拒绝打包。
-3. **排除规则**：`.env`、`*.pem/key`、`.git`、`node_modules`、`memories/`、`AgentMemory/`、`review_outbox/` 等命中即报错（显式指定也报错）。
-4. **敏感扫描**：API key、GitHub token、AWS key、私钥块、`key = "..."`、Cookie 头。命中默认中止，不生成 ZIP。
-5. **写入后复核**：重新打开 ZIP 读中央目录，逐条核对文件名与预期一致，并确认没有排除项漏进去。
+2. **拒绝链接**：符号链接与目录联接一律拒绝，并对项目根、记忆根、输出目录、每个文件解析真实路径后再判包含关系；读取前再验证一次。项目里一个指向记忆目录的 junction 不能变成后门。
+3. **记忆根隔离**：记忆根位于项目目录内 → 直接拒绝打包。
+4. **排除规则**：`.env`、`*.pem/key`、`.git`、`node_modules`、`memories/`、`AgentMemory/`、`review_outbox/`、`.artifacts/` 等命中即报错（显式指定也报错，不能靠 `allowSensitive` 绕过）。
+5. **敏感扫描**：API key、GitHub token、AWS key、私钥块、`key = "..."`、Cookie 头。**`REVIEW.md` 与 `test_results.txt` 一起扫**，任一处命中默认中止，不生成 ZIP。
+6. **体积上限**：单文件 2 MB、总计 20 MB、审查说明 64 KB、测试日志 256 KB。
+7. **写入后复核**：重新打开 ZIP 读中央目录，逐条核对文件名与预期一致，并确认没有排除项漏进去。
+
+清单里不写本机绝对路径：只有 `memory_root_excluded: true` 这类状态，避免把用户名和目录布局随包外发。
 
 `allowSensitive: true` 只用于"人工看过了，确实是测试夹具"的情况，包里会把该文件标记为 `flagged`。
 

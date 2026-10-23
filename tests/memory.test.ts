@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { MEMORY_ID_RE } from '../src/core/access-policy.ts';
-import type { Policy } from '../src/core/memory-types.ts';
+import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
 
 const roots: string[] = [];
 
@@ -40,10 +39,12 @@ describe('MemoryService', () => {
 
     assert.match(created.meta.id, MEMORY_ID_RE);
     assert.equal(created.meta.agentId, 'agent_a');
+    assert.equal(created.meta.containsRawConversation, false);
 
     const onDisk = readFileSync(created.filePath, 'utf8');
     assert.ok(onDisk.startsWith('---\n'), 'file starts with a front matter fence');
     assert.match(onDisk, /kind: "lesson"/);
+    assert.match(onDisk, /contains_raw_conversation: false/);
 
     const read = service.read(created.meta.id);
     assert.equal(read.meta.title, '沙箱里 node --test 会 EPERM');
@@ -106,6 +107,16 @@ describe('MemoryService', () => {
     assert.throws(() => service.read('../../etc/passwd'), { name: 'ValidationError' });
   });
 
+  test('caps body size', () => {
+    assert.throws(
+      () => service.create({ kind: 'fact', title: 't', sourceId: 's', body: 'x'.repeat(64 * 1024 + 1) }),
+      { name: 'ValidationError' },
+    );
+    assert.doesNotThrow(() =>
+      service.create({ kind: 'fact', title: 't2', sourceId: 's', body: 'x'.repeat(1024) }),
+    );
+  });
+
   test('refuses an invalid agent id at construction time', () => {
     assert.throws(() => new MemoryService({ root, agentId: 'Agent A' }), { name: 'ValidationError' });
     assert.throws(() => new MemoryService({ root, agentId: '../agent_a' }), { name: 'ValidationError' });
@@ -117,9 +128,35 @@ describe('MemoryService', () => {
 
     assert.throws(() => service.contextForModel([card.meta.id]), { name: 'PolicyError' });
 
-    const permissive: Policy = { ...service.currentPolicy, allowCloudContext: true };
-    const allowed = new MemoryService({ root, agentId: 'agent_a', policy: permissive });
-    assert.match(allowed.contextForModel([card.meta.id]), /secret body/);
+    setPolicyFlag(root, 'allowCloudContext', true);
+    assert.match(service.contextForModel([card.meta.id]), /secret body/);
+  });
+
+  test('revoking a permission takes effect on the very next call', () => {
+    setPolicyFlag(root, 'allowCloudContext', true);
+    const live = new MemoryService({ root, agentId: 'agent_a' });
+    const card = live.create({ kind: 'fact', title: 't', sourceId: 's', body: 'body' });
+
+    assert.match(live.contextForModel([card.meta.id]), /body/);
+
+    setPolicyFlag(root, 'allowCloudContext', false);
+    assert.throws(() => live.contextForModel([card.meta.id]), { name: 'PolicyError' });
+  });
+
+  test('raw conversation needs its own switch, not just cloud context', () => {
+    const card = service.create({
+      kind: 'experience',
+      title: '用户原话',
+      sourceId: 'conv-raw',
+      body: '这里放的是逐字对话',
+      rawConversation: true,
+    });
+
+    setPolicyFlag(root, 'allowCloudContext', true);
+    assert.throws(() => service.contextForModel([card.meta.id]), { name: 'PolicyError' });
+
+    setPolicyFlag(root, 'allowRawConversationEgress', true);
+    assert.match(service.contextForModel([card.meta.id]), /逐字对话/);
   });
 
   test('memory root defaults outside the working tree', () => {

@@ -4,11 +4,20 @@
  * It validates input, allocates ids, and coordinates storage + index + policy.
  * It knows nothing about DSH, the CLI, or any host runtime — that keeps the
  * memory logic portable when the integration layer changes.
+ *
+ * Authorization is re-read from disk on every egress decision. Caching it would
+ * mean a revoked permission keeps working until the process restarts, which is
+ * exactly the failure mode a permission switch must not have.
  */
 
 import { randomBytes } from 'node:crypto';
 import { PolicyError, ValidationError } from './errors.ts';
-import { loadPolicy, requireCloudContext } from './access-policy.ts';
+import {
+  loadPolicy,
+  requireCloudContext,
+  requireCrossAgentShare,
+  requireRawConversationEgress,
+} from './access-policy.ts';
 import { MEMORY_KINDS } from './memory-types.ts';
 import type {
   CreateMemoryInput,
@@ -18,6 +27,7 @@ import type {
   Policy,
 } from './memory-types.ts';
 import { LocalMemoryStore } from '../storage/local-store.ts';
+import type { StoreIssue } from '../storage/local-store.ts';
 import { rebuildIndex, searchStore } from '../indexing/indexer.ts';
 import type { SearchHit } from '../indexing/indexer.ts';
 
@@ -25,13 +35,13 @@ const MAX_TITLE = 200;
 const MAX_SOURCE_ID = 128;
 const MAX_TAGS = 16;
 const MAX_TAG = 48;
+/** 64 Ki characters ≈ 64–192 KiB of UTF-8; enough for a long narrative card. */
+const MAX_BODY_CHARS = 64 * 1024;
 
 export interface MemoryServiceOptions {
   /** Memory root; defaults to `AGENT_MEMORY_ROOT` or `~/AgentMemory`. */
   root?: string;
   agentId: string;
-  /** Injected policy (tests). Otherwise read from the memory root. */
-  policy?: Policy;
 }
 
 function pad(value: number, width = 2): string {
@@ -58,23 +68,16 @@ export class MemoryService {
   readonly agentId: string;
   readonly root: string;
   readonly store: LocalMemoryStore;
-  private policy: Policy;
 
   constructor(options: MemoryServiceOptions) {
     this.store = new LocalMemoryStore(options.root, options.agentId);
     this.agentId = this.store.agentId;
     this.root = this.store.root;
-    this.policy = options.policy ?? loadPolicy(this.root);
   }
 
-  /** Current authorization switches. Call `refreshPolicy()` after the user edits them. */
+  /** Current switches, read fresh from disk on every call. */
   get currentPolicy(): Policy {
-    return { ...this.policy };
-  }
-
-  refreshPolicy(): Policy {
-    this.policy = loadPolicy(this.root);
-    return this.currentPolicy;
+    return loadPolicy(this.root);
   }
 
   init(): void {
@@ -89,6 +92,9 @@ export class MemoryService {
     const sourceId = assertSingleLine(input.sourceId, 'source_id', MAX_SOURCE_ID);
     const body = typeof input.body === 'string' ? input.body.replace(/\r\n/g, '\n').trim() : '';
     if (body === '') throw new ValidationError('body must not be empty');
+    if (body.length > MAX_BODY_CHARS) {
+      throw new ValidationError(`body is longer than ${MAX_BODY_CHARS} characters`);
+    }
 
     const tags = (input.tags ?? []).map((tag) => assertSingleLine(tag, 'tag', MAX_TAG));
     if (tags.length > MAX_TAGS) throw new ValidationError(`at most ${MAX_TAGS} tags are allowed`);
@@ -120,6 +126,7 @@ export class MemoryService {
       eventTime,
       recordedAt: now.toISOString(),
       tags,
+      containsRawConversation: input.rawConversation === true,
     };
 
     const filePath = this.store.write(meta, body);
@@ -133,6 +140,11 @@ export class MemoryService {
 
   list(): MemoryRecord[] {
     return this.store.list();
+  }
+
+  /** Files in the memory directory that were skipped as unreadable or inconsistent. */
+  diagnostics(): StoreIssue[] {
+    return this.store.scan().issues;
   }
 
   remove(memoryId: string): void {
@@ -149,24 +161,30 @@ export class MemoryService {
   }
 
   /**
-   * Build the text block that would be sent to a model. Gated by the user's
-   * policy: with `allowCloudContext: false` this throws instead of silently
-   * putting memory text into a remote request.
+   * Build the text block that would be sent to a model.
+   *
+   * Two gates, both read from disk right now: general cloud-context egress, and
+   * — for any card whose body is verbatim conversation — the separate raw-egress
+   * switch. A general "yes" must not smuggle raw dialogue out.
    */
   contextForModel(memoryIds: readonly string[]): string {
-    requireCloudContext(this.policy, 'building model context from memory');
-    return memoryIds
-      .map((id) => {
-        const record = this.store.read(id);
-        return `## ${record.meta.title}\n\n${record.body}`;
-      })
-      .join('\n\n');
+    const policy = loadPolicy(this.root);
+    requireCloudContext(policy, 'building model context from memory');
+
+    const records = memoryIds.map((id) => this.store.read(id));
+    const rawCards = records.filter((record) => record.meta.containsRawConversation);
+    if (rawCards.length > 0) {
+      requireRawConversationEgress(
+        policy,
+        `building model context from ${rawCards.length} raw-conversation card(s)`,
+      );
+    }
+
+    return records.map((record) => `## ${record.meta.title}\n\n${record.body}`).join('\n\n');
   }
 
-  /** Stage-4 placeholder: sharing needs an explicit switch and is not wired yet. */
+  /** Stage-4 placeholder: sharing needs an explicit switch, re-read every call. */
   assertCanShare(): void {
-    if (!this.policy.allowCrossAgentShare) {
-      throw new PolicyError('cross-agent sharing is disabled by the user policy');
-    }
+    requireCrossAgentShare(loadPolicy(this.root), 'sharing a memory card with another agent');
   }
 }

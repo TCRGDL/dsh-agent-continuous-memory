@@ -17,9 +17,9 @@ function toIndexPath(store: LocalMemoryStore, filePath: string): string {
   return relative(store.root, filePath).replace(/\\/g, '/');
 }
 
-/** Scan every memory file and rewrite `index.json` atomically. */
+/** Scan every trustworthy memory file and rewrite `index.json` atomically. */
 export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
-  const entries: IndexEntry[] = store.list().map((record) => ({
+  const entries: IndexEntry[] = store.scan().records.map((record) => ({
     id: record.meta.id,
     kind: record.meta.kind,
     title: record.meta.title,
@@ -47,13 +47,30 @@ export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
 export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
   const file = agentIndexPath(store.root, store.agentId);
   if (!existsSync(file)) return null;
-  const raw: unknown = JSON.parse(readFileSync(file, { encoding: 'utf8' }));
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, { encoding: 'utf8' }));
+  } catch {
+    // Truncated or hand-edited JSON is a stale cache, not a fatal error: the
+    // Markdown files are the source of truth, so we rebuild from them.
+    return null;
+  }
+
   if (typeof raw !== 'object' || raw === null) return null;
   const index = raw as MemoryIndex;
   if (index.version !== 1 || index.agentId !== store.agentId || !Array.isArray(index.entries)) {
     return null;
   }
-  return index;
+  const entriesAreSound = index.entries.every(
+    (entry) =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      typeof entry.id === 'string' &&
+      typeof entry.sha256 === 'string' &&
+      typeof entry.path === 'string',
+  );
+  return entriesAreSound ? index : null;
 }
 
 /**

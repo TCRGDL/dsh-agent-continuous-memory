@@ -29,6 +29,12 @@ export interface MemoryMeta {
   /** When the system learned about it. Always present. */
   recordedAt: string;
   tags: string[];
+  /**
+   * The body contains verbatim conversation text. Such a card may only be put
+   * into a model context when `allowRawConversationEgress` is on, not merely
+   * because general cloud context is allowed.
+   */
+  containsRawConversation: boolean;
 }
 
 export interface MemoryRecord {
@@ -45,6 +51,8 @@ export interface CreateMemoryInput {
   sourceId: string;
   eventTime?: string | null;
   tags?: string[];
+  /** Marks the body as verbatim conversation; gates egress separately. */
+  rawConversation?: boolean;
   /** Test hook: pin the timestamp instead of using `new Date()`. */
   recordedAt?: Date;
 }
