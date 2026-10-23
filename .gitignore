@@ -1,0 +1,55 @@
+# --- 敏感信息：绝不入库 ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.yaml
+secrets*.yaml
+secrets*.json
+*.secret
+cookie*.txt
+cookies*.json
+
+# --- 本地个人数据 / 记忆 ---
+data/private/
+data/personal/
+memory/*.local.*
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# --- Node ---
+node_modules/
+.pnpm-store/
+*.log
+npm-debug.log*
+
+# --- 编辑器 / 系统 ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- 产物 / 临时 ---
+out/
+tmp/
+*.tmp
+*.bak
