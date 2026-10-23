@@ -75,6 +75,13 @@ agent_individual_continuous_memory_system/
 
 规则：**记忆根必须在代码目录之外**。打包器会拒绝"记忆根位于项目内部"的情况，因为一次 `git clean` 或重装插件不该带走多年的记忆。
 
+本机当前布局：
+
+```text
+H:\workwork\agent_individual_continuous_memory_system\   # 代码、文档、审查包、测试产物
+H:\workwork\AgentMemory\                                  # 记忆数据（AGENT_MEMORY_ROOT 指向这里）
+```
+
 ## 用法
 
 ```bash
