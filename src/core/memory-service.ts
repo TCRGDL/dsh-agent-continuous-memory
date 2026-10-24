@@ -109,9 +109,12 @@ export class MemoryService {
     }
 
     const now = input.recordedAt ?? new Date();
-    const contentClass = input.contentClass ?? 'distilled';
+    const contentClass = input.contentClass;
     if (contentClass !== 'distilled' && contentClass !== 'raw') {
-      throw new ValidationError(`unknown content class: ${JSON.stringify(contentClass)}`);
+      throw new ValidationError(
+        'contentClass is required: pass "raw" for verbatim conversation or "distilled" for a summary. ' +
+          'It is not defaulted, because guessing "distilled" would let raw dialogue bypass its own switch.',
+      );
     }
 
     let record: MemoryRecord | null = null;
@@ -130,8 +133,9 @@ export class MemoryService {
         containsRawConversation: contentClass === 'raw',
       };
       try {
-        const filePath = this.store.write(meta, body);
-        record = { meta, body, filePath };
+        this.store.write(meta, body);
+        // Read back so the returned record carries the digest of what is on disk.
+        record = this.store.read(id);
       } catch (error) {
         // A collision is a retry, not an error: ids are exclusive-created.
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;

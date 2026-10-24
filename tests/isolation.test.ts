@@ -35,7 +35,8 @@ describe('agent isolation', () => {
     const a = new MemoryService({ root, agentId: 'agent_a' });
     const b = new MemoryService({ root, agentId: 'agent_b' });
 
-    const card = a.create({ kind: 'lesson', title: 'A only', sourceId: 'conv-a', body: 'secret' });
+    const card = a.create({
+        contentClass: 'distilled', kind: 'lesson', title: 'A only', sourceId: 'conv-a', body: 'secret' });
 
     assert.throws(() => b.read(card.meta.id), { name: 'NotFoundError' });
     assert.deepEqual(b.list(), []);
@@ -61,7 +62,8 @@ describe('agent isolation', () => {
     const a = new MemoryService({ root, agentId: 'agent_a' });
     const b = new MemoryService({ root, agentId: 'agent_b' });
 
-    const card = a.create({ kind: 'fact', title: 'A card', sourceId: 'conv-a', body: 'x' });
+    const card = a.create({
+        contentClass: 'distilled', kind: 'fact', title: 'A card', sourceId: 'conv-a', body: 'x' });
     const stolen = readFileSync(card.filePath, 'utf8');
 
     b.init();
@@ -85,7 +87,8 @@ describe('agent isolation', () => {
   test('a linked agent directory is refused instead of crossing into another agent', (t) => {
     const root = tempRoot();
     const b = new MemoryService({ root, agentId: 'agent_b' });
-    const card = b.create({ kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
+    const card = b.create({
+        contentClass: 'distilled', kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
 
     rmSync(agentDir(root, 'agent_a'), { recursive: true, force: true });
     try {
@@ -101,7 +104,8 @@ describe('agent isolation', () => {
     const a = new MemoryService({ root, agentId: 'agent_a' });
     assert.throws(() => a.remove(card.meta.id), { name: 'SecurityError' });
     assert.throws(() => a.list(), { name: 'SecurityError' });
-    assert.throws(() => a.create({ kind: 'fact', title: 'x', sourceId: 'c', body: 'y' }), {
+    assert.throws(() => a.create({
+        contentClass: 'distilled', kind: 'fact', title: 'x', sourceId: 'c', body: 'y' }), {
       name: 'SecurityError',
     });
 
@@ -112,7 +116,8 @@ describe('agent isolation', () => {
   test('a foreign file hard-linked into the agent directory is refused', (t) => {
     const root = tempRoot();
     const b = new MemoryService({ root, agentId: 'agent_b' });
-    const card = b.create({ kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
+    const card = b.create({
+        contentClass: 'distilled', kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
     const a = new MemoryService({ root, agentId: 'agent_a' });
     a.init();
 
@@ -139,7 +144,8 @@ describe('agent isolation', () => {
   test('a file whose name disagrees with its front matter id is reported, not indexed', () => {
     const root = tempRoot();
     const a = new MemoryService({ root, agentId: 'agent_a' });
-    const card = a.create({ kind: 'fact', title: 'real', sourceId: 'c', body: 'x' });
+    const card = a.create({
+        contentClass: 'distilled', kind: 'fact', title: 'real', sourceId: 'c', body: 'x' });
 
     const renamed = 'mem-20260101-000000-beef00';
     writeFileSync(memoryFilePath(root, 'agent_a', renamed), readFileSync(card.filePath, 'utf8'), 'utf8');

@@ -17,7 +17,7 @@ interface Args {
   [key: string]: string | boolean | undefined;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'allow-sensitive', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'help']);
 
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
@@ -74,18 +74,11 @@ function main(argv: readonly string[]): number {
       const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : optional(args, 'body');
       if (!body) throw new ValidationError('provide --body or --body-file');
 
-      // Fail closed: text of unknown provenance is treated as verbatim
-      // conversation, which is gated by its own egress switch. A distilled card
-      // must say so explicitly.
-      const rawClass = optional(args, 'content-class');
-      const contentClass = rawClass === 'distilled' ? 'distilled' : 'raw';
-      if (rawClass === undefined) {
-        console.error(
-          '[warn] content class not given; recording as "raw" (verbatim conversation). ' +
-            'Pass --content-class distilled for a summary the agent wrote itself.',
-        );
-      } else if (contentClass === 'raw' && rawClass !== 'raw') {
-        throw new ValidationError('--content-class expects "raw" or "distilled"');
+      // Required, not defaulted: an omitted class would otherwise be stored as
+      // "distilled" and slip past the raw-egress switch.
+      const contentClass = required(args, 'content-class');
+      if (contentClass !== 'raw' && contentClass !== 'distilled') {
+        throw new ValidationError('--content-class must be "raw" or "distilled"');
       }
 
       const record = service.create({
@@ -174,6 +167,20 @@ function main(argv: readonly string[]): number {
         .map((item) => item.trim())
         .filter(Boolean);
       const resultsFile = optional(args, 'test-results');
+
+      const allowFlagged = optional(args, 'allow-flagged');
+      const allowReason = optional(args, 'allow-reason');
+      if (allowReason !== undefined && allowFlagged === undefined) {
+        throw new ValidationError('--allow-reason requires --allow-flagged <paths>');
+      }
+      const sensitiveAllowlist =
+        allowFlagged === undefined
+          ? undefined
+          : {
+              paths: allowFlagged.split(',').map((item) => item.trim()).filter(Boolean),
+              reason: required(args, 'allow-reason'),
+            };
+
       const result = buildReviewPack({
         projectRoot: required(args, 'project'),
         outputDir: required(args, 'out'),
@@ -181,7 +188,7 @@ function main(argv: readonly string[]): number {
         reviewMarkdown: readFileSync(resolve(required(args, 'review')), 'utf8'),
         testResults: resultsFile ? readFileSync(resolve(resultsFile), 'utf8') : undefined,
         memoryRoot: optional(args, 'memory-root'),
-        allowSensitive: args['allow-sensitive'] === true,
+        sensitiveAllowlist,
       });
       console.log(`zip:      ${result.zipPath}`);
       console.log(`manifest: ${result.sidecarPath}`);
@@ -190,8 +197,11 @@ function main(argv: readonly string[]): number {
       const flagged = result.files.filter((file) => file.scan === 'flagged');
       console.log(`flagged:  ${flagged.length}`);
       for (const file of flagged) console.log(`  ! ${file.path} [${file.findings.join(', ')}]`);
-      if (args['allow-sensitive'] === true) {
-        console.error('[warn] --allow-sensitive was used: the secret scan was bypassed for this package.');
+      if (sensitiveAllowlist) {
+        console.error(
+          `[warn] allowlisted by hand: ${sensitiveAllowlist.paths.join(', ')} ` +
+            `(reason: ${sensitiveAllowlist.reason}). The scan did not clear these.`,
+        );
       }
       return 0;
     }
@@ -202,14 +212,14 @@ function main(argv: readonly string[]): number {
           'usage: node src/cli.ts <command> [flags]',
           '',
           '  init     --root <dir> --agent <id>',
-          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> (--body <b> | --body-file <f>) [--content-class raw|distilled]',
+          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> --content-class raw|distilled (--body <b> | --body-file <f>)',
           '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
           '  list     --root <dir> --agent <id> [--json]',
           '  delete   --root <dir> --agent <id> --id <memory-id>',
           '  reindex  --root <dir> --agent <id>',
           '  search   --root <dir> --agent <id> --query <text>',
           '  policy   --root <dir> [--set key=true|false]',
-          '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-sensitive]',
+          '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-flagged <paths> --allow-reason <text>]',
         ].join('\n'),
       );
       return command === '' || command === 'help' ? 0 : 2;

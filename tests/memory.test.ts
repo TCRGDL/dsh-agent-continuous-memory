@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
+import { memoryFilePath } from '../src/core/paths.ts';
 
 const roots: string[] = [];
 
@@ -29,6 +30,7 @@ describe('MemoryService', () => {
 
   test('creates a Markdown card with front matter and reads it back', () => {
     const created = service.create({
+        contentClass: 'distilled',
       kind: 'lesson',
       title: '沙箱里 node --test 会 EPERM',
       sourceId: 'conv-2026-10-23-a',
@@ -57,12 +59,14 @@ describe('MemoryService', () => {
 
   test('round-trips quotes, colons and backslashes in the title', () => {
     const title = 'title: with "quotes", a \\ backslash and 中文';
-    const created = service.create({ kind: 'fact', title, sourceId: 'conv-x', body: 'body' });
+    const created = service.create({
+        contentClass: 'distilled', kind: 'fact', title, sourceId: 'conv-x', body: 'body' });
     assert.equal(service.read(created.meta.id).meta.title, title);
   });
 
   test('lists newest first and deletes', () => {
     const first = service.create({
+        contentClass: 'distilled',
       kind: 'fact',
       title: 'first',
       sourceId: 's1',
@@ -70,6 +74,7 @@ describe('MemoryService', () => {
       recordedAt: new Date('2026-10-01T00:00:00Z'),
     });
     const second = service.create({
+        contentClass: 'distilled',
       kind: 'fact',
       title: 'second',
       sourceId: 's2',
@@ -89,19 +94,23 @@ describe('MemoryService', () => {
 
   test('rejects malformed input instead of writing junk', () => {
     assert.throws(
-      () => service.create({ kind: 'experience', title: '  ', sourceId: 's', body: 'b' }),
+      () => service.create({
+        contentClass: 'distilled', kind: 'experience', title: '  ', sourceId: 's', body: 'b' }),
       { name: 'ValidationError' },
     );
     assert.throws(
-      () => service.create({ kind: 'experience', title: 'two\nlines', sourceId: 's', body: 'b' }),
+      () => service.create({
+        contentClass: 'distilled', kind: 'experience', title: 'two\nlines', sourceId: 's', body: 'b' }),
       { name: 'ValidationError' },
     );
     assert.throws(
-      () => service.create({ kind: 'experience', title: 't', sourceId: 's', body: '   ' }),
+      () => service.create({
+        contentClass: 'distilled', kind: 'experience', title: 't', sourceId: 's', body: '   ' }),
       { name: 'ValidationError' },
     );
     assert.throws(
-      () => service.create({ kind: 'nonsense' as never, title: 't', sourceId: 's', body: 'b' }),
+      () => service.create({
+        contentClass: 'distilled', kind: 'nonsense' as never, title: 't', sourceId: 's', body: 'b' }),
       { name: 'ValidationError' },
     );
     assert.throws(() => service.read('../../etc/passwd'), { name: 'ValidationError' });
@@ -109,11 +118,13 @@ describe('MemoryService', () => {
 
   test('caps body size', () => {
     assert.throws(
-      () => service.create({ kind: 'fact', title: 't', sourceId: 's', body: 'x'.repeat(64 * 1024 + 1) }),
+      () => service.create({
+        contentClass: 'distilled', kind: 'fact', title: 't', sourceId: 's', body: 'x'.repeat(64 * 1024 + 1) }),
       { name: 'ValidationError' },
     );
     assert.doesNotThrow(() =>
-      service.create({ kind: 'fact', title: 't2', sourceId: 's', body: 'x'.repeat(1024) }),
+      service.create({
+        contentClass: 'distilled', kind: 'fact', title: 't2', sourceId: 's', body: 'x'.repeat(1024) }),
     );
   });
 
@@ -124,7 +135,8 @@ describe('MemoryService', () => {
   });
 
   test('model context is blocked until the user allows cloud egress', () => {
-    const card = service.create({ kind: 'fact', title: 't', sourceId: 's', body: 'secret body' });
+    const card = service.create({
+        contentClass: 'distilled', kind: 'fact', title: 't', sourceId: 's', body: 'secret body' });
 
     assert.throws(() => service.contextForModel([card.meta.id]), { name: 'PolicyError' });
 
@@ -135,7 +147,8 @@ describe('MemoryService', () => {
   test('revoking a permission takes effect on the very next call', () => {
     setPolicyFlag(root, 'allowCloudContext', true);
     const live = new MemoryService({ root, agentId: 'agent_a' });
-    const card = live.create({ kind: 'fact', title: 't', sourceId: 's', body: 'body' });
+    const card = live.create({
+        contentClass: 'distilled', kind: 'fact', title: 't', sourceId: 's', body: 'body' });
 
     assert.match(live.contextForModel([card.meta.id]), /body/);
 
@@ -157,6 +170,85 @@ describe('MemoryService', () => {
 
     setPolicyFlag(root, 'allowRawConversationEgress', true);
     assert.match(service.contextForModel([card.meta.id]), /逐字对话/);
+  });
+
+  test('contentClass is mandatory for direct API callers', () => {
+    assert.throws(
+      () => service.create({ kind: 'fact', title: 't', sourceId: 's', body: 'b' } as never),
+      { name: 'ValidationError' },
+    );
+    assert.throws(
+      () =>
+        service.create({
+          kind: 'fact',
+          title: 't',
+          sourceId: 's',
+          body: 'b',
+          contentClass: 'nope' as never,
+        }),
+      { name: 'ValidationError' },
+    );
+  });
+
+  test('legacy 4-character ids still scan, index, search and delete', () => {
+    const legacy = 'mem-20260101-000000-abcd';
+    const text = [
+      '---',
+      `id: "${legacy}"`,
+      'agent_id: "agent_a"',
+      'kind: "fact"',
+      'title: "legacy card"',
+      'source_id: "conv-old"',
+      'event_time: null',
+      'recorded_at: "2026-01-01T00:00:00.000Z"',
+      'tags: []',
+      '---',
+      '',
+      'legacy body mentioning EPERM',
+      '',
+    ].join('\n');
+
+    service.init();
+    writeFileSync(memoryFilePath(root, 'agent_a', legacy), text, 'utf8');
+
+    const listed = service.list();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]!.meta.id, legacy);
+    // No classification field on disk: must be treated as raw, not distilled.
+    assert.equal(listed[0]!.meta.containsRawConversation, true);
+
+    const index = service.reindex();
+    assert.equal(index.entries.length, 1);
+    assert.equal(index.entries[0]!.sha256, listed[0]!.digest);
+
+    assert.equal(service.search('EPERM').length, 1);
+
+    setPolicyFlag(root, 'allowCloudContext', true);
+    assert.throws(() => service.contextForModel([legacy]), { name: 'PolicyError' });
+
+    service.remove(legacy);
+    assert.equal(service.list().length, 0);
+  });
+
+  test('id suffixes other than 4 or 6 characters are rejected', () => {
+    for (const bad of [
+      'mem-20260101-000000-abc',
+      'mem-20260101-000000-abcde',
+      'mem-20260101-000000-abcdefabcdef',
+    ]) {
+      assert.throws(() => service.read(bad), { name: 'ValidationError' });
+    }
+  });
+
+  test('new ids carry a 6-character suffix', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 't',
+      sourceId: 's',
+      body: 'b',
+    });
+    assert.match(card.meta.id, /-[a-z0-9]{6}$/);
   });
 
   test('memory root defaults outside the working tree', () => {

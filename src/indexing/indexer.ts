@@ -10,7 +10,6 @@ import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
-import { hashFile } from '../core/hash.ts';
 import type { IndexEntry, MemoryIndex } from '../core/memory-types.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 
@@ -27,7 +26,7 @@ export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
     sourceId: record.meta.sourceId,
     eventTime: record.meta.eventTime,
     recordedAt: record.meta.recordedAt,
-    sha256: hashFile(record.filePath),
+    sha256: record.digest,
     path: toIndexPath(store, record.filePath),
   }));
 
@@ -89,7 +88,7 @@ export function indexIsFresh(store: LocalMemoryStore, index: MemoryIndex): boole
     const entry = byId.get(record.meta.id);
     if (!entry) return false;
     return (
-      entry.sha256 === hashFile(record.filePath) &&
+      entry.sha256 === record.digest &&
       entry.title === record.meta.title &&
       entry.kind === record.meta.kind &&
       entry.sourceId === record.meta.sourceId &&

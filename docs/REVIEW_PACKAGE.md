@@ -49,7 +49,7 @@ MANIFEST.json        # 每个文件的字节数、sha256、扫描状态
 
 清单里不写本机绝对路径：只有 `memory_root_excluded: true` 这类状态，避免把用户名和目录布局随包外发。
 
-`allowSensitive: true` 只用于"人工看过了，确实是测试夹具"的情况，包里会把该文件标记为 `flagged`。
+`--allow-flagged <paths> --allow-reason <text>` 是逐文件白名单：只放行你点名的那些命中，理由写进包内 `MANIFEST.json`，CLI 也会打印警告。它不能一次性关掉扫描。
 
 ## 上传前请你确认
 

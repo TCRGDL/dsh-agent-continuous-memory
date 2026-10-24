@@ -47,8 +47,18 @@ export interface PackInput {
   testResults?: string;
   memoryRoot?: string;
   /** Escape hatch for a deliberate, manually reviewed hit (e.g. a test fixture). */
-  allowSensitive?: boolean;
+  sensitiveAllowlist?: SensitiveAllowlist;
   now?: Date;
+}
+
+/**
+ * Per-path permission to ship a flagged file. Not a blanket switch: it names
+ * exactly which findings were reviewed by hand and why.
+ */
+export interface SensitiveAllowlist {
+  /** Relative file paths, plus `REVIEW.md` / `test_results.txt` if flagged. */
+  paths: string[];
+  reason: string;
 }
 
 export interface PackFileResult {
@@ -83,7 +93,7 @@ export const MAX_DEPTH = 24;
 export const EXCLUDE_RULES: readonly ExcludeRule[] = [
   { reason: 'env file', pattern: /(^|\/)\.env(\..*)?$/i },
   { reason: 'key material', pattern: /\.(pem|key|p12|pfx|kdbx|secret)$/i },
-  { reason: 'vcs internals', pattern: /(^|\/)\.git(\/|$)/ },
+  { reason: 'vcs internals', pattern: /(^|\/)\.git(\/|$)/i },
   { reason: 'dependencies', pattern: /(^|\/)node_modules(\/|$)/ },
   { reason: 'memory directory', pattern: /(^|\/)(memories?|inbox|outbox|user_data|conversations)(\/|$)/i },
   { reason: 'memory directory', pattern: /(^|\/)AgentMemory(\/|$)/ },
@@ -341,22 +351,37 @@ export function buildReviewPack(input: PackInput): PackResult {
   const reviewFindings = scanText(input.reviewMarkdown);
   const testFindings = scanText(testDocRaw);
 
-  const flagged =
-    files.filter((file) => file.scan === 'flagged').length +
-    (reviewFindings.length > 0 ? 1 : 0) +
-    (testFindings.length > 0 ? 1 : 0);
+  const flaggedItems: { path: string; findings: string[] }[] = [
+    ...files.filter((file) => file.scan === 'flagged').map((file) => ({
+      path: file.path,
+      findings: file.findings,
+    })),
+    ...(reviewFindings.length > 0 ? [{ path: 'REVIEW.md', findings: reviewFindings }] : []),
+    ...(testFindings.length > 0 ? [{ path: 'test_results.txt', findings: testFindings }] : []),
+  ];
+  const flagged = flaggedItems.length;
 
-  if (flagged > 0 && input.allowSensitive !== true) {
-    const detail: string[] = [];
-    for (const file of files.filter((entry) => entry.scan === 'flagged')) {
-      detail.push(`${file.path} [${file.findings.join(', ')}]`);
+  const allowlist = input.sensitiveAllowlist;
+  if (allowlist) {
+    if (typeof allowlist.reason !== 'string' || allowlist.reason.trim() === '') {
+      throw new ValidationError('sensitiveAllowlist requires a non-empty reason');
     }
-    if (reviewFindings.length > 0) detail.push(`REVIEW.md [${reviewFindings.join(', ')}]`);
-    if (testFindings.length > 0) detail.push(`test_results.txt [${testFindings.join(', ')}]`);
-    throw new SecurityError(
-      `secret scan failed for ${detail.length} item(s): ${detail.join('; ')}. ` +
-        'Remove the content, or pass allowSensitive after a manual review.',
-    );
+    if (!Array.isArray(allowlist.paths) || allowlist.paths.length === 0) {
+      throw new ValidationError('sensitiveAllowlist requires at least one path');
+    }
+  }
+
+  if (flagged > 0) {
+    const notAllowed = allowlist
+      ? flaggedItems.filter((item) => !allowlist.paths.includes(item.path))
+      : flaggedItems;
+    if (notAllowed.length > 0) {
+      const detail = notAllowed.map((item) => `${item.path} [${item.findings.join(', ')}]`).join('; ');
+      throw new SecurityError(
+        `secret scan failed for ${notAllowed.length} item(s): ${detail}. ` +
+          'Remove the content, or allowlist exactly those paths with a reason after a manual review.',
+      );
+    }
   }
 
   const manifest = {
@@ -366,6 +391,15 @@ export function buildReviewPack(input: PackInput): PackResult {
     // machine layout (user name, drive, directory names) is not their business.
     memory_root_excluded: true,
     memory_root_is_outside_project: true,
+    ...(allowlist && flagged > 0
+      ? {
+          sensitive_allowlisted: flaggedItems.map((item) => ({
+            path: item.path,
+            findings: item.findings,
+            reason: allowlist.reason,
+          })),
+        }
+      : {}),
     note: 'zip_entries 只记录在旁车文件中；本文件在包内。',
     files: files.map((file) => ({
       path: file.path,

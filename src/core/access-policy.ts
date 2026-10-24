@@ -10,9 +10,9 @@
  */
 
 import { existsSync, mkdirSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PolicyError, ValidationError } from './errors.ts';
-import { policyPath, resolveMemoryRoot } from './paths.ts';
+import { resolveMemoryRoot } from './paths.ts';
 import { ensureSafeSubdir, readFileVerified, realPath, writeFileAtomic } from './fs-safe.ts';
 import type { Policy, PolicyKey } from './memory-types.ts';
 
@@ -21,10 +21,11 @@ export const AGENT_ID_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 
 /**
  * Fixed shape so ids are greppable and can never contain a path separator.
- * The suffix length is a range because early cards used 4 characters and newer
- * ones use 6; both must stay readable so an upgrade never hides old memories.
+ * Exactly two accepted suffix lengths: 4 (early cards) and 6 (current
+ * generator). Nothing in between, so the rule stays a whitelist rather than a
+ * range reserved "just in case".
  */
-export const MEMORY_ID_RE = /^mem-\d{8}-\d{6}-[a-z0-9]{4,12}$/;
+export const MEMORY_ID_RE = /^mem-\d{8}-\d{6}-(?:[a-z0-9]{4}|[a-z0-9]{6})$/;
 
 export function assertAgentId(agentId: unknown): string {
   if (typeof agentId !== 'string' || !AGENT_ID_RE.test(agentId)) {
@@ -77,8 +78,17 @@ function canonicalRoot(root?: string): string {
 }
 
 export function loadPolicy(root?: string): Policy {
-  const base = resolveMemoryRoot(root);
-  const file = policyPath(base);
+  const resolved = resolveMemoryRoot(root);
+  if (!existsSync(resolved)) return defaultPolicy();
+
+  const rootReal = realPath(resolved);
+  // The policy directory is checked component-by-component like the memory
+  // layout: a `policy` junction would otherwise let an external file decide
+  // whether this agent may send data out.
+  const dir = ensureSafeSubdir(rootReal, ['policy'], false);
+  if (!dir) return defaultPolicy();
+
+  const file = join(dir, 'policy.json');
   if (!existsSync(file)) return defaultPolicy();
 
   const raw: unknown = JSON.parse(readFileVerified(file, 'policy file').toString('utf8'));

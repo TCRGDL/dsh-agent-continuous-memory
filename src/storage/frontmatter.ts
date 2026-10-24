@@ -107,7 +107,10 @@ export function parseMemory(text: string, sourcePath: string): ParsedMemory {
     tags = parsed as string[];
   }
 
-  const rawFlag = (fields.get('contains_raw_conversation') ?? 'false').trim();
+  // Cards written before the field existed are treated as raw conversation:
+  // we cannot prove they were distilled, and guessing "safe" is the one guess
+  // that must never be made here.
+  const rawFlag = (fields.get('contains_raw_conversation') ?? 'true').trim();
   if (rawFlag !== 'true' && rawFlag !== 'false') {
     throw new ValidationError(`${sourcePath}: "contains_raw_conversation" must be true or false`);
   }

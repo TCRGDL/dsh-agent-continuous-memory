@@ -42,6 +42,8 @@ export interface MemoryRecord {
   body: string;
   /** Absolute path on disk, for the CLI / debugging only. */
   filePath: string;
+  /** sha256 of exactly the bytes this record was parsed from. */
+  digest: string;
 }
 
 export interface CreateMemoryInput {
@@ -52,12 +54,11 @@ export interface CreateMemoryInput {
   eventTime?: string | null;
   tags?: string[];
   /**
-   * What the body is. `raw` means verbatim conversation and is gated by its own
-   * egress switch; `distilled` means a summary the agent wrote itself.
-   * Omitting it defaults to `distilled` — callers that accept arbitrary text
-   * (the CLI) must ask the user instead of guessing.
+   * What the body is. Required: an omitted class used to be read as "distilled",
+   * which let verbatim conversation bypass the raw-egress switch when a caller
+   * forgot the argument. Callers must now say which one they mean.
    */
-  contentClass?: 'distilled' | 'raw';
+  contentClass: 'distilled' | 'raw';
   /** Test hook: pin the timestamp instead of using `new Date()`. */
   recordedAt?: Date;
 }

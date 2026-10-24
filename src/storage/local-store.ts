@@ -23,6 +23,7 @@ import {
   writeExclusive,
 } from '../core/fs-safe.ts';
 import { parseMemory, serializeMemory } from './frontmatter.ts';
+import { sha256 } from '../core/hash.ts';
 import type { MemoryMeta, MemoryRecord } from '../core/memory-types.ts';
 
 /** A file that exists in the memory directory but cannot be trusted as a card. */
@@ -187,12 +188,15 @@ export class LocalMemoryStore {
    * through a handle so the bytes come from the file that was verified.
    */
   parseRecord(filePath: string): MemoryRecord {
-    const { meta, body } = parseMemory(readFileVerified(filePath).toString('utf8'), filePath);
+    const bytes = readFileVerified(filePath);
+    const { meta, body } = parseMemory(bytes.toString('utf8'), filePath);
     if (meta.agentId !== this.agentId) {
       throw new SecurityError(
         `memory file belongs to agent ${meta.agentId}, but store is for ${this.agentId}`,
       );
     }
-    return { meta, body, filePath };
+    // The digest comes from the same bytes that were parsed, so a file changed
+    // between "parse" and "hash" cannot produce a mismatched index entry.
+    return { meta, body, filePath, digest: sha256(bytes) };
   }
 }

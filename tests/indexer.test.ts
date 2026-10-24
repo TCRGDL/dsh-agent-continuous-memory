@@ -42,7 +42,8 @@ describe('index', () => {
   });
 
   test('rebuild scans Markdown files and records sha256 per entry', () => {
-    const card = service.create({ kind: 'lesson', title: '索引可重建', sourceId: 'conv-1', body: 'x' });
+    const card = service.create({
+        contentClass: 'distilled', kind: 'lesson', title: '索引可重建', sourceId: 'conv-1', body: 'x' });
     const index = rebuildIndex(service.store);
 
     assert.equal(index.entries.length, 1);
@@ -54,7 +55,8 @@ describe('index', () => {
   });
 
   test('deleting index.json is safe: it is rebuilt from the memory files', () => {
-    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
     rebuildIndex(service.store);
     rmSync(agentIndexPath(service.root, 'agent_a'));
 
@@ -63,7 +65,8 @@ describe('index', () => {
   });
 
   test('editing a memory file makes the index stale, and ensureIndex refreshes it', () => {
-    const card = service.create({ kind: 'fact', title: 'edit me', sourceId: 'c', body: 'before' });
+    const card = service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'edit me', sourceId: 'c', body: 'before' });
     const first = rebuildIndex(service.store);
     assert.ok(indexIsFresh(service.store, first));
 
@@ -76,15 +79,18 @@ describe('index', () => {
   });
 
   test('a deleted memory disappears from the rebuilt index', () => {
-    const card = service.create({ kind: 'fact', title: 'temp', sourceId: 'c', body: 'x' });
+    const card = service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'temp', sourceId: 'c', body: 'x' });
     rebuildIndex(service.store);
     service.remove(card.meta.id);
     assert.equal(rebuildIndex(service.store).entries.length, 0);
   });
 
   test('search matches title, source and kind; empty query returns nothing', () => {
-    service.create({ kind: 'lesson', title: '沙箱权限', sourceId: 'conv-42', body: 'x' });
-    service.create({ kind: 'fact', title: '别的', sourceId: 'conv-7', body: 'y' });
+    service.create({
+        contentClass: 'distilled', kind: 'lesson', title: '沙箱权限', sourceId: 'conv-42', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: '别的', sourceId: 'conv-7', body: 'y' });
     const index = rebuildIndex(service.store);
 
     assert.equal(searchIndex(index, '沙箱').length, 1);
@@ -95,7 +101,8 @@ describe('index', () => {
   });
 
   test('a planted index.json.tmp link is never written through', (t) => {
-    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
     const dir = agentDir(service.root, 'agent_a');
     const victim = join(service.root, 'victim.txt');
     writeFileSync(victim, 'ORIGINAL', 'utf8');
@@ -111,7 +118,8 @@ describe('index', () => {
   });
 
   test('a linked index.json is replaced rather than written through', (t) => {
-    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
     const indexPath = agentIndexPath(service.root, 'agent_a');
     const victim = join(service.root, 'victim.txt');
     writeFileSync(victim, 'ORIGINAL', 'utf8');
@@ -130,7 +138,8 @@ describe('index', () => {
   });
 
   test('hand-edited index metadata is detected as stale even when the hash matches', () => {
-    service.create({ kind: 'fact', title: 'REAL TITLE', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'REAL TITLE', sourceId: 'c', body: 'x' });
     rebuildIndex(service.store);
     const file = agentIndexPath(service.root, 'agent_a');
 
@@ -149,7 +158,8 @@ describe('index', () => {
   });
 
   test('a truncated index.json is treated as a stale cache and rebuilt', () => {
-    service.create({ kind: 'fact', title: 'survivor', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'survivor', sourceId: 'c', body: 'x' });
     rebuildIndex(service.store);
     const file = agentIndexPath(service.root, 'agent_a');
 
@@ -160,7 +170,8 @@ describe('index', () => {
   });
 
   test('an empty or structurally wrong index.json is rebuilt', () => {
-    service.create({ kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: 'one', sourceId: 'c', body: 'x' });
     rebuildIndex(service.store);
     const file = agentIndexPath(service.root, 'agent_a');
 
@@ -176,12 +187,14 @@ describe('index', () => {
 
   test('search reaches body text and returns a short excerpt', () => {
     service.create({
+        contentClass: 'distilled',
       kind: 'lesson',
       title: '一个看不出内容的标题',
       sourceId: 'conv-9',
       body: '当时 Node 报 EPERM，原因是管道 stdio 在受限环境里不可用。',
     });
-    service.create({ kind: 'fact', title: '无关', sourceId: 'conv-10', body: '什么都没有' });
+    service.create({
+        contentClass: 'distilled', kind: 'fact', title: '无关', sourceId: 'conv-10', body: '什么都没有' });
 
     const bodyHits = service.search('eperm');
     assert.equal(bodyHits.length, 1);

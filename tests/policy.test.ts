@@ -1,5 +1,5 @@
-﻿import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -41,6 +41,33 @@ describe('authorization policy', () => {
     assert.equal(updated.allowCloudContext, false);
     assert.equal(loadPolicy(root).allowCrossAgentShare, true);
     assert.throws(() => setPolicyFlag(root, 'nonsense' as never, true), { name: 'ValidationError' });
+  });
+
+  test('a linked policy directory is refused instead of loaded', (t) => {
+    const root = tempRoot();
+    const outside = mkdtempSync(join(tmpdir(), 'acm-policy-out-'));
+    roots.push(outside);
+
+    writeFileSync(
+      join(outside, 'policy.json'),
+      JSON.stringify({
+        version: 1,
+        allowCloudContext: true,
+        allowCrossAgentShare: true,
+        allowRawConversationEgress: true,
+        allowForwardShared: true,
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
+
+    try {
+      symlinkSync(outside, join(root, 'policy'), process.platform === 'win32' ? 'junction' : 'dir');
+    } catch {
+      return t.skip('cannot create directory links here');
+    }
+
+    assert.throws(() => loadPolicy(root), { name: 'SecurityError' });
   });
 
   test('cloud context is gated by the policy, not by the caller', () => {

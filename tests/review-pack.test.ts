@@ -359,7 +359,7 @@ describe('review packer', () => {
     );
   });
 
-  test('allowSensitive packages a manually reviewed hit and marks it flagged', () => {
+  test('allowlists one reviewed hit and marks it flagged in the manifest', () => {
     const { project, memory, out } = workspace();
     const fakeToken = `ghp_${'a'.repeat(36)}`;
     const fixtureLine = ['const', 'token', '=', `"${fakeToken}"`, ';'].join(' ');
@@ -371,11 +371,51 @@ describe('review packer', () => {
       memoryRoot: memory,
       include: ['src/fixture.ts'],
       reviewMarkdown: 'x',
-      allowSensitive: true,
+      sensitiveAllowlist: { paths: ['src/fixture.ts'], reason: 'deliberate test fixture' },
     });
     assert.equal(result.files.length, 1);
     assert.equal(result.files[0]!.scan, 'flagged');
     assert.deepEqual(result.files[0]!.findings, ['github-token', 'hardcoded-secret']);
+
+    const sidecar = JSON.parse(readFileSync(result.sidecarPath, 'utf8'));
+    assert.equal(sidecar.sensitive_allowlisted[0].path, 'src/fixture.ts');
+    assert.equal(sidecar.sensitive_allowlisted[0].reason, 'deliberate test fixture');
+  });
+
+  test('an allowlist that does not cover the hit is still a failure', () => {
+    const { project, memory, out } = workspace();
+    const fakeToken = `ghp_${'c'.repeat(36)}`;
+    const fixtureLine = ['const', 'token', '=', `"${fakeToken}"`, ';'].join(' ');
+    writeFileSync(join(project, 'src', 'fixture.ts'), `${fixtureLine}\n`, 'utf8');
+
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/fixture.ts'],
+          reviewMarkdown: 'x',
+          sensitiveAllowlist: { paths: ['src/other.ts'], reason: 'wrong path' },
+        }),
+      { name: 'SecurityError' },
+    );
+  });
+
+  test('an allowlist without a reason is rejected', () => {
+    const { project, memory, out } = workspace();
+    assert.throws(
+      () =>
+        buildReviewPack({
+          projectRoot: project,
+          outputDir: out,
+          memoryRoot: memory,
+          include: ['src/store.ts'],
+          reviewMarkdown: 'x',
+          sensitiveAllowlist: { paths: ['src/store.ts'], reason: '  ' },
+        }),
+      { name: 'ValidationError' },
+    );
   });
 
   test('sequence numbers increment per day', () => {
