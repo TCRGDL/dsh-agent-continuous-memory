@@ -11,7 +11,8 @@ import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { ValidationError } from './core/errors.ts';
-import type { PolicyKey } from './core/memory-types.ts';
+import { MEMORY_KINDS } from './core/memory-types.ts';
+import type { MemoryKind, PolicyKey } from './core/memory-types.ts';
 
 interface Args {
   [key: string]: string | boolean | undefined;
@@ -64,7 +65,7 @@ function main(argv: readonly string[]): number {
     case 'init': {
       const service = serviceFrom(args);
       service.init();
-      console.log(`initialised agent ${service.agentId} at ${service.store.memoriesDir}`);
+      console.log(`initialised agent ${service.agentId} at ${service.store.memoriesDirPath()}`);
       return 0;
     }
 
@@ -81,8 +82,15 @@ function main(argv: readonly string[]): number {
         throw new ValidationError('--content-class must be "raw" or "distilled"');
       }
 
+      const kindRaw = required(args, 'kind');
+      if (!MEMORY_KINDS.includes(kindRaw as MemoryKind)) {
+        throw new ValidationError(
+          `--kind must be one of ${MEMORY_KINDS.join(', ')}; got ${JSON.stringify(kindRaw)}`,
+        );
+      }
+
       const record = service.create({
-        kind: required(args, 'kind') as never,
+        kind: kindRaw as MemoryKind,
         title: required(args, 'title'),
         sourceId: required(args, 'source'),
         body,

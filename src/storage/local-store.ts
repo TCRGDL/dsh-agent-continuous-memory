@@ -83,6 +83,13 @@ export class LocalMemoryStore {
     return result.agentDir;
   }
 
+  /** The verified memories directory, creating it when missing. */
+  memoriesDirPath(): string {
+    const result = this.layout(true);
+    if (!result) throw new SecurityError('could not initialise the memory layout');
+    return result.memoriesDir;
+  }
+
   exists(memoryId: string): boolean {
     const result = this.layout(false);
     if (!result) return false;

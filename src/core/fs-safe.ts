@@ -100,7 +100,13 @@ export function ensureSafeSubdir(
 export function writeExclusive(path: string, data: string | Uint8Array): void {
   const fd = openSync(path, 'wx');
   try {
-    writeSync(fd, data);
+    // `writeSync` has separate overloads for strings and byte arrays; passing
+    // the union straight in matches neither, so branch on the actual type.
+    if (typeof data === 'string') {
+      writeSync(fd, data);
+    } else {
+      writeSync(fd, data);
+    }
   } finally {
     closeSync(fd);
   }
