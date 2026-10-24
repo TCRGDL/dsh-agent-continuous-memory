@@ -76,17 +76,24 @@ export class LocalMemoryStore {
     this.layout(true);
   }
 
-  /** The agent's own directory, with the link checks applied. */
+  /** The agent's own directory, with the link checks applied. Creates it if missing. */
   agentDirPath(): string {
     const result = this.layout(true);
     if (!result) throw new SecurityError('could not initialise the memory layout');
     return result.agentDir;
   }
 
-  /** The verified memories directory, creating it when missing. */
+  /**
+   * Path of the verified memories directory. Read-only: it never creates
+   * anything, so calling it cannot turn a typo into a directory tree.
+   */
   memoriesDirPath(): string {
-    const result = this.layout(true);
-    if (!result) throw new SecurityError('could not initialise the memory layout');
+    const result = this.layout(false);
+    if (!result) {
+      throw new NotFoundError(
+        `memory layout for agent ${this.agentId} does not exist yet; call init() first`,
+      );
+    }
     return result.memoriesDir;
   }
 
