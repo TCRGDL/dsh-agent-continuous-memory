@@ -18,8 +18,14 @@ function toIndexPath(store: LocalMemoryStore, filePath: string): string {
 }
 
 /** Scan every trustworthy memory file and rewrite `index.json` atomically. */
-export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
-  const entries: IndexEntry[] = store.scan().records.map((record) => ({
+export function rebuildIndex(
+  store: LocalMemoryStore,
+  read?: (path: string) => Buffer,
+): MemoryIndex {
+  // A scan that hits an I/O error throws here, before anything is written:
+  // the previous index stays untouched rather than being replaced by a
+  // partial view of the store.
+  const entries: IndexEntry[] = store.scan(read).records.map((record) => ({
     id: record.meta.id,
     kind: record.meta.kind,
     title: record.meta.title,

@@ -96,19 +96,55 @@ export function ensureSafeSubdir(
   return current;
 }
 
+/**
+ * Errors that mean "the filesystem could not answer", not "this file is bad".
+ * A scan that swallows these produces a *partial* index, and a partial index
+ * makes readable memories look deleted.
+ */
+const FATAL_IO_CODES = new Set([
+  'EACCES',
+  'EPERM',
+  'EIO',
+  'EBUSY',
+  'EMFILE',
+  'ENFILE',
+  'ENOSPC',
+  'EROFS',
+  'EAGAIN',
+  'ETIMEDOUT',
+]);
+
+export function isFatalIoError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
+  return typeof code === 'string' && FATAL_IO_CODES.has(code);
+}
+
 /** Create a file that must not already exist. Follows no links (O_EXCL). */
 export function writeExclusive(path: string, data: string | Uint8Array): void {
   const fd = openSync(path, 'wx');
   try {
-    // `writeSync` has separate overloads for strings and byte arrays; passing
-    // the union straight in matches neither, so branch on the actual type.
-    if (typeof data === 'string') {
-      writeSync(fd, data);
-    } else {
-      writeSync(fd, data);
-    }
+    writeAll(fd, data);
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * Write every byte, looping until the kernel reports the buffer is drained.
+ *
+ * `writeSync` returns the number of bytes actually written and is allowed to
+ * write less than asked. Treating one call as complete is how a memory card or
+ * an index ends up truncated on a full disk or a network share.
+ */
+export function writeAll(fd: number, data: string | Uint8Array): void {
+  const buffer = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+  let offset = 0;
+  while (offset < buffer.length) {
+    const written = writeSync(fd, buffer, offset, buffer.length - offset);
+    if (written <= 0) {
+      throw new Error(`write made no progress at offset ${offset} of ${buffer.length}`);
+    }
+    offset += written;
   }
 }
 
@@ -139,8 +175,7 @@ export function writeFileAtomic(dir: string, name: string, data: string): void {
  * file that `lstat` described. This closes the "check then open by path" window
  * that a path-only re-verification cannot close.
  */
-export function readFileVerified(path: string, label = path): Buffer {
-  const before = lstatSync(path);
+export function readFileVerified(path: string, label = path): Buffer {  const before = lstatSync(path);
   if (before.isSymbolicLink()) {
     throw new SecurityError(`${label} is a symlink: ${path}`);
   }

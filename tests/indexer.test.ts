@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { readFileVerified } from '../src/core/fs-safe.ts';
+import { memoryFilePath } from '../src/core/paths.ts';
 import {
   ensureIndex,
   indexIsFresh,
@@ -155,6 +157,61 @@ describe('index', () => {
     const refreshed = ensureIndex(service.store);
     assert.equal(refreshed.entries[0]!.title, 'REAL TITLE');
     assert.equal(refreshed.entries[0]!.kind, 'fact');
+  });
+
+  test('a fatal I/O error aborts the rebuild and keeps the previous index', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'kept',
+      sourceId: 'c',
+      body: 'x',
+    });
+    rebuildIndex(service.store);
+    const indexPath = agentIndexPath(service.root, 'agent_a');
+    const before = readFileSync(indexPath, 'utf8');
+
+    const deny = (path: string): Buffer => {
+      if (path === card.filePath) {
+        const error = new Error(`EACCES: permission denied, open '${path}'`) as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        throw error;
+      }
+      return readFileVerified(path);
+    };
+
+    assert.throws(
+      () => rebuildIndex(service.store, deny),
+      (error: NodeJS.ErrnoException) => error.code === 'EACCES',
+    );
+
+    assert.equal(readFileSync(indexPath, 'utf8'), before, 'old index must survive');
+    assert.equal(loadIndex(service.store)?.entries.length, 1);
+  });
+
+  test('a data error is recorded as an issue and does not abort the scan', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'good',
+      sourceId: 'c',
+      body: 'x',
+    });
+    const broken = 'mem-20260101-000000-dead00';
+    writeFileSync(
+      memoryFilePath(service.root, 'agent_a', broken),
+      '---\nid: "not-the-filename"\nagent_id: "agent_a"\n---\n',
+      'utf8',
+    );
+
+    const scan = service.store.scan();
+    assert.equal(scan.records.length, 1);
+    assert.equal(scan.records[0]!.meta.id, card.meta.id);
+    assert.equal(scan.issues.length, 1);
+    assert.equal(scan.issues[0]!.file, `${broken}.md`);
+
+    // A partial-but-valid index is fine here: the good card stays searchable.
+    assert.equal(rebuildIndex(service.store).entries.length, 1);
   });
 
   test('a truncated index.json is treated as a stale cache and rebuilt', () => {

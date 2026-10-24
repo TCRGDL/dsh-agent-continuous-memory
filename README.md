@@ -67,9 +67,11 @@ agent_individual_continuous_memory_system/
 **开发期：需要两个工具依赖。** 仅用于静态类型检查，不进入运行时：
 
 ```bash
-npm install          # typescript 5.9.3 + @types/node 22.20.5（版本由 package-lock.json 锁定）
-npm run typecheck    # tsc --noEmit
+pnpm install --frozen-lockfile   # typescript 5.9.3 + @types/node 22.20.5
+pnpm typecheck                   # tsc --noEmit
 ```
+
+包管理器统一为 **pnpm 11.28.5**（`packageManager` 字段已固定），`pnpm-lock.yaml` 是唯一权威锁文件。
 
 选 `@types/node@22` 是因为项目最低支持 Node 22.18；类型声明跟最低版本走，才不会被更高版本才有的 API 悄悄放进来。
 
@@ -138,14 +140,14 @@ node src/cli.ts policy  --set allowCloudContext=true
 ## 测试
 
 ```bash
-node --test tests/            # 常规
+pnpm test                     # = node --test（自动发现 tests/*.test.ts）
 node scripts/run-tests.ts     # 单进程兜底：某些受限环境下 --test 无法 spawn 子进程
-npm run typecheck             # 静态类型检查（需要先 npm install）
+pnpm typecheck                # 静态类型检查（需要先 pnpm install）
 ```
 
 测试通过不等于类型正确，两者分开跑、分开记录。
 
-当前 60 个测试（本机 59 通过、1 跳过），覆盖：写入/读取/删除、跨 Agent 隔离（含目录与文件链接、伪造归属）、索引重建/损坏恢复/元数据篡改检测、授权闸门与撤销即时生效、策略目录链接、内容分类缺失拒绝、审查包白名单/链接拒绝/排他输出/敏感扫描/回读校验。
+当前 66 个测试（本机 65 通过、1 跳过），覆盖：写入/读取/删除、跨 Agent 隔离（含目录与文件链接、伪造归属）、索引重建/损坏恢复/元数据篡改检测/致命 I/O 中止、授权闸门与撤销即时生效、策略目录链接、内容分类缺失拒绝、审查包白名单/链接拒绝/排他输出/敏感扫描/回读校验、整块写入完整性。
 
 跳过项是"文件符号链接"用例：Windows 下创建文件符号链接需要管理员权限，目录联接（junction）不需要，所以目录穿越的回归测试是实跑的。Linux 上该项会正常执行。
 

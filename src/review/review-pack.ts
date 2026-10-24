@@ -96,7 +96,7 @@ export const EXCLUDE_RULES: readonly ExcludeRule[] = [
   { reason: 'vcs internals', pattern: /(^|\/)\.git(\/|$)/i },
   { reason: 'dependencies', pattern: /(^|\/)node_modules(\/|$)/ },
   { reason: 'memory directory', pattern: /(^|\/)(memories?|inbox|outbox|user_data|conversations)(\/|$)/i },
-  { reason: 'memory directory', pattern: /(^|\/)AgentMemory(\/|$)/ },
+  { reason: 'memory directory', pattern: /(^|\/)AgentMemory(\/|$)/i },
   { reason: 'private directory', pattern: /(^|\/)(private|secrets)(\/|$)/i },
   { reason: 'credential-like name', pattern: /(^|\/)[^/]*(token|credential|passwd|password|cookie)[^/]*$/i },
   { reason: 'review output', pattern: /(^|\/)(review_outbox|\.artifacts)(\/|$)/ },

@@ -14,3 +14,4 @@ import '../tests/isolation.test.ts';
 import '../tests/indexer.test.ts';
 import '../tests/policy.test.ts';
 import '../tests/review-pack.test.ts';
+import '../tests/fs-safe.test.ts';

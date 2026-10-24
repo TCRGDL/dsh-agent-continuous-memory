@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.28.5",
   "description": "Local-first per-agent continuous memory system. Prototype covering plan stage 0 + first MVP slice.",
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test",
     "test:single": "node scripts/run-tests.ts",
     "typecheck": "tsc --noEmit",
     "cli": "node src/cli.ts"
