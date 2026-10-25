@@ -19,6 +19,16 @@ import {
   requireRawConversationEgress,
 } from './access-policy.ts';
 import { rollbackOrReport } from './write-safety.ts';
+import {
+  markIndexed,
+  partialDeletion,
+  purgeStaged,
+  readDeletionJournal,
+  recoverDeletions,
+  restoreStaged,
+  stageDeletion,
+} from '../storage/deletion.ts';
+import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import type { FileIdentity } from './fs-safe.ts';
 import { MEMORY_KINDS } from './memory-types.ts';
 import type {
@@ -84,6 +94,8 @@ export class MemoryService {
 
   init(): void {
     this.store.init();
+    // Finish or roll back deletions that were interrupted last time.
+    this.recoverDeletions();
   }
 
   create(input: CreateMemoryInput): MemoryRecord {
@@ -177,10 +189,48 @@ export class MemoryService {
 
   remove(memoryId: string): void {
     // Deleting first and failing to rebuild afterwards would leave a card gone
-    // while the old index still lists it. Check before touching the disk.
+    // while the old index still lists it.
     this.assertStoreHealthy();
-    this.store.remove(memoryId);
-    rebuildIndex(this.store);
+    // Verify ownership and existence before anything moves.
+    this.store.read(memoryId);
+
+    const staged = stageDeletion(this.store, memoryId);
+
+    try {
+      rebuildIndex(this.store);
+    } catch (error) {
+      if (restoreStaged(this.store, staged)) throw error;
+      throw partialDeletion(
+        memoryId,
+        staged.record.txid,
+        'the index rebuild failed and the card could not be restored safely',
+      );
+    }
+
+    try {
+      markIndexed(this.store, staged.record.txid);
+    } catch {
+      throw partialDeletion(
+        memoryId,
+        staged.record.txid,
+        'the index was committed but the deletion journal could not be updated',
+      );
+    }
+
+    // The deletion is logically complete at this point. A failed purge is
+    // recorded as an `indexed` journal entry and retried by recovery; the card
+    // must not become active again either way.
+    purgeStaged(this.store, staged);
+  }
+
+  /** Deletions that are logically done but whose quarantined file is still there. */
+  pendingDeletions(): DeletionRecord[] {
+    return readDeletionJournal(this.store).filter((record) => record.phase === 'indexed');
+  }
+
+  /** Finish or roll back deletions interrupted by a crash. Call at startup. */
+  recoverDeletions(): RecoveryReport {
+    return recoverDeletions(this.store);
   }
 
   /**

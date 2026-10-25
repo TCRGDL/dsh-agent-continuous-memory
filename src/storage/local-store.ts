@@ -91,6 +91,19 @@ export class LocalMemoryStore {
     return result.memoriesDir;
   }
 
+  /** Path for a memory id, validated, without reading anything. */
+  memoryFilePathFor(memoryId: string): string {
+    return memoryFilePath(this.root, this.agentId, memoryId);
+  }
+
+  /**
+   * Quarantine directory for staged deletions. Excluded from scanning by
+   * construction: `scan()` only ever reads `memories/`.
+   */
+  quarantineDirPath(create: boolean): string | null {
+    return ensureSafeSubdir(this.root, ['agents', this.agentId, 'quarantine'], create);
+  }
+
   exists(memoryId: string): boolean {
     const result = this.layout(false);
     if (!result) return false;

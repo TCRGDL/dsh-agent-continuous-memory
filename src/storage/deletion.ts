@@ -1,0 +1,304 @@
+/**
+ * Quarantine-based deletion with a minimal journal.
+ *
+ * Deleting a memory is three steps, not one:
+ *
+ *   1. stage   — move the card into `agents/<id>/quarantine/` and record what
+ *                was moved (identity included) in `deletion-journal.json`;
+ *   2. index   — rebuild and atomically replace `index.json`; only after this
+ *                is the deletion logically complete;
+ *   3. purge   — unlink the quarantined file and drop the journal record.
+ *
+ * If step 2 fails, the card is moved back (verified by device+inode). If that
+ * restore cannot be proven safe, the file stays in quarantine and the journal
+ * says so. If step 3 fails, the record stays as `indexed`: the card is already
+ * gone from the index and must not come back as an active memory.
+ *
+ * None of this is atomic. Between "check" and "rename" the filesystem can still
+ * change underneath us; every step re-verifies identity and reports rather than
+ * guessing. The journal is what makes an interrupted process recoverable on the
+ * next start.
+ */
+
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { PartialCommitError, SecurityError, UntrustedFileError } from '../core/errors.ts';
+import {
+  fileIdentity,
+  readFileVerified,
+  removeIfSameFile,
+  writeFileAtomic,
+} from '../core/fs-safe.ts';
+import type { FileIdentity } from '../core/fs-safe.ts';
+import type { LocalMemoryStore } from './local-store.ts';
+
+export interface DeletionRecord {
+  txid: string;
+  memoryId: string;
+  /** File name only, inside the agent's memories directory. */
+  originalName: string;
+  /** File name only, inside the agent's quarantine directory. */
+  quarantineName: string;
+  dev: number;
+  ino: number;
+  /** `staged` = not yet indexed; `indexed` = logically deleted, purge pending. */
+  phase: 'staged' | 'indexed';
+  stagedAt: string;
+}
+
+export interface RecoveryReport {
+  restored: string[];
+  purged: string[];
+  needsAttention: string[];
+}
+
+const JOURNAL_NAME = 'deletion-journal.json';
+
+function journalPath(store: LocalMemoryStore): string {
+  return join(store.agentDirPath(), JOURNAL_NAME);
+}
+
+export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
+  const file = journalPath(store);
+  if (!existsSync(file)) return [];
+  try {
+    const raw: unknown = JSON.parse(readFileVerified(file, 'deletion journal').toString('utf8'));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((entry): entry is DeletionRecord => {
+      return (
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as DeletionRecord).txid === 'string' &&
+        typeof (entry as DeletionRecord).memoryId === 'string' &&
+        typeof (entry as DeletionRecord).quarantineName === 'string'
+      );
+    });
+  } catch {
+    return [];
+  }
+}
+
+function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
+  if (records.length === 0) {
+    const file = journalPath(store);
+    if (existsSync(file)) rmSync(file);
+    return;
+  }
+  writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(records, null, 2)}\n`);
+}
+
+export interface StagedDeletion {
+  record: DeletionRecord;
+  originalPath: string;
+  quarantinePath: string;
+}
+
+/**
+ * Move one card into quarantine and record it. The caller owns the follow-up
+ * (index rebuild, restore on failure, purge on success).
+ */
+export function stageDeletion(store: LocalMemoryStore, memoryId: string): StagedDeletion {
+  const originalPath = store.memoryFilePathFor(memoryId);
+  const identity = fileIdentity(originalPath);
+  if (identity === null) {
+    throw new UntrustedFileError(`memory ${memoryId} disappeared before it could be staged`);
+  }
+
+  const quarantineDir = store.quarantineDirPath(true);
+  if (quarantineDir === null) {
+    throw new SecurityError('could not create the quarantine directory');
+  }
+  const txid = `del-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+  const quarantineName = `${memoryId}.${txid}.md`;
+  const quarantinePath = join(quarantineDir, quarantineName);
+
+  if (existsSync(quarantinePath)) {
+    throw new SecurityError(`refusing to overwrite a quarantined file: ${quarantineName}`);
+  }
+
+  const record: DeletionRecord = {
+    txid,
+    memoryId,
+    originalName: `${memoryId}.md`,
+    quarantineName,
+    dev: identity.dev,
+    ino: identity.ino,
+    phase: 'staged',
+    stagedAt: new Date().toISOString(),
+  };
+
+  // Journal first: if the process dies right after the rename, the next start
+  // sees "staged" plus a quarantined file and can restore it.
+  writeDeletionJournal(store, [...readDeletionJournal(store), record]);
+
+  try {
+    renameSync(originalPath, quarantinePath);
+  } catch (error) {
+    writeDeletionJournal(
+      store,
+      readDeletionJournal(store).filter((entry) => entry.txid !== txid),
+    );
+    throw error;
+  }
+
+  // rename preserves the inode; if it does not, we moved the wrong file.
+  const moved = fileIdentity(quarantinePath);
+  if (moved === null || moved.dev !== identity.dev || moved.ino !== identity.ino) {
+    try {
+      renameSync(quarantinePath, originalPath);
+    } catch {
+      // leave the journal entry; recoverDeletions() will report it
+    }
+    throw new UntrustedFileError(
+      `memory ${memoryId} changed while it was being moved to quarantine`,
+    );
+  }
+
+  return { record, originalPath, quarantinePath };
+}
+
+/** Mark the record as logically deleted (index committed). */
+export function markIndexed(store: LocalMemoryStore, txid: string): void {
+  const records = readDeletionJournal(store).map((entry) =>
+    entry.txid === txid ? { ...entry, phase: 'indexed' as const } : entry,
+  );
+  writeDeletionJournal(store, records);
+}
+
+/**
+ * Try to move a staged card back. Returns true only when the original file was
+ * restored and verified; otherwise the quarantine file and journal stay put.
+ */
+export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
+  const { record, originalPath, quarantinePath } = staged;
+
+  const movedIdentity = fileIdentity(quarantinePath);
+  if (
+    movedIdentity === null ||
+    movedIdentity.dev !== record.dev ||
+    movedIdentity.ino !== record.ino
+  ) {
+    return false;
+  }
+  if (existsSync(originalPath)) {
+    // Someone put a file back at the original name during the rebuild; never
+    // overwrite it. The staged copy stays quarantined and the journal reports it.
+    return false;
+  }
+
+  try {
+    renameSync(quarantinePath, originalPath);
+  } catch {
+    return false;
+  }
+
+  const restored = fileIdentity(originalPath);
+  const ok = restored !== null && restored.dev === record.dev && restored.ino === record.ino;
+  if (ok) {
+    writeDeletionJournal(
+      store,
+      readDeletionJournal(store).filter((entry) => entry.txid !== record.txid),
+    );
+  }
+  return ok;
+}
+
+/** Purge a quarantined file after a successful index commit. */
+export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
+  const { record, quarantinePath } = staged;
+  const identity = fileIdentity(quarantinePath);
+  if (identity === null) {
+    // Already gone: treat as purged and drop the record.
+    writeDeletionJournal(
+      store,
+      readDeletionJournal(store).filter((entry) => entry.txid !== record.txid),
+    );
+    return true;
+  }
+  if (identity.dev !== record.dev || identity.ino !== record.ino) {
+    // The quarantined file is not the one we staged; do not delete it.
+    return false;
+  }
+  if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino } as FileIdentity)) {
+    return false;
+  }
+  writeDeletionJournal(
+    store,
+    readDeletionJournal(store).filter((entry) => entry.txid !== record.txid),
+  );
+  return true;
+}
+
+/**
+ * Startup recovery.
+ *
+ * `staged` entries are un-finished deletions (the index was never committed):
+ * put the card back when that can be verified. `indexed` entries are logically
+ * deleted already, so only the physical purge remains.
+ */
+export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
+  const report: RecoveryReport = { restored: [], purged: [], needsAttention: [] };
+  const records = readDeletionJournal(store);
+  if (records.length === 0) return report;
+
+  const quarantineDir = store.quarantineDirPath(false);
+  const remaining: DeletionRecord[] = [];
+
+  for (const record of records) {
+    if (quarantineDir === null) {
+      report.needsAttention.push(`${record.memoryId}: quarantine directory is missing`);
+      remaining.push(record);
+      continue;
+    }
+
+    const quarantinePath = join(quarantineDir, record.quarantineName);
+    const originalPath = join(store.memoriesDirPath(), record.originalName);
+
+    if (record.phase === 'staged') {
+      if (existsSync(originalPath)) {
+        report.needsAttention.push(
+          `${record.memoryId}: original path is occupied; quarantined copy kept`,
+        );
+        remaining.push(record);
+        continue;
+      }
+      if (!existsSync(quarantinePath)) {
+        // Nothing to restore and nothing to delete: the record is stale.
+        continue;
+      }
+      const restored = restoreStaged(store, {
+        record,
+        originalPath,
+        quarantinePath,
+      });
+      if (restored) report.restored.push(record.memoryId);
+      else {
+        report.needsAttention.push(`${record.memoryId}: could not restore safely`);
+        remaining.push(record);
+      }
+      continue;
+    }
+
+    // phase === 'indexed'
+    if (!existsSync(quarantinePath)) continue;
+    const purged = purgeStaged(store, { record, originalPath, quarantinePath });
+    if (purged) report.purged.push(record.memoryId);
+    else {
+      report.needsAttention.push(`${record.memoryId}: quarantined file kept for manual cleanup`);
+      remaining.push(record);
+    }
+  }
+
+  writeDeletionJournal(store, remaining);
+  return report;
+}
+
+/** Report used when a deletion could not be finished. */
+export function partialDeletion(memoryId: string, txid: string, reason: string): PartialCommitError {
+  return new PartialCommitError(
+    `deletion of ${memoryId} is incomplete (txid ${txid}): ${reason}; ` +
+      'the card stays in quarantine and its journal record remains until recovery runs',
+    memoryId,
+  );
+}
