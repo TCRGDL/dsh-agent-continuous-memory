@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { readFileVerified } from '../src/core/fs-safe.ts';
+import { rebuildIndexWith } from '../src/indexing/rebuild-internal.ts';
 import { memoryFilePath } from '../src/core/paths.ts';
 import {
   ensureIndex,
@@ -159,35 +160,37 @@ describe('index', () => {
     assert.equal(refreshed.entries[0]!.kind, 'fact');
   });
 
-  test('a fatal I/O error aborts the rebuild and keeps the previous index', () => {
-    const card = service.create({
-      contentClass: 'distilled',
-      kind: 'fact',
-      title: 'kept',
-      sourceId: 'c',
-      body: 'x',
+  for (const code of ['EACCES', 'EPERM', 'EIO', 'EBUSY', 'ELOOP', 'ENOTDIR', 'EINVAL', 'ESTALE']) {
+    test(`a ${code} during scan aborts the rebuild and keeps the previous index`, () => {
+      const card = service.create({
+        contentClass: 'distilled',
+        kind: 'fact',
+        title: 'kept',
+        sourceId: 'c',
+        body: 'x',
+      });
+      rebuildIndex(service.store);
+      const indexPath = agentIndexPath(service.root, 'agent_a');
+      const before = readFileSync(indexPath, 'utf8');
+
+      const deny = (path: string): Buffer => {
+        if (path === card.filePath) {
+          const error = new Error(`${code}: simulated`) as NodeJS.ErrnoException;
+          error.code = code;
+          throw error;
+        }
+        return readFileVerified(path);
+      };
+
+      assert.throws(
+        () => rebuildIndexWith(service.store, deny),
+        (error: NodeJS.ErrnoException) => error.code === code,
+      );
+
+      assert.equal(readFileSync(indexPath, 'utf8'), before, 'old index must survive');
+      assert.equal(loadIndex(service.store)?.entries.length, 1);
     });
-    rebuildIndex(service.store);
-    const indexPath = agentIndexPath(service.root, 'agent_a');
-    const before = readFileSync(indexPath, 'utf8');
-
-    const deny = (path: string): Buffer => {
-      if (path === card.filePath) {
-        const error = new Error(`EACCES: permission denied, open '${path}'`) as NodeJS.ErrnoException;
-        error.code = 'EACCES';
-        throw error;
-      }
-      return readFileVerified(path);
-    };
-
-    assert.throws(
-      () => rebuildIndex(service.store, deny),
-      (error: NodeJS.ErrnoException) => error.code === 'EACCES',
-    );
-
-    assert.equal(readFileSync(indexPath, 'utf8'), before, 'old index must survive');
-    assert.equal(loadIndex(service.store)?.entries.length, 1);
-  });
+  }
 
   test('a data error is recorded as an issue and does not abort the scan', () => {
     const card = service.create({

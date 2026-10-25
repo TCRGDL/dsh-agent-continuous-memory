@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
-import type { IndexEntry, MemoryIndex } from '../core/memory-types.ts';
+import type { IndexEntry, MemoryIndex, MemoryRecord } from '../core/memory-types.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 
 function toIndexPath(store: LocalMemoryStore, filePath: string): string {
@@ -18,14 +18,19 @@ function toIndexPath(store: LocalMemoryStore, filePath: string): string {
 }
 
 /** Scan every trustworthy memory file and rewrite `index.json` atomically. */
-export function rebuildIndex(
+export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
+  // A scan that hits a filesystem error throws here, before anything is
+  // written: the previous index stays untouched rather than being replaced by
+  // a partial view of the store.
+  return writeIndex(store, store.scan().records);
+}
+
+/** Build and persist an index from records that were already scanned. */
+export function writeIndex(
   store: LocalMemoryStore,
-  read?: (path: string) => Buffer,
+  records: readonly MemoryRecord[],
 ): MemoryIndex {
-  // A scan that hits an I/O error throws here, before anything is written:
-  // the previous index stays untouched rather than being replaced by a
-  // partial view of the store.
-  const entries: IndexEntry[] = store.scan(read).records.map((record) => ({
+  const entries: IndexEntry[] = records.map((record) => ({
     id: record.meta.id,
     kind: record.meta.kind,
     title: record.meta.title,

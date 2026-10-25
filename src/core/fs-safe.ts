@@ -6,6 +6,13 @@
  * a symlink to a private file; a sidecar `.manifest.json` can be a link planted
  * before the packer runs. Every one of those is caught here rather than in each
  * caller, so storage, indexing and the review packer share one policy.
+ *
+ * Two other guarantees live here as well:
+ *   - new directories/files get restrictive modes on POSIX (0700 / 0600);
+ *     Windows inherits the parent directory ACL instead, which is documented
+ *     in README rather than emulated;
+ *   - a failed write removes only the file this call created, verified by
+ *     device+inode, so a file that was swapped underneath is never deleted.
  */
 
 import {
@@ -19,12 +26,18 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { SecurityError, ValidationError } from './errors.ts';
+import { SecurityError, UntrustedFileError, ValidationError } from './errors.ts';
 import { isInside } from './access-policy.ts';
+
+/** Only the owner may enter a memory directory (POSIX; Windows ignores it). */
+export const DIR_MODE = 0o700;
+/** Only the owner may read a memory, policy or index file (POSIX). */
+export const FILE_MODE = 0o600;
 
 export function realPath(path: string): string {
   return realpathSync.native(path);
@@ -72,7 +85,7 @@ export function ensureSafeSubdir(
 
     if (!existsSync(current)) {
       if (!create) return null;
-      mkdirSync(current);
+      mkdirSync(current, { mode: DIR_MODE });
       continue;
     }
 
@@ -96,36 +109,40 @@ export function ensureSafeSubdir(
   return current;
 }
 
-/**
- * Errors that mean "the filesystem could not answer", not "this file is bad".
- * A scan that swallows these produces a *partial* index, and a partial index
- * makes readable memories look deleted.
- */
-const FATAL_IO_CODES = new Set([
-  'EACCES',
-  'EPERM',
-  'EIO',
-  'EBUSY',
-  'EMFILE',
-  'ENFILE',
-  'ENOSPC',
-  'EROFS',
-  'EAGAIN',
-  'ETIMEDOUT',
-]);
-
-export function isFatalIoError(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
-  return typeof code === 'string' && FATAL_IO_CODES.has(code);
+/** Create a directory that must live under `rootReal`, with restrictive mode. */
+export function ensureRootDir(root: string): string {
+  if (!existsSync(root)) mkdirSync(root, { recursive: true, mode: DIR_MODE });
+  return realPath(root);
 }
 
-/** Create a file that must not already exist. Follows no links (O_EXCL). */
-export function writeExclusive(path: string, data: string | Uint8Array): void {
-  const fd = openSync(path, 'wx');
+export interface FileIdentity {
+  dev: number;
+  ino: number;
+}
+
+/** Device+inode of the current file at `path`, or null if it cannot be read. */
+export function fileIdentity(path: string): FileIdentity | null {
   try {
-    writeAll(fd, data);
-  } finally {
-    closeSync(fd);
+    const stat = lstatSync(path);
+    return { dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Delete `path` only if it is still the exact file described by `identity`.
+ * Used by cleanup paths: never remove something that was replaced meanwhile.
+ */
+export function removeIfSameFile(path: string, identity: FileIdentity | null): void {
+  if (identity === null) return;
+  const current = fileIdentity(path);
+  if (current === null) return;
+  if (current.dev !== identity.dev || current.ino !== identity.ino) return;
+  try {
+    unlinkSync(path);
+  } catch {
+    // best effort: the caller is already handling a failure
   }
 }
 
@@ -148,6 +165,40 @@ export function writeAll(fd: number, data: string | Uint8Array): void {
   }
 }
 
+/**
+ * Create a file that must not already exist (O_EXCL), write all of it, and
+ * remove it again if the write fails — but only if it is still our file.
+ */
+export function writeExclusive(path: string, data: string | Uint8Array): void {
+  writeExclusiveUsing(path, data, writeAll);
+}
+
+/** Injection seam for failure tests; not part of the public entry point. */
+export function writeExclusiveUsing(
+  path: string,
+  data: string | Uint8Array,
+  write: (fd: number, data: string | Uint8Array) => void,
+): void {
+  const fd = openSync(path, 'wx', FILE_MODE);
+  const identity = (() => {
+    try {
+      const stat = fstatSync(fd);
+      return { dev: stat.dev, ino: stat.ino };
+    } catch {
+      return null;
+    }
+  })();
+
+  try {
+    write(fd, data);
+  } catch (error) {
+    removeIfSameFile(path, identity);
+    throw error;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** `false` means "already exists"; anything else is rethrown. */
 export function tryWriteExclusive(path: string, data: string | Uint8Array): boolean {
   try {
@@ -163,11 +214,18 @@ export function tryWriteExclusive(path: string, data: string | Uint8Array): bool
  * Replace `dir/name` without ever writing through a pre-planted file name: the
  * temporary name is random and created with O_EXCL, so a planted `.tmp` link is
  * irrelevant. `rename` replaces the directory entry, not a link target.
+ * A failed rename removes the temporary file.
  */
 export function writeFileAtomic(dir: string, name: string, data: string): void {
   const temp = join(dir, `.${assertSafeComponent(name)}.${randomBytes(6).toString('hex')}.tmp`);
   writeExclusive(temp, data);
-  renameSync(temp, join(dir, name));
+  const identity = fileIdentity(temp);
+  try {
+    renameSync(temp, join(dir, name));
+  } catch (error) {
+    removeIfSameFile(temp, identity);
+    throw error;
+  }
 }
 
 /**
@@ -175,15 +233,16 @@ export function writeFileAtomic(dir: string, name: string, data: string): void {
  * file that `lstat` described. This closes the "check then open by path" window
  * that a path-only re-verification cannot close.
  */
-export function readFileVerified(path: string, label = path): Buffer {  const before = lstatSync(path);
+export function readFileVerified(path: string, label = path): Buffer {
+  const before = lstatSync(path);
   if (before.isSymbolicLink()) {
-    throw new SecurityError(`${label} is a symlink: ${path}`);
+    throw new UntrustedFileError(`${label} is a symlink: ${path}`);
   }
   if (!before.isFile()) {
-    throw new SecurityError(`${label} is not a regular file: ${path}`);
+    throw new UntrustedFileError(`${label} is not a regular file: ${path}`);
   }
   if (before.nlink > 1) {
-    throw new SecurityError(`${label} has ${before.nlink} hard links: ${path}`);
+    throw new UntrustedFileError(`${label} has ${before.nlink} hard links: ${path}`);
   }
 
   const noFollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
@@ -196,7 +255,7 @@ export function readFileVerified(path: string, label = path): Buffer {  const be
       after.size !== before.size ||
       after.nlink > 1
     ) {
-      throw new SecurityError(`${label} changed while it was being opened: ${path}`);
+      throw new UntrustedFileError(`${label} changed while it was being opened: ${path}`);
     }
     return readFileSync(fd);
   } finally {

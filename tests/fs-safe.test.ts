@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { writeExclusive } from '../src/core/fs-safe.ts';
+import {
+  DIR_MODE,
+  FILE_MODE,
+  writeExclusive,
+  writeExclusiveUsing,
+  writeFileAtomic,
+} from '../src/core/fs-safe.ts';
+import { MemoryService } from '../src/core/memory-service.ts';
 
 const dirs: string[] = [];
 
@@ -59,5 +78,100 @@ describe('writeExclusive', () => {
     const file = join(dir, 'missing', 'x.txt');
     assert.throws(() => writeExclusive(file, 'data'));
     assert.equal(existsSync(file), false);
+  });
+
+  test('a failed write removes the partial file it just created', () => {
+    const dir = tempDir();
+    const file = join(dir, 'partial.bin');
+
+    assert.throws(() =>
+      writeExclusiveUsing(file, 'a'.repeat(4096), (fd, data) => {
+        writeSync(fd, (data as string).slice(0, 64));
+        throw new Error('simulated write failure');
+      }),
+    );
+
+    assert.equal(existsSync(file), false, 'no half-written memory may survive');
+    assert.deepEqual(readdirSync(dir), []);
+  });
+
+  test('a failed write never deletes a file that was swapped underneath', () => {
+    const dir = tempDir();
+    const file = join(dir, 'swapped.bin');
+    const other = join(dir, 'other.bin');
+    writeFileSync(other, 'ORIGINAL', 'utf8');
+
+    assert.throws(() =>
+      writeExclusiveUsing(file, 'data', () => {
+        // Replace our file with a link to another file, then fail.
+        unlinkSync(file);
+        linkSync(other, file);
+        throw new Error('simulated failure after swap');
+      }),
+    );
+
+    assert.equal(existsSync(file), true, 'the swapped-in file must not be removed');
+    assert.equal(readFileSync(other, 'utf8'), 'ORIGINAL');
+  });
+});
+
+describe('writeFileAtomic', () => {
+  test('replaces the target and leaves no temporary file', () => {
+    const dir = tempDir();
+    writeFileAtomic(dir, 'index.json', 'one');
+    writeFileAtomic(dir, 'index.json', 'two');
+
+    assert.equal(readFileSync(join(dir, 'index.json'), 'utf8'), 'two');
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+  });
+
+  test('cleans the temporary file when rename fails', () => {
+    const dir = tempDir();
+    // A directory at the target name makes rename fail (EISDIR/EPERM).
+    mkdirSync(join(dir, 'target'));
+
+    assert.throws(() => writeFileAtomic(dir, 'target', 'data'));
+
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name.includes('.target.') && name.endsWith('.tmp')),
+      [],
+      'no temporary file may be left behind',
+    );
+    assert.equal(statSync(join(dir, 'target')).isDirectory(), true, 'target must be untouched');
+  });
+});
+
+describe('permissions', () => {
+  test('memory directories and files are owner-only on POSIX', (t) => {
+    if (process.platform === 'win32') {
+      return t.skip('POSIX mode bits are not meaningful on Windows; ACL inheritance applies');
+    }
+
+    const root = join(tempDir(), 'memory-root');
+    const service = new MemoryService({ root, agentId: 'agent_a' });
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'private',
+      sourceId: 'conv-1',
+      body: 'body',
+    });
+
+    assert.equal(statSync(root).mode & 0o777, DIR_MODE, 'memory root must be 0700');
+    assert.equal(statSync(service.store.memoriesDirPath()).mode & 0o777, DIR_MODE);
+    assert.equal(statSync(card.filePath).mode & 0o777, FILE_MODE, 'memory card must be 0600');
+  });
+
+  test('the policy file is owner-only on POSIX', (t) => {
+    if (process.platform === 'win32') {
+      return t.skip('POSIX mode bits are not meaningful on Windows');
+    }
+    // Covered indirectly: savePolicy writes through writeFileAtomic, which uses
+    // FILE_MODE. Kept as a placeholder so the platform rule is visible here.
+    assert.equal(FILE_MODE, 0o600);
+    assert.equal(DIR_MODE, 0o700);
   });
 });

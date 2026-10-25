@@ -18,21 +18,24 @@
  */
 
 import {
-  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   realpathSync,
-  unlinkSync,
-  writeSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { SecurityError, ValidationError } from '../core/errors.ts';
 import { isInside } from '../core/access-policy.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
-import { readFileVerified, samePath, tryWriteExclusive } from '../core/fs-safe.ts';
+import {
+  fileIdentity,
+  readFileVerified,
+  removeIfSameFile,
+  samePath,
+  tryWriteExclusive,
+  writeExclusive,
+} from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import { createZip, listZipEntries } from './zip.ts';
 
@@ -443,9 +446,9 @@ export function buildReviewPack(input: PackInput): PackResult {
   const stamp = stampOf(now);
   let sequence = nextSequence(outputReal, stamp);
   let zipPath = '';
-  let fd = -1;
+  const zipBuffer = createZip(entries, now);
 
-  for (let attempt = 0; attempt < 1000 && fd < 0; attempt += 1) {
+  for (let attempt = 0; attempt < 1000 && zipPath === ''; attempt += 1) {
     const candidate = join(outputReal, packageName(stamp, sequence));
     const sidecar = candidate.replace(/\.zip$/, '.manifest.json');
     // A pre-planted sidecar is a collision too: never write next to it.
@@ -454,20 +457,17 @@ export function buildReviewPack(input: PackInput): PackResult {
       continue;
     }
     try {
-      fd = openSync(candidate, 'wx');
+      // Exclusive create + full write; a failed write removes only this file.
+      writeExclusive(candidate, zipBuffer);
       zipPath = candidate;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       sequence += 1;
     }
   }
-  if (fd < 0) throw new SecurityError('could not allocate a free package name');
+  if (zipPath === '') throw new SecurityError('could not allocate a free package name');
 
-  try {
-    writeSync(fd, createZip(entries, now));
-  } finally {
-    closeSync(fd);
-  }
+  const zipIdentity = fileIdentity(zipPath);
 
   try {
     // Post-write verification against the real archive, not against our intent.
@@ -503,12 +503,8 @@ export function buildReviewPack(input: PackInput): PackResult {
 
     return { zipPath, sidecarPath, files, zipEntries, totalBytes };
   } catch (error) {
-    // No half-packages: if anything after the ZIP write fails, remove the ZIP.
-    try {
-      unlinkSync(zipPath);
-    } catch {
-      // best effort
-    }
+    // No half-packages: remove the ZIP only if it is still the file we wrote.
+    removeIfSameFile(zipPath, zipIdentity);
     throw error;
   }
 }

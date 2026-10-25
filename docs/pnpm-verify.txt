@@ -2,16 +2,15 @@
   os:        Windows 11 (win32 x64)
   node:      v24.21.0
   pnpm:      11.28.5
+  store:     H:\.pnpm-store\v11
+             (machine/configuration specific; not a project requirement)
 
-pnpm install --frozen-lockfile  (node_modules removed first)
-    Virtual store is at:             node_modules/.pnpm
-  Progress: resolved 3, reused 3, downloaded 0, added 3, done
-  
-  devDependencies:
-  + @types/node 22.20.5
-  + typescript 5.9.3
-  
-  Done in 585ms using pnpm v11.28.5
+pnpm install --frozen-lockfile
+  Already up to date
+  Done in 526ms using pnpm v11.28.5
+  Update available! 11.28.5 → 12.15.0.
+  Changelog: https://pnpm.io/v/12.15.0
+  To update, run: Invoke-WebRequest https://get.pnpm.io/install.ps1 -UseBasicParsing | Invoke-Expression
   exit=0
 
 pnpm typecheck
@@ -19,13 +18,13 @@ pnpm typecheck
   exit=0
 
 pnpm test
-  ℹ tests 66
-  ℹ suites 6
-  ℹ pass 65
+  ℹ tests 79
+  ℹ suites 8
+  ℹ pass 76
   ℹ fail 0
-  ℹ skipped 1
+  ℹ skipped 3
   exit=0
 
 lockfiles
   pnpm-lock.yaml:    910 bytes (authoritative)
-  package-lock.json: removed
+  package-lock.json: absent

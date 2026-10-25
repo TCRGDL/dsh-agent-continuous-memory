@@ -1,0 +1,18 @@
+/**
+ * Index rebuild with an injectable reader — test seam only.
+ *
+ * Deliberately NOT exported from `src/index.ts`: a host must not be able to
+ * hand the storage layer a reader that skips `readFileVerified()`. Tests import
+ * this module directly to simulate filesystem failures (EACCES, ELOOP, ...).
+ */
+
+import { scanMemories } from '../storage/scan.ts';
+import type { ReadBytes } from '../storage/scan.ts';
+import type { LocalMemoryStore } from '../storage/local-store.ts';
+import type { MemoryIndex } from '../core/memory-types.ts';
+import { writeIndex } from './indexer.ts';
+
+export function rebuildIndexWith(store: LocalMemoryStore, read: ReadBytes): MemoryIndex {
+  const records = scanMemories(store.memoriesDirPath(), store.agentId, read).records;
+  return writeIndex(store, records);
+}

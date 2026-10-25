@@ -9,11 +9,17 @@
  * store, so a planted `policy.json` symlink cannot redirect writes.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { PolicyError, ValidationError } from './errors.ts';
 import { resolveMemoryRoot } from './paths.ts';
-import { ensureSafeSubdir, readFileVerified, realPath, writeFileAtomic } from './fs-safe.ts';
+import {
+  ensureRootDir,
+  ensureSafeSubdir,
+  readFileVerified,
+  realPath,
+  writeFileAtomic,
+} from './fs-safe.ts';
 import type { Policy, PolicyKey } from './memory-types.ts';
 
 /** Lowercase, 2..32 chars, no separators, no dots — nothing that can traverse. */
@@ -73,8 +79,7 @@ export function defaultPolicy(now: Date = new Date()): Policy {
 
 function canonicalRoot(root?: string): string {
   const resolved = resolveMemoryRoot(root);
-  if (!existsSync(resolved)) mkdirSync(resolved, { recursive: true });
-  return realPath(resolved);
+  return ensureRootDir(resolved);
 }
 
 export function loadPolicy(root?: string): Policy {

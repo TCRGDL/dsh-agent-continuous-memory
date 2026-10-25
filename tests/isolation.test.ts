@@ -69,7 +69,7 @@ describe('agent isolation', () => {
     b.init();
     writeFileSync(memoryFilePath(root, 'agent_b', 'mem-20260101-000000-ffff00'), stolen, 'utf8');
 
-    assert.throws(() => b.read('mem-20260101-000000-ffff00'), { name: 'SecurityError' });
+    assert.throws(() => b.read('mem-20260101-000000-ffff00'), { name: 'UntrustedFileError' });
   });
 
   test('each agent resolves to its own directory, and paths stay inside it', () => {
@@ -128,7 +128,7 @@ describe('agent isolation', () => {
       return t.skip('cannot create hard links here');
     }
 
-    assert.throws(() => a.read('mem-20260101-000000-aaaa00'), { name: 'SecurityError' });
+    assert.throws(() => a.read('mem-20260101-000000-aaaa00'), { name: 'UntrustedFileError' });
     assert.equal(a.list().length, 0, 'a foreign file must not appear in A list');
   });
 

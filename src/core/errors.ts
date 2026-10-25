@@ -36,6 +36,21 @@ export class PolicyError extends AppError {
   }
 }
 
+/**
+ * A file that exists in the memory directory but cannot be trusted as a card:
+ * it is a link, a hard link, owned by another agent, or it changed while being
+ * read. These are content-level findings — the scan reports them and continues.
+ *
+ * Deliberately distinct from a filesystem error (EACCES, EIO, ELOOP ...), which
+ * means "the filesystem could not answer" and must abort the scan instead of
+ * producing a partial index.
+ */
+export class UntrustedFileError extends AppError {
+  constructor(message: string) {
+    super('UNTRUSTED_FILE', message);
+  }
+}
+
 /** Requested object does not exist where the caller is allowed to look. */
 export class NotFoundError extends AppError {
   constructor(message: string) {

@@ -11,35 +11,24 @@
  * filesystem checks run.
  */
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { NotFoundError, SecurityError } from '../core/errors.ts';
-import { MEMORY_ID_RE, assertAgentId, assertMemoryId } from '../core/access-policy.ts';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { NotFoundError, SecurityError, UntrustedFileError } from '../core/errors.ts';
+import { assertAgentId, assertMemoryId } from '../core/access-policy.ts';
 import { memoryFilePath, resolveMemoryRoot } from '../core/paths.ts';
 import {
+  DIR_MODE,
+  ensureRootDir,
   ensureSafeSubdir,
-  isFatalIoError,
   readFileVerified,
-  realPath,
   writeExclusive,
 } from '../core/fs-safe.ts';
 import { parseMemory, serializeMemory } from './frontmatter.ts';
+import { scanMemories } from './scan.ts';
+import type { ScanResult } from './scan.ts';
 import { sha256 } from '../core/hash.ts';
 import type { MemoryMeta, MemoryRecord } from '../core/memory-types.ts';
 
-/** A file that exists in the memory directory but cannot be trusted as a card. */
-export interface StoreIssue {
-  file: string;
-  reason: string;
-}
-
-/** Injection point for tests: how bytes for one file are obtained. */
-export type ReadBytes = (path: string) => Buffer;
-
-export interface ScanResult {
-  records: MemoryRecord[];
-  issues: StoreIssue[];
-}
+export type { ScanResult, StoreIssue } from './scan.ts';
 
 export class LocalMemoryStore {
   readonly root: string;
@@ -49,7 +38,7 @@ export class LocalMemoryStore {
     const resolved = resolveMemoryRoot(root);
     // Canonicalise once so a junctioned parent cannot make two spellings of the
     // same tree look like two different roots.
-    this.root = existsSync(resolved) ? realPath(resolved) : resolved;
+    this.root = existsSync(resolved) ? ensureRootDir(resolved) : resolved;
     this.agentId = assertAgentId(agentId);
   }
 
@@ -60,7 +49,7 @@ export class LocalMemoryStore {
   private layout(create: boolean): { agentDir: string; memoriesDir: string } | null {
     if (!existsSync(this.root)) {
       if (!create) return null;
-      mkdirSync(this.root, { recursive: true });
+      mkdirSync(this.root, { recursive: true, mode: DIR_MODE });
     }
 
     const agentDir = ensureSafeSubdir(this.root, ['agents', this.agentId], create);
@@ -129,7 +118,7 @@ export class LocalMemoryStore {
 
     const record = this.parseRecord(filePath);
     if (record.meta.id !== memoryId) {
-      throw new SecurityError(
+      throw new UntrustedFileError(
         `memory file ${memoryId} claims id ${record.meta.id}; refusing to trust it`,
       );
     }
@@ -138,51 +127,13 @@ export class LocalMemoryStore {
 
   /**
    * Walk the directory and return every trustworthy card plus a report of files
-   * that were skipped. A renamed or truncated file is reported, never silently
-   * indexed under a wrong id — an index entry that disagrees with its file is
-   * how "memory aliasing" starts.
+   * that were skipped. Filesystem errors abort the scan (see `scan.ts`), so a
+   * partial result can never be mistaken for a complete one.
    */
-  scan(read: ReadBytes = readFileVerified): ScanResult {
+  scan(): ScanResult {
     const result = this.layout(false);
     if (!result) return { records: [], issues: [] };
-
-    const records: MemoryRecord[] = [];
-    const issues: StoreIssue[] = [];
-
-    const names = readdirSync(result.memoriesDir)
-      .filter((entry) => entry.endsWith('.md'))
-      .sort();
-
-    for (const name of names) {
-      const expectedId = name.slice(0, -3);
-      if (!MEMORY_ID_RE.test(expectedId)) {
-        issues.push({ file: name, reason: 'filename is not a valid memory id' });
-        continue;
-      }
-      try {
-        const record = this.parseRecord(join(result.memoriesDir, name), read);
-        if (record.meta.id !== expectedId) {
-          issues.push({
-            file: name,
-            reason: `front matter id ${record.meta.id} does not match filename ${expectedId}`,
-          });
-          continue;
-        }
-        records.push(record);
-      } catch (error) {
-        // A file we cannot read is not evidence that the memory is gone. Abort
-        // the whole scan so no partial list can be written over the old index.
-        if (isFatalIoError(error)) throw error;
-        issues.push({ file: name, reason: error instanceof Error ? error.message : String(error) });
-      }
-    }
-
-    records.sort((left, right) => {
-      const byTime = right.meta.recordedAt.localeCompare(left.meta.recordedAt);
-      return byTime !== 0 ? byTime : left.meta.id.localeCompare(right.meta.id);
-    });
-
-    return { records, issues };
+    return scanMemories(result.memoriesDir, this.agentId);
   }
 
   /** Readable memories, newest first. Corrupt files are reported by `scan()`. */
@@ -208,11 +159,11 @@ export class LocalMemoryStore {
    * Parse a file already known to be inside this agent's directory, reading it
    * through a handle so the bytes come from the file that was verified.
    */
-  parseRecord(filePath: string, read: ReadBytes = readFileVerified): MemoryRecord {
-    const bytes = read(filePath);
+  parseRecord(filePath: string): MemoryRecord {
+    const bytes = readFileVerified(filePath);
     const { meta, body } = parseMemory(bytes.toString('utf8'), filePath);
     if (meta.agentId !== this.agentId) {
-      throw new SecurityError(
+      throw new UntrustedFileError(
         `memory file belongs to agent ${meta.agentId}, but store is for ${this.agentId}`,
       );
     }
