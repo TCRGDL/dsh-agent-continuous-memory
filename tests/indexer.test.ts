@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { IntegrityError } from '../src/core/errors.ts';
 import { readFileVerified } from '../src/core/fs-safe.ts';
 import { rebuildIndexWith } from '../src/indexing/rebuild-internal.ts';
 import { memoryFilePath } from '../src/core/paths.ts';
@@ -215,6 +216,51 @@ describe('index', () => {
 
     // A partial-but-valid index is fine here: the good card stays searchable.
     assert.equal(rebuildIndex(service.store).entries.length, 1);
+  });
+
+  test('an integrity issue blocks rebuild, ensure and freshness, and names the card', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'owned by A',
+      sourceId: 'c',
+      body: 'x',
+    });
+    rebuildIndex(service.store);
+    const indexPath = agentIndexPath(service.root, 'agent_a');
+    const before = readFileSync(indexPath, 'utf8');
+
+    // Rewrite the front matter so the file claims another agent.
+    const text = readFileSync(card.filePath, 'utf8').replace(
+      'agent_id: "agent_a"',
+      'agent_id: "agent_b"',
+    );
+    writeFileSync(card.filePath, text, 'utf8');
+
+    let caught: unknown;
+    try {
+      rebuildIndex(service.store);
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof IntegrityError, 'expected an IntegrityError');
+    assert.match(caught.message, /incomplete scan/);
+    assert.equal(caught.details.length, 1);
+    assert.match(caught.details[0]!, new RegExp(`${card.meta.id}\\.md`));
+    assert.match(caught.details[0]!, /belongs to agent agent_b/);
+    assert.equal(readFileSync(indexPath, 'utf8'), before, 'old index must survive');
+
+    // Same rule for ensureIndex(): refuse, do not overwrite.
+    assert.throws(() => ensureIndex(service.store), { name: 'IntegrityError' });
+    assert.equal(readFileSync(indexPath, 'utf8'), before);
+
+    // And the index on disk must not be served as fresh.
+    const loaded = loadIndex(service.store);
+    assert.ok(loaded);
+    assert.equal(indexIsFresh(service.store, loaded), false);
+
+    // Search goes through ensureIndex, so the caller sees the same reason.
+    assert.throws(() => service.search('owned'), { name: 'IntegrityError' });
   });
 
   test('a truncated index.json is treated as a stale cache and rebuilt', () => {

@@ -26,6 +26,14 @@ import type { MemoryRecord } from '../core/memory-types.ts';
 export interface StoreIssue {
   file: string;
   reason: string;
+  /**
+   * `data`  — the card's own content is malformed (bad front matter, id/filename
+   *           mismatch). Safe to skip: the card really is unreadable as written.
+   * `integrity` — the card cannot be trusted (link, hard link, foreign owner,
+   *           replaced mid-read). Skipping it would hide a real memory, so the
+   *           index must not be rebuilt from this scan.
+   */
+  severity: 'data' | 'integrity';
 }
 
 export interface ScanResult {
@@ -51,7 +59,7 @@ export function scanMemories(
   for (const name of names) {
     const expectedId = name.slice(0, -3);
     if (!MEMORY_ID_RE.test(expectedId)) {
-      issues.push({ file: name, reason: 'filename is not a valid memory id' });
+      issues.push({ file: name, reason: 'filename is not a valid memory id', severity: 'data' });
       continue;
     }
 
@@ -69,18 +77,24 @@ export function scanMemories(
         issues.push({
           file: name,
           reason: `front matter id ${meta.id} does not match filename ${expectedId}`,
+          severity: 'data',
         });
         continue;
       }
 
       records.push({ meta, body, filePath, digest: sha256(bytes) });
     } catch (error) {
-      // Only these two mean "this card is bad". Everything else means the
-      // filesystem could not answer, and a partial index must not be written.
-      if (error instanceof ValidationError || error instanceof UntrustedFileError) {
-        issues.push({ file: name, reason: error.message });
+      if (error instanceof ValidationError) {
+        issues.push({ file: name, reason: error.message, severity: 'data' });
         continue;
       }
+      if (error instanceof UntrustedFileError) {
+        // The file exists and looks like a card, but we cannot prove what it is.
+        // Skipping it silently would make a real memory look deleted.
+        issues.push({ file: name, reason: error.message, severity: 'integrity' });
+        continue;
+      }
+      // Filesystem problem: the store cannot be enumerated reliably at all.
       throw error;
     }
   }

@@ -8,10 +8,12 @@
 
 import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
+import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import type { IndexEntry, MemoryIndex, MemoryRecord } from '../core/memory-types.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
+import type { ScanResult } from '../storage/scan.ts';
 
 function toIndexPath(store: LocalMemoryStore, filePath: string): string {
   return relative(store.root, filePath).replace(/\\/g, '/');
@@ -22,7 +24,28 @@ export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
   // A scan that hits a filesystem error throws here, before anything is
   // written: the previous index stays untouched rather than being replaced by
   // a partial view of the store.
-  return writeIndex(store, store.scan().records);
+  const scan = store.scan();
+  assertNoIntegrityIssues(scan);
+  return writeIndex(store, scan.records);
+}
+
+function hasIntegrityIssues(scan: ScanResult): boolean {
+  return scan.issues.some((issue) => issue.severity === 'integrity');
+}
+
+/**
+ * Refuse to persist an index built from a scan that could not verify some cards.
+ * The previous index stays byte-for-byte intact; the caller learns which files
+ * were untrusted from the error's `details`.
+ */
+function assertNoIntegrityIssues(scan: ScanResult): void {
+  const bad = scan.issues.filter((issue) => issue.severity === 'integrity');
+  if (bad.length === 0) return;
+  throw new IntegrityError(
+    `refusing to write an index from an incomplete scan: ${bad.length} card(s) could not be ` +
+      'verified, so the previous index was left unchanged',
+    bad.map((issue) => `${issue.file}: ${issue.reason}`),
+  );
 }
 
 /** Build and persist an index from records that were already scanned. */
@@ -89,9 +112,21 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
  * An index is fresh only when it agrees with the files on disk **in every field
  * it caches**. Checking just the body hash would let a hand-edited `title` or
  * `kind` survive as "fresh" and be served by search.
+ *
+ * A store with integrity issues is never fresh: the scan could not prove what
+ * some of the cards are, so neither the old index nor a new one may be trusted.
  */
 export function indexIsFresh(store: LocalMemoryStore, index: MemoryIndex): boolean {
-  const records = store.scan().records;
+  const scan = store.scan();
+  if (hasIntegrityIssues(scan)) return false;
+  return matchesScan(store, scan.records, index);
+}
+
+function matchesScan(
+  store: LocalMemoryStore,
+  records: readonly MemoryRecord[],
+  index: MemoryIndex,
+): boolean {
   if (records.length !== index.entries.length) return false;
   const byId = new Map(index.entries.map((entry) => [entry.id, entry]));
 
@@ -110,11 +145,19 @@ export function indexIsFresh(store: LocalMemoryStore, index: MemoryIndex): boole
   });
 }
 
-/** Load a fresh index, or rebuild one. */
+/**
+ * Load a fresh index, or rebuild one — but never rebuild from a scan that found
+ * integrity problems. In that case the old index file is left untouched and the
+ * caller gets an `IntegrityError` listing what could not be trusted.
+ */
 export function ensureIndex(store: LocalMemoryStore): MemoryIndex {
+  const scan = store.scan();
   const existing = loadIndex(store);
-  if (existing && indexIsFresh(store, existing)) return existing;
-  return rebuildIndex(store);
+  if (!hasIntegrityIssues(scan) && existing && matchesScan(store, scan.records, existing)) {
+    return existing;
+  }
+  assertNoIntegrityIssues(scan);
+  return writeIndex(store, scan.records);
 }
 
 /**

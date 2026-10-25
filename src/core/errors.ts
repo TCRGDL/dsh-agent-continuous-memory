@@ -51,6 +51,20 @@ export class UntrustedFileError extends AppError {
   }
 }
 
+/**
+ * The store contains cards whose integrity could not be established, so any
+ * index built from this scan would be a partial view. Thrown *instead of*
+ * writing, leaving the previous index byte-for-byte intact.
+ */
+export class IntegrityError extends AppError {
+  readonly details: string[];
+
+  constructor(message: string, details: string[] = []) {
+    super('INTEGRITY', message);
+    this.details = details;
+  }
+}
+
 /** Requested object does not exist where the caller is allowed to look. */
 export class NotFoundError extends AppError {
   constructor(message: string) {
