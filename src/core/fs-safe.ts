@@ -132,17 +132,19 @@ export function fileIdentity(path: string): FileIdentity | null {
 
 /**
  * Delete `path` only if it is still the exact file described by `identity`.
- * Used by cleanup paths: never remove something that was replaced meanwhile.
+ * Returns true when our file was removed; false when it had been replaced or
+ * could not be removed (the caller must then report a partial commit).
  */
-export function removeIfSameFile(path: string, identity: FileIdentity | null): void {
-  if (identity === null) return;
+export function removeIfSameFile(path: string, identity: FileIdentity | null): boolean {
+  if (identity === null) return false;
   const current = fileIdentity(path);
-  if (current === null) return;
-  if (current.dev !== identity.dev || current.ino !== identity.ino) return;
+  if (current === null) return false;
+  if (current.dev !== identity.dev || current.ino !== identity.ino) return false;
   try {
     unlinkSync(path);
+    return true;
   } catch {
-    // best effort: the caller is already handling a failure
+    return false;
   }
 }
 
@@ -168,9 +170,11 @@ export function writeAll(fd: number, data: string | Uint8Array): void {
 /**
  * Create a file that must not already exist (O_EXCL), write all of it, and
  * remove it again if the write fails — but only if it is still our file.
+ * Returns the identity of what it created, so a later rollback can prove it is
+ * deleting the same file.
  */
-export function writeExclusive(path: string, data: string | Uint8Array): void {
-  writeExclusiveUsing(path, data, writeAll);
+export function writeExclusive(path: string, data: string | Uint8Array): FileIdentity | null {
+  return writeExclusiveUsing(path, data, writeAll);
 }
 
 /** Injection seam for failure tests; not part of the public entry point. */
@@ -178,7 +182,7 @@ export function writeExclusiveUsing(
   path: string,
   data: string | Uint8Array,
   write: (fd: number, data: string | Uint8Array) => void,
-): void {
+): FileIdentity | null {
   const fd = openSync(path, 'wx', FILE_MODE);
   const identity = (() => {
     try {
@@ -191,6 +195,7 @@ export function writeExclusiveUsing(
 
   try {
     write(fd, data);
+    return identity;
   } catch (error) {
     removeIfSameFile(path, identity);
     throw error;

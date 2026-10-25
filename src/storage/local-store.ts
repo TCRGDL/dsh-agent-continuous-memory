@@ -22,6 +22,7 @@ import {
   readFileVerified,
   writeExclusive,
 } from '../core/fs-safe.ts';
+import type { FileIdentity } from '../core/fs-safe.ts';
 import { parseMemory, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
@@ -96,12 +97,16 @@ export class LocalMemoryStore {
     return existsSync(memoryFilePath(this.root, this.agentId, memoryId));
   }
 
-  /** Writes a new card. Throws `EEXIST` if the id is already taken. */
-  write(meta: MemoryMeta, body: string): string {
+  /**
+   * Writes a new card. Throws `EEXIST` if the id is already taken.
+   * Returns the file's identity so a failed follow-up step can roll it back
+   * without ever deleting by path alone.
+   */
+  write(meta: MemoryMeta, body: string): { filePath: string; identity: FileIdentity | null } {
     this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
-    writeExclusive(filePath, serializeMemory(meta, body));
-    return filePath;
+    const identity = writeExclusive(filePath, serializeMemory(meta, body));
+    return { filePath, identity };
   }
 
   read(memoryId: string): MemoryRecord {

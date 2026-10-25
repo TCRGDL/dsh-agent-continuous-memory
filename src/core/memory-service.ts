@@ -11,13 +11,15 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { PolicyError, ValidationError } from './errors.ts';
+import { IntegrityError, PolicyError, ValidationError } from './errors.ts';
 import {
   loadPolicy,
   requireCloudContext,
   requireCrossAgentShare,
   requireRawConversationEgress,
 } from './access-policy.ts';
+import { rollbackOrReport } from './write-safety.ts';
+import type { FileIdentity } from './fs-safe.ts';
 import { MEMORY_KINDS } from './memory-types.ts';
 import type {
   CreateMemoryInput,
@@ -117,8 +119,11 @@ export class MemoryService {
       );
     }
 
-    let record: MemoryRecord | null = null;
-    for (let attempt = 0; attempt < 8 && record === null; attempt += 1) {
+    // Refuse before writing anything: a store whose card set cannot be verified
+    // must not receive new data, and a filesystem error here aborts too.
+    this.assertStoreHealthy();
+
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       const suffix = randomBytes(3).toString('hex').slice(0, 6);
       const id = `mem-${timestampPrefix(now)}-${suffix}`;
       const meta = {
@@ -132,19 +137,29 @@ export class MemoryService {
         tags,
         containsRawConversation: contentClass === 'raw',
       };
+
+      let written: { filePath: string; identity: FileIdentity | null };
       try {
-        this.store.write(meta, body);
-        // Read back so the returned record carries the digest of what is on disk.
-        record = this.store.read(id);
+        written = this.store.write(meta, body);
       } catch (error) {
         // A collision is a retry, not an error: ids are exclusive-created.
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw error;
+      }
+
+      try {
+        // Read back so the returned record carries the digest of what is on disk.
+        const record = this.store.read(id);
+        rebuildIndex(this.store);
+        return record;
+      } catch (error) {
+        // Either remove exactly the card we just created (keeping the old
+        // index), or report that disk and index now disagree.
+        rollbackOrReport(written.filePath, written.identity, id, error);
       }
     }
-    if (record === null) throw new ValidationError('could not allocate a unique memory id');
 
-    rebuildIndex(this.store);
-    return record;
+    throw new ValidationError('could not allocate a unique memory id');
   }
 
   read(memoryId: string): MemoryRecord {
@@ -161,8 +176,26 @@ export class MemoryService {
   }
 
   remove(memoryId: string): void {
+    // Deleting first and failing to rebuild afterwards would leave a card gone
+    // while the old index still lists it. Check before touching the disk.
+    this.assertStoreHealthy();
     this.store.remove(memoryId);
     rebuildIndex(this.store);
+  }
+
+  /**
+   * Refuse to modify a store that contains cards which cannot be verified.
+   * Filesystem errors propagate untouched: an unreadable store is not a
+   * "healthy enough" store.
+   */
+  private assertStoreHealthy(): void {
+    const scan = this.store.scan();
+    const bad = scan.issues.filter((issue) => issue.severity === 'integrity');
+    if (bad.length === 0) return;
+    throw new IntegrityError(
+      `refusing to modify a store that contains ${bad.length} unverified card(s); nothing was changed`,
+      bad.map((issue) => `${issue.file}: ${issue.reason}`),
+    );
   }
 
   reindex(): MemoryIndex {

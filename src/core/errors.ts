@@ -65,6 +65,20 @@ export class IntegrityError extends AppError {
   }
 }
 
+/**
+ * A card was written, a later step failed, and the card could not be proven to
+ * be safe to remove. The caller must be told that disk state and index state
+ * disagree; silently reporting "failed" would hide a card that exists.
+ */
+export class PartialCommitError extends AppError {
+  readonly memoryId: string;
+
+  constructor(message: string, memoryId: string) {
+    super('PARTIAL_COMMIT', message);
+    this.memoryId = memoryId;
+  }
+}
+
 /** Requested object does not exist where the caller is allowed to look. */
 export class NotFoundError extends AppError {
   constructor(message: string) {

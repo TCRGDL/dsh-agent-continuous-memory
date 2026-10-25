@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
-import { memoryFilePath } from '../src/core/paths.ts';
+import { agentIndexPath, memoryFilePath } from '../src/core/paths.ts';
 
 const roots: string[] = [];
 
@@ -249,6 +257,86 @@ describe('MemoryService', () => {
       body: 'b',
     });
     assert.match(card.meta.id, /-[a-z0-9]{6}$/);
+  });
+
+  test('create refuses to write when the store has an integrity issue', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'baseline',
+      sourceId: 'c',
+      body: 'x',
+    });
+    const indexPath = agentIndexPath(root, 'agent_a');
+    const before = readFileSync(indexPath, 'utf8');
+
+    writeFileSync(
+      card.filePath,
+      readFileSync(card.filePath, 'utf8').replace('agent_id: "agent_a"', 'agent_id: "agent_b"'),
+      'utf8',
+    );
+
+    assert.throws(
+      () => service.create({ contentClass: 'distilled', kind: 'fact', title: 'new', sourceId: 'c', body: 'y' }),
+      { name: 'IntegrityError' },
+    );
+
+    assert.equal(readFileSync(indexPath, 'utf8'), before, 'old index must survive');
+    const cards = readdirSync(service.store.memoriesDirPath()).filter((name) => name.endsWith('.md'));
+    assert.equal(cards.length, 1, 'no new card may be written');
+  });
+
+  test('a data-level issue does not block new writes', () => {
+    service.create({ contentClass: 'distilled', kind: 'fact', title: 'good', sourceId: 'c', body: 'x' });
+
+    const broken = 'mem-20260101-000000-dead00';
+    writeFileSync(memoryFilePath(root, 'agent_a', broken), '---\nid: "nope"\n---\n', 'utf8');
+
+    const created = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'after broken card',
+      sourceId: 'c',
+      body: 'y',
+    });
+    assert.ok(created.meta.id);
+  });
+
+  test('a failed index update rolls the new card back', () => {
+    service.create({ contentClass: 'distilled', kind: 'fact', title: 'baseline', sourceId: 'c', body: 'x' });
+    const memories = service.store.memoriesDirPath();
+    const before = readdirSync(memories).filter((name) => name.endsWith('.md')).sort();
+
+    // Make the index target a directory so the atomic rename fails.
+    const indexPath = agentIndexPath(root, 'agent_a');
+    rmSync(indexPath);
+    mkdirSync(indexPath);
+
+    assert.throws(
+      () => service.create({ contentClass: 'distilled', kind: 'fact', title: 'doomed', sourceId: 'c', body: 'z' }),
+      (error: NodeJS.ErrnoException) => error.code === 'EPERM' || error.code === 'EISDIR',
+    );
+
+    const after = readdirSync(memories).filter((name) => name.endsWith('.md')).sort();
+    assert.deepEqual(after, before, 'the new card must be rolled back');
+  });
+
+  test('remove refuses when the store has an integrity issue', () => {
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'fact',
+      title: 'baseline',
+      sourceId: 'c',
+      body: 'x',
+    });
+    writeFileSync(
+      card.filePath,
+      readFileSync(card.filePath, 'utf8').replace('agent_id: "agent_a"', 'agent_id: "agent_b"'),
+      'utf8',
+    );
+
+    assert.throws(() => service.remove(card.meta.id), { name: 'IntegrityError' });
+    assert.equal(existsSync(card.filePath), true, 'the card must still be on disk');
   });
 
   test('memory root defaults outside the working tree', () => {
