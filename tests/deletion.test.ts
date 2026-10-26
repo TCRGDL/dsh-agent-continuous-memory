@@ -108,7 +108,7 @@ describe('quarantine deletion', () => {
     const { service, memoryId } = setup();
 
     const staged = stageDeletion(service.store, memoryId);
-    markIndexed(service.store, staged.record.txid);
+    markIndexed(service.store, staged.record.txid, memoryId);
 
     const report = recoverDeletions(service.store);
 
@@ -121,7 +121,7 @@ describe('quarantine deletion', () => {
     const { service, memoryId } = setup();
 
     const staged = stageDeletion(service.store, memoryId);
-    markIndexed(service.store, staged.record.txid);
+    markIndexed(service.store, staged.record.txid, memoryId);
 
     // Replace the quarantined file with a different one, parking the original
     // first so its inode stays allocated (Linux may otherwise reuse the number).
@@ -141,7 +141,7 @@ describe('quarantine deletion', () => {
     const { service, memoryId } = setup();
 
     const staged = stageDeletion(service.store, memoryId);
-    markIndexed(service.store, staged.record.txid);
+    markIndexed(service.store, staged.record.txid, memoryId);
 
     const pending = service.pendingDeletions();
     assert.equal(pending.length, 1);

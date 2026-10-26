@@ -152,6 +152,60 @@ pnpm test                        tests 105 / pass 102 / fail 0 / skipped 3 / exi
 
 ---
 
-## 十、给复审的结论
+## 十一、修订 3：文件身份精度、markIndexed 契约、扫描标签
+
+### 11.1 文件身份改为 BigInt
+
+- `FileIdentity` 的 `dev/ino` 改为 `bigint`，通过 `lstatSync(path, { bigint: true })` 获取；写入路径用 `fstatSync(fd, { bigint: true })`。
+- journal 里**持久化为规范十进制字符串**（`record.dev.toString(10)`），不再交给 JSON 序列化 number。
+- 读取时 `BigInt(value)` 还原；恢复、清理、`removeIfSameFile` 全部用 BigInt 精确比较。
+
+**旧 journal 兼容策略**：
+
+| 旧字段形态 | 处理 |
+| --- | --- |
+| 数字且 `Number.isSafeInteger` 且 ≥ 0 | 精确转成 BigInt（无精度损失），继续可用 |
+| 数字但超出安全整数 | **拒绝整份 journal**，`JournalCorruptError`，说明"精度已丢失无法恢复" |
+| 字符串但不是纯数字 | 拒绝 |
+
+明确一点：把一个已经舍入的 double 转成字符串**不等于**恢复精度，所以这种情况不假装兼容，直接 fail-closed。
+
+### 11.2 `markIndexed` 不再静默成功
+
+签名改为 `markIndexed(store, txid, memoryId)`，必须满足：
+
+- 该 `txid` 有且仅有 1 条记录
+- 记录的 `memoryId` 与调用方一致
+- 记录 `phase === "staged"`
+
+任一不满足抛 `IntegrityError`（带 `details`）。`remove()` 在这一步失败时抛 `PartialCommitError`，**不会继续 purge**，隔离文件与日志保留。
+
+### 11.3 审查包扫描标签
+
+`scan: "clean"` → `scan: "no_pattern_match"`，类型同步改为 `'no_pattern_match' | 'flagged'`。含义是"没有匹配到已知模式"，不是"干净/安全"。
+
+### 11.4 本轮新增测试（6 条）
+
+- `mark_indexed_requires_existing_transaction`
+- `mark_indexed_rejects_unexpected_phase`
+- `index_committed_without_journal_record_does_not_purge`
+- `identity_above_safe_integer_round_trips_exactly`
+- `distinct_large_identities_are_not_merged`
+- `legacy_numeric_identity_that_lost_precision_is_rejected`
+
+### 11.5 本轮实测
+
+```
+os: Windows 11 (win32 x64) / node v24.21.0 / pnpm 11.28.5 / tsc 5.9.3
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 111 / pass 108 / fail 0 / skipped 3
+```
+
+跳过项仍是三个平台能力用例（Windows 无 mode ×2、文件符号链接需管理员）。
+
+---
+
+## 十二、给复审的结论
 
 阶段 0.5 的两项缺口（journal 缺失判定、indexed 原卡冲突）已按建议修复，并补上重复记录校验与测试夹具稳定性。仍然只有保守恢复：不猜测、不重建索引掩盖冲突、不因可用性放宽 fail-closed。

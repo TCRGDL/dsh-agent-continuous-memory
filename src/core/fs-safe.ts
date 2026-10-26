@@ -31,7 +31,7 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import type { Stats } from 'node:fs';
+import type { BigIntStats, Stats } from 'node:fs';
 import { SecurityError, UntrustedFileError, ValidationError } from './errors.ts';
 import { isInside } from './access-policy.ts';
 
@@ -136,18 +136,29 @@ export function ensureRootDir(root: string): string {
 }
 
 export interface FileIdentity {
-  dev: number;
-  ino: number;
+  /** BigInt: Windows file IDs can exceed Number.MAX_SAFE_INTEGER. */
+  dev: bigint;
+  ino: bigint;
 }
 
 /**
- * Device+inode of the current file, or null when it does not exist.
+ * Device+inode as exact integers, or null when the file does not exist.
  * Access failures propagate: "cannot look" is not "not there".
  */
 export function fileIdentity(path: string): FileIdentity | null {
-  const stat = lstatOrNull(path);
-  if (stat === null) return null;
+  let stat: BigIntStats;
+  try {
+    stat = lstatSync(path, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
   return { dev: stat.dev, ino: stat.ino };
+}
+
+/** Exact comparison of two identities. */
+export function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
 }
 
 /**
@@ -206,7 +217,7 @@ export function writeExclusiveUsing(
   const fd = openSync(path, 'wx', FILE_MODE);
   const identity = (() => {
     try {
-      const stat = fstatSync(fd);
+      const stat = fstatSync(fd, { bigint: true });
       return { dev: stat.dev, ino: stat.ino };
     } catch {
       return null;

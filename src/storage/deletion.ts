@@ -24,6 +24,7 @@ import { renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
+  IntegrityError,
   JournalCorruptError,
   PartialCommitError,
   SecurityError,
@@ -47,8 +48,9 @@ export interface DeletionRecord {
   originalName: string;
   /** File name only, inside the agent's quarantine directory. */
   quarantineName: string;
-  dev: number;
-  ino: number;
+  /** Exact file identity; BigInt because Windows IDs exceed 2^53. */
+  dev: bigint;
+  ino: bigint;
   /** `staged` = not yet indexed; `indexed` = logically deleted, purge pending. */
   phase: 'staged' | 'indexed';
   stagedAt: string;
@@ -141,13 +143,41 @@ export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
 }
 
 /**
- * Windows file IDs can exceed Number.MAX_SAFE_INTEGER; Node still reports them
- * as integer-valued doubles. Requiring `isSafeInteger` would reject every
- * record on such a filesystem, so only require a finite, non-negative integer —
- * and compare the same values back, never re-parse them from strings.
+ * Parse an identity field.
+ *
+ * Canonical form is a decimal string holding an exact 64-bit value. A legacy
+ * numeric field is accepted only when it is a non-negative *safe* integer —
+ * those convert to BigInt without loss. An unsafe legacy number has already
+ * lost precision, so it is rejected instead of being "restored" by stringifying
+ * a rounded double.
  */
-function isNonNegativeInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
+function parseIdentity(
+  value: unknown,
+  prefix: string,
+  field: 'dev' | 'ino',
+  problems: string[],
+): bigint | null {
+  if (typeof value === 'string') {
+    if (!/^\d+$/.test(value)) {
+      problems.push(`${prefix}: ${field} must be a decimal string of digits`);
+      return null;
+    }
+    return BigInt(value);
+  }
+
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      problems.push(
+        `${prefix}: legacy numeric ${field}=${value} exceeds the safe integer range; ` +
+          'its precision is already lost and cannot be recovered',
+      );
+      return null;
+    }
+    return BigInt(value);
+  }
+
+  problems.push(`${prefix}: ${field} is missing or not a string`);
+  return null;
 }
 
 /**
@@ -165,7 +195,7 @@ function validateRecord(
     return null;
   }
 
-  const raw = entry as Partial<DeletionRecord>;
+  const raw = entry as Record<string, unknown>;
   const before = problems.length;
 
   if (typeof raw.txid !== 'string' || !/^del-[a-z0-9]+-[0-9a-f]{8}$/.test(raw.txid)) {
@@ -174,17 +204,17 @@ function validateRecord(
   if (typeof raw.memoryId !== 'string' || !MEMORY_ID_RE.test(raw.memoryId)) {
     problems.push(`${prefix}: invalid memoryId`);
   }
-  if (typeof raw.phase !== 'string' || (raw.phase !== 'staged' && raw.phase !== 'indexed')) {
+  if (raw.phase !== 'staged' && raw.phase !== 'indexed') {
     problems.push(`${prefix}: invalid phase`);
   }
   if (typeof raw.stagedAt !== 'string' || Number.isNaN(Date.parse(raw.stagedAt))) {
     problems.push(`${prefix}: invalid stagedAt`);
   }
-  if (!isNonNegativeInteger(raw.dev) || !isNonNegativeInteger(raw.ino)) {
-    problems.push(`${prefix}: invalid dev/ino`);
-  }
 
-  if (problems.length !== before) return null;
+  const dev = parseIdentity(raw.dev, prefix, 'dev', problems);
+  const ino = parseIdentity(raw.ino, prefix, 'ino', problems);
+
+  if (problems.length !== before || dev === null || ino === null) return null;
 
   const memoryId = raw.memoryId as string;
   const txid = raw.txid as string;
@@ -199,7 +229,29 @@ function validateRecord(
   }
 
   if (problems.length !== before) return null;
-  return raw as DeletionRecord;
+
+  return {
+    txid,
+    memoryId,
+    originalName: expectedOriginal,
+    quarantineName: expectedQuarantine,
+    dev,
+    ino,
+    phase: raw.phase as 'staged' | 'indexed',
+    stagedAt: raw.stagedAt as string,
+  };
+}
+
+/** Journal on disk: identities are decimal strings, never JSON numbers. */
+interface JournalRecordJson {
+  txid: string;
+  memoryId: string;
+  originalName: string;
+  quarantineName: string;
+  dev: string;
+  ino: string;
+  phase: 'staged' | 'indexed';
+  stagedAt: string;
 }
 
 function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
@@ -208,7 +260,19 @@ function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]
     if (lstatOrNull(file) !== null) rmSync(file);
     return;
   }
-  writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(records, null, 2)}\n`);
+
+  const serialised: JournalRecordJson[] = records.map((record) => ({
+    txid: record.txid,
+    memoryId: record.memoryId,
+    originalName: record.originalName,
+    quarantineName: record.quarantineName,
+    dev: record.dev.toString(10),
+    ino: record.ino.toString(10),
+    phase: record.phase,
+    stagedAt: record.stagedAt,
+  }));
+
+  writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(serialised, null, 2)}\n`);
 }
 
 export interface StagedDeletion {
@@ -281,12 +345,47 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   return { record, originalPath, quarantinePath };
 }
 
-/** Mark the record as logically deleted (index committed). */
-export function markIndexed(store: LocalMemoryStore, txid: string): void {
-  const records = readDeletionJournal(store).map((entry) =>
-    entry.txid === txid ? { ...entry, phase: 'indexed' as const } : entry,
+/**
+ * Mark the record as logically deleted (index committed).
+ *
+ * Requires exactly one record with this txid, owned by this memory, still in
+ * `staged`. A missing, duplicated or already-advanced record means the journal
+ * and the caller disagree — silently rewriting the journal would let a purge
+ * proceed on evidence nobody verified.
+ */
+export function markIndexed(
+  store: LocalMemoryStore,
+  txid: string,
+  memoryId: string,
+): void {
+  const records = readDeletionJournal(store);
+  const matching = records.filter((entry) => entry.txid === txid);
+
+  if (matching.length !== 1) {
+    throw new IntegrityError(
+      `cannot mark transaction ${txid} as indexed: found ${matching.length} matching record(s)`,
+      matching.length === 0 ? ['no record with this txid'] : ['duplicate records with this txid'],
+    );
+  }
+
+  const record = matching[0]!;
+  if (record.memoryId !== memoryId) {
+    throw new IntegrityError(
+      `cannot mark transaction ${txid} as indexed: it belongs to ${record.memoryId}, not ${memoryId}`,
+      [`expected ${memoryId}, found ${record.memoryId}`],
+    );
+  }
+  if (record.phase !== 'staged') {
+    throw new IntegrityError(
+      `cannot mark transaction ${txid} as indexed: phase is already "${record.phase}"`,
+      [`expected phase "staged", found "${record.phase}"`],
+    );
+  }
+
+  writeDeletionJournal(
+    store,
+    records.map((entry) => (entry.txid === txid ? { ...entry, phase: 'indexed' as const } : entry)),
   );
-  writeDeletionJournal(store, records);
 }
 
 /**
@@ -343,7 +442,7 @@ export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): bo
     // The quarantined file is not the one we staged; do not delete it.
     return false;
   }
-  if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino } as FileIdentity)) {
+  if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino })) {
     return false;
   }
   writeDeletionJournal(

@@ -41,8 +41,10 @@ lockfiles
 
 ---
 
-=== CURRENT BATCH (stage 0.5, revision 2) ===
-recorded_at: 2026-10-27T00:34:56.6603067+08:00
+---
+
+=== CURRENT BATCH (stage 0.5, revision 3) ===
+recorded_at: 2026-10-27T00:48:41.6512666+08:00
 os: Windows 11 (win32 x64)
 node: v24.21.0
 pnpm: 11.28.5
@@ -55,16 +57,16 @@ pnpm typecheck
   exit=0
 
 pnpm test
-  ℹ tests 105
+  ℹ tests 111
   ℹ suites 11
-  ℹ pass 102
+  ℹ pass 108
   ℹ fail 0
   ℹ skipped 3
   exit=0
 
 skipped:
-  ﹣ memory directories and files are owner-only on POSIX (0.406ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
-  ﹣ the policy file is owner-only on POSIX (0.3169ms) # POSIX mode bits are not meaningful on Windows
-  ﹣ refuses a file link to a memory file (4.5987ms) # cannot create file links here
+  ﹣ memory directories and files are owner-only on POSIX (0.4476ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2536ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (5.1174ms) # cannot create file links here
 
 note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was not touched

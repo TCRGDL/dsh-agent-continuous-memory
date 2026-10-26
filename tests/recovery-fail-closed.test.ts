@@ -15,7 +15,8 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { fileIdentity } from '../src/core/fs-safe.ts';
-import { readDeletionJournal } from '../src/storage/deletion.ts';
+import { rebuildIndex } from '../src/indexing/indexer.ts';
+import { markIndexed, readDeletionJournal, stageDeletion } from '../src/storage/deletion.ts';
 import type { DeletionRecord } from '../src/storage/deletion.ts';
 
 const dirs: string[] = [];
@@ -79,7 +80,13 @@ function recordFor(f: Fixture, overrides: Partial<DeletionRecord> = {}): Deletio
 }
 
 function writeJournal(f: Fixture, records: unknown): void {
-  writeFileSync(f.journalPath, JSON.stringify(records, null, 2), 'utf8');
+  // Identities are persisted as decimal strings, exactly like the real journal.
+  const serialised = (records as Array<Record<string, unknown>>).map((record) => ({
+    ...record,
+    dev: typeof record.dev === 'bigint' ? record.dev.toString(10) : record.dev,
+    ino: typeof record.ino === 'bigint' ? record.ino.toString(10) : record.ino,
+  }));
+  writeFileSync(f.journalPath, JSON.stringify(serialised, null, 2), 'utf8');
 }
 
 /**
@@ -212,6 +219,76 @@ describe('deletion journal fail-closed behaviour', () => {
     assert.equal(report.needsAttention.length, 1);
     assert.equal(readDeletionJournal(f.service.store).length, 1);
     assert.equal(existsSync(f.filePath), true);
+  });
+
+  test('mark_indexed_requires_existing_transaction', () => {
+    const f = fixture();
+    const staged = stageDeletion(f.service.store, f.memoryId);
+
+    assert.throws(
+      () => markIndexed(f.service.store, 'del-missing-00000000', f.memoryId),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(staged.quarantinePath), true, 'nothing may be purged');
+    assert.equal(readDeletionJournal(f.service.store)[0]!.phase, 'staged');
+  });
+
+  test('mark_indexed_rejects_unexpected_phase', () => {
+    const f = fixture();
+    const staged = stageDeletion(f.service.store, f.memoryId);
+    markIndexed(f.service.store, staged.record.txid, f.memoryId);
+
+    assert.throws(
+      () => markIndexed(f.service.store, staged.record.txid, f.memoryId),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(staged.quarantinePath), true);
+  });
+
+  test('index_committed_without_journal_record_does_not_purge', () => {
+    const f = fixture();
+    const staged = stageDeletion(f.service.store, f.memoryId);
+    rebuildIndex(f.service.store);
+
+    // The journal disappears between staging and the mark: the caller must not
+    // treat that as "already marked" and purge the quarantined card.
+    rmSync(f.journalPath);
+    assert.throws(
+      () => markIndexed(f.service.store, staged.record.txid, f.memoryId),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(staged.quarantinePath), true);
+  });
+
+  test('identity_above_safe_integer_round_trips_exactly', () => {
+    const f = fixture();
+    const big = 29273397578691620n;
+    const odd = big + 1n; // odd values above 2^53 cannot survive a double round-trip
+    writeJournal(f, [{ ...recordFor(f), dev: odd.toString(), ino: big.toString() }]);
+
+    const [record] = readDeletionJournal(f.service.store);
+    assert.ok(record);
+    assert.equal(record.dev, odd);
+    assert.equal(record.ino, big);
+    assert.notEqual(BigInt(String(Number(odd))), odd, 'a JSON number would have rounded');
+  });
+
+  test('distinct_large_identities_are_not_merged', () => {
+    const f = fixture();
+    const base = 29273397578691620n;
+    writeJournal(f, [{ ...recordFor(f), ino: (base + 1n).toString() }]);
+
+    const [record] = readDeletionJournal(f.service.store);
+    assert.ok(record);
+    assert.notEqual(record.ino, base, 'a neighbouring id must not compare equal');
+    assert.equal(record.ino, base + 1n);
+  });
+
+  test('legacy_numeric_identity_that_lost_precision_is_rejected', () => {
+    const f = fixture();
+    writeJournal(f, [{ ...recordFor(f), dev: 1, ino: Number.MAX_SAFE_INTEGER + 2 }]);
+
+    assert.throws(() => readDeletionJournal(f.service.store), { name: 'JournalCorruptError' });
   });
 
   test('recovery_attention_is_reported_by_init', () => {

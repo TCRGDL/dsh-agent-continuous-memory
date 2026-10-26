@@ -235,7 +235,7 @@ export class MemoryService {
     }
 
     try {
-      markIndexed(this.store, staged.record.txid);
+      markIndexed(this.store, staged.record.txid, memoryId);
     } catch (error) {
       throw partialDeletion(
         memoryId,

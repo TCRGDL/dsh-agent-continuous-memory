@@ -68,7 +68,11 @@ export interface PackFileResult {
   path: string;
   bytes: number;
   sha256: string;
-  scan: 'clean' | 'flagged';
+  /**
+   * `no_pattern_match` never means "safe": the scanner is a set of regexes.
+   * The old `clean` wording implied a guarantee the tool cannot give.
+   */
+  scan: 'no_pattern_match' | 'flagged';
   findings: string[];
 }
 
@@ -346,7 +350,7 @@ export function buildReviewPack(input: PackInput): PackResult {
       path: item.rel,
       bytes: data.length,
       sha256: sha256(data),
-      scan: findings.length === 0 ? 'clean' : 'flagged',
+      scan: findings.length === 0 ? 'no_pattern_match' : 'flagged',
       findings,
     });
     contents.set(item.rel, data);
