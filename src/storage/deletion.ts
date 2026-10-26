@@ -23,7 +23,13 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { PartialCommitError, SecurityError, UntrustedFileError } from '../core/errors.ts';
+import {
+  JournalCorruptError,
+  PartialCommitError,
+  SecurityError,
+  UntrustedFileError,
+} from '../core/errors.ts';
+import { MEMORY_ID_RE } from '../core/access-policy.ts';
 import {
   fileIdentity,
   readFileVerified,
@@ -50,6 +56,8 @@ export interface DeletionRecord {
 export interface RecoveryReport {
   restored: string[];
   purged: string[];
+  /** Stale records cleared because the move provably never happened. */
+  cleared: string[];
   needsAttention: string[];
 }
 
@@ -61,22 +69,109 @@ function journalPath(store: LocalMemoryStore): string {
 
 export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
   const file = journalPath(store);
+
+  // Only "the file does not exist" may be read as "no pending transactions".
+  // Every other outcome is an error, because guessing "empty" would erase the
+  // evidence of an interrupted deletion.
   if (!existsSync(file)) return [];
+
+  let text: string;
   try {
-    const raw: unknown = JSON.parse(readFileVerified(file, 'deletion journal').toString('utf8'));
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((entry): entry is DeletionRecord => {
-      return (
-        typeof entry === 'object' &&
-        entry !== null &&
-        typeof (entry as DeletionRecord).txid === 'string' &&
-        typeof (entry as DeletionRecord).memoryId === 'string' &&
-        typeof (entry as DeletionRecord).quarantineName === 'string'
-      );
-    });
-  } catch {
-    return [];
+    text = readFileVerified(file, 'deletion journal').toString('utf8');
+  } catch (error) {
+    throw new JournalCorruptError(
+      'the deletion journal exists but cannot be read safely; refusing to treat it as empty',
+      [error instanceof Error ? error.message : String(error)],
+    );
   }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new JournalCorruptError(
+      'the deletion journal is not valid JSON; refusing to treat it as empty',
+      [error instanceof Error ? error.message : String(error)],
+    );
+  }
+
+  if (!Array.isArray(raw)) {
+    throw new JournalCorruptError('the deletion journal is not an array');
+  }
+
+  const problems: string[] = [];
+  const records: DeletionRecord[] = [];
+
+  raw.forEach((entry, index) => {
+    const record = validateRecord(entry, index, problems);
+    if (record) records.push(record);
+  });
+
+  if (problems.length > 0) {
+    throw new JournalCorruptError(
+      `the deletion journal has ${problems.length} invalid record(s); refusing to use unverified ` +
+        'paths for rename or delete',
+      problems,
+    );
+  }
+
+  return records;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
+ * Validate one record far enough that its file names can never escape the
+ * agent's directories and its identity fields are usable.
+ */
+function validateRecord(
+  entry: unknown,
+  index: number,
+  problems: string[],
+): DeletionRecord | null {
+  const prefix = `record[${index}]`;
+  if (typeof entry !== 'object' || entry === null) {
+    problems.push(`${prefix}: not an object`);
+    return null;
+  }
+
+  const raw = entry as Partial<DeletionRecord>;
+  const before = problems.length;
+
+  if (typeof raw.txid !== 'string' || !/^del-[a-z0-9]+-[0-9a-f]{8}$/.test(raw.txid)) {
+    problems.push(`${prefix}: invalid txid`);
+  }
+  if (typeof raw.memoryId !== 'string' || !MEMORY_ID_RE.test(raw.memoryId)) {
+    problems.push(`${prefix}: invalid memoryId`);
+  }
+  if (typeof raw.phase !== 'string' || (raw.phase !== 'staged' && raw.phase !== 'indexed')) {
+    problems.push(`${prefix}: invalid phase`);
+  }
+  if (typeof raw.stagedAt !== 'string' || Number.isNaN(Date.parse(raw.stagedAt))) {
+    problems.push(`${prefix}: invalid stagedAt`);
+  }
+  if (!isPositiveInteger(raw.dev) || !isPositiveInteger(raw.ino)) {
+    problems.push(`${prefix}: invalid dev/ino`);
+  }
+
+  if (problems.length !== before) return null;
+
+  const memoryId = raw.memoryId as string;
+  const txid = raw.txid as string;
+  const expectedOriginal = `${memoryId}.md`;
+  const expectedQuarantine = `${memoryId}.${txid}.md`;
+
+  if (raw.originalName !== expectedOriginal) {
+    problems.push(`${prefix}: originalName must be exactly "${expectedOriginal}"`);
+  }
+  if (raw.quarantineName !== expectedQuarantine) {
+    problems.push(`${prefix}: quarantineName must be exactly "${expectedQuarantine}"`);
+  }
+
+  if (problems.length !== before) return null;
+  return raw as DeletionRecord;
 }
 
 function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
@@ -236,9 +331,18 @@ export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): bo
  * `staged` entries are un-finished deletions (the index was never committed):
  * put the card back when that can be verified. `indexed` entries are logically
  * deleted already, so only the physical purge remains.
+ *
+ * Every branch is deliberately conservative: when the files on disk and the
+ * journal disagree, nothing is moved or deleted, the record stays, and the
+ * reason goes into `needsAttention`.
  */
 export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
-  const report: RecoveryReport = { restored: [], purged: [], needsAttention: [] };
+  const report: RecoveryReport = {
+    restored: [],
+    purged: [],
+    cleared: [],
+    needsAttention: [],
+  };
   const records = readDeletionJournal(store);
   if (records.length === 0) return report;
 
@@ -246,31 +350,49 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
   const remaining: DeletionRecord[] = [];
 
   for (const record of records) {
-    if (quarantineDir === null) {
-      report.needsAttention.push(`${record.memoryId}: quarantine directory is missing`);
-      remaining.push(record);
-      continue;
-    }
-
-    const quarantinePath = join(quarantineDir, record.quarantineName);
-    const originalPath = join(store.memoriesDirPath(), record.originalName);
+    // No quarantine directory simply means no quarantined file can exist; it is
+    // not by itself a contradiction. The branches below judge from the files.
+    const quarantinePath = quarantineDir === null ? null : join(quarantineDir, record.quarantineName);
+    const originalPath = store.memoryFilePathFor(record.memoryId);
+    const quarantineExists = quarantinePath !== null && existsSync(quarantinePath);
+    const originalExists = existsSync(originalPath);
 
     if (record.phase === 'staged') {
-      if (existsSync(originalPath)) {
+      if (originalExists && quarantineExists) {
         report.needsAttention.push(
-          `${record.memoryId}: original path is occupied; quarantined copy kept`,
+          `${record.memoryId}: both the original path and a quarantined copy exist; nothing was changed`,
         );
         remaining.push(record);
         continue;
       }
-      if (!existsSync(quarantinePath)) {
-        // Nothing to restore and nothing to delete: the record is stale.
+
+      if (!quarantineExists) {
+        if (!originalExists) {
+          report.needsAttention.push(
+            `${record.memoryId}: neither the original nor the quarantined file exists; evidence lost`,
+          );
+          remaining.push(record);
+          continue;
+        }
+        // The move provably never happened only if the file at the original
+        // path is still the file the journal described.
+        const current = fileIdentity(originalPath);
+        if (current && current.dev === record.dev && current.ino === record.ino) {
+          report.cleared.push(record.memoryId);
+          continue; // drop the stale record, file untouched
+        }
+        report.needsAttention.push(
+          `${record.memoryId}: original file does not match the journal identity; left untouched`,
+        );
+        remaining.push(record);
         continue;
       }
+
+      // Quarantined copy exists, original path is free: restore.
       const restored = restoreStaged(store, {
         record,
         originalPath,
-        quarantinePath,
+        quarantinePath: quarantinePath as string,
       });
       if (restored) report.restored.push(record.memoryId);
       else {
@@ -281,8 +403,16 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
     }
 
     // phase === 'indexed'
-    if (!existsSync(quarantinePath)) continue;
-    const purged = purgeStaged(store, { record, originalPath, quarantinePath });
+    if (!quarantineExists) {
+      // Already purged; the record is stale but harmless.
+      report.cleared.push(record.memoryId);
+      continue;
+    }
+    const purged = purgeStaged(store, {
+      record,
+      originalPath,
+      quarantinePath: quarantinePath as string,
+    });
     if (purged) report.purged.push(record.memoryId);
     else {
       report.needsAttention.push(`${record.memoryId}: quarantined file kept for manual cleanup`);

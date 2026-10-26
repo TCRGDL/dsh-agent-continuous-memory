@@ -11,7 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { IntegrityError, PolicyError, ValidationError } from './errors.ts';
+import { IntegrityError, PolicyError, RecoveryIncompleteError, ValidationError } from './errors.ts';
 import {
   loadPolicy,
   requireCloudContext,
@@ -92,13 +92,33 @@ export class MemoryService {
     return loadPolicy(this.root);
   }
 
-  init(): void {
+  /**
+   * Run startup recovery and fail closed while anything is unresolved.
+   *
+   * Called at the start of every public operation, and deliberately not cached:
+   * a deletion that failed halfway leaves a journal record, and the next call
+   * must see it instead of a memoized "all clear".
+   */
+  private ensureRecovered(): RecoveryReport {
+    const report = recoverDeletions(this.store);
+
+    if (report.needsAttention.length > 0) {
+      throw new RecoveryIncompleteError(
+        `recovery left ${report.needsAttention.length} unresolved deletion item(s); ` +
+          'memory operations are blocked until the journal is resolved',
+        report.needsAttention,
+      );
+    }
+    return report;
+  }
+
+  init(): RecoveryReport {
     this.store.init();
-    // Finish or roll back deletions that were interrupted last time.
-    this.recoverDeletions();
+    return this.ensureRecovered();
   }
 
   create(input: CreateMemoryInput): MemoryRecord {
+    this.ensureRecovered();
     if (!MEMORY_KINDS.includes(input.kind)) {
       throw new ValidationError(`unknown kind: ${JSON.stringify(input.kind)}`);
     }
@@ -175,10 +195,12 @@ export class MemoryService {
   }
 
   read(memoryId: string): MemoryRecord {
+    this.ensureRecovered();
     return this.store.read(memoryId);
   }
 
   list(): MemoryRecord[] {
+    this.ensureRecovered();
     return this.store.list();
   }
 
@@ -188,6 +210,7 @@ export class MemoryService {
   }
 
   remove(memoryId: string): void {
+    this.ensureRecovered();
     // Deleting first and failing to rebuild afterwards would leave a card gone
     // while the old index still lists it.
     this.assertStoreHealthy();
@@ -249,10 +272,12 @@ export class MemoryService {
   }
 
   reindex(): MemoryIndex {
+    this.ensureRecovered();
     return rebuildIndex(this.store);
   }
 
   search(query: string): SearchHit[] {
+    this.ensureRecovered();
     return searchStore(this.store, query);
   }
 
@@ -264,6 +289,7 @@ export class MemoryService {
    * switch. A general "yes" must not smuggle raw dialogue out.
    */
   contextForModel(memoryIds: readonly string[]): string {
+    this.ensureRecovered();
     const policy = loadPolicy(this.root);
     requireCloudContext(policy, 'building model context from memory');
 

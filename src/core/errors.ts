@@ -79,6 +79,34 @@ export class PartialCommitError extends AppError {
   }
 }
 
+/**
+ * The deletion journal exists but cannot be trusted: unreadable, not JSON, not
+ * an array, or carrying records that fail validation. It must never be read as
+ * "no pending transactions" — that would let a later write overwrite evidence
+ * of an interrupted deletion.
+ */
+export class JournalCorruptError extends AppError {
+  readonly details: string[];
+
+  constructor(message: string, details: string[] = []) {
+    super('JOURNAL_CORRUPT', message);
+    this.details = details;
+  }
+}
+
+/**
+ * Recovery ran but left unresolved items. Writes and reads fail closed until a
+ * human decides what to do; the journal records are preserved.
+ */
+export class RecoveryIncompleteError extends AppError {
+  readonly details: string[];
+
+  constructor(message: string, details: string[] = []) {
+    super('RECOVERY_INCOMPLETE', message);
+    this.details = details;
+  }
+}
+
 /** Requested object does not exist where the caller is allowed to look. */
 export class NotFoundError extends AppError {
   constructor(message: string) {

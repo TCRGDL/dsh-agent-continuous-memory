@@ -64,8 +64,12 @@ function main(argv: readonly string[]): number {
   switch (command) {
     case 'init': {
       const service = serviceFrom(args);
-      service.init();
+      const report = service.init();
+      // Reaching this line means recovery had nothing unresolved.
       console.log(`initialised agent ${service.agentId} at ${service.store.memoriesDirPath()}`);
+      if (report.restored.length > 0) console.log(`recovered: ${report.restored.join(', ')}`);
+      if (report.purged.length > 0) console.log(`purged:    ${report.purged.join(', ')}`);
+      if (report.cleared.length > 0) console.log(`cleared:   ${report.cleared.join(', ')} (stale records)`);
       return 0;
     }
 
@@ -241,5 +245,12 @@ try {
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'ERROR';
   console.error(`[${code}] ${message}`);
+
+  // Integrity, journal and recovery errors carry per-item details; printing
+  // them is the difference between "failed" and "here is what to fix".
+  const details = (error as { details?: unknown }).details;
+  if (Array.isArray(details)) {
+    for (const line of details) console.error(`  - ${String(line)}`);
+  }
   process.exitCode = 1;
 }

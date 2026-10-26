@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { agentIndexPath } from '../src/core/paths.ts';
+import { rebuildIndex } from '../src/indexing/indexer.ts';
 import {
   markIndexed,
   readDeletionJournal,
@@ -137,7 +138,7 @@ describe('quarantine deletion', () => {
     assert.equal(pending[0]!.phase, 'indexed');
   });
 
-  test('quarantined files never appear in list, search or the index', () => {
+  test('quarantined files never appear in scan, list or the index', () => {
     const { service, memoryId } = setup();
     const quarantine = service.store.quarantineDirPath(true);
     assert.ok(quarantine);
@@ -145,9 +146,12 @@ describe('quarantine deletion', () => {
     const staged = stageDeletion(service.store, memoryId);
     assert.equal(existsSync(staged.quarantinePath), true);
 
-    assert.equal(service.list().length, 0);
-    assert.equal(service.search('disposable').length, 0);
-    assert.equal(service.reindex().entries.length, 0);
+    // Store-level view: a live staged transaction would be recovered by the
+    // service layer, which is correct — here we only prove the scan ignores
+    // quarantine/.
+    assert.equal(service.store.list().length, 0);
+    assert.equal(service.store.scan().records.length, 0);
+    assert.equal(rebuildIndex(service.store).entries.length, 0);
     assert.equal(readdirSync(quarantine).length, 1, 'the file is still in quarantine');
   });
 });

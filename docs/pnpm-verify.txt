@@ -1,4 +1,12 @@
-﻿environment
+# Install / typecheck / test records
+
+Two batches are kept on purpose. The first one predates the quarantine-based
+deletion feature; the second is the current baseline. Neither is deleted.
+
+---
+
+## HISTORICAL BATCH (before quarantine deletion)
+environment
   os:        Windows 11 (win32 x64)
   node:      v24.21.0
   pnpm:      11.28.5
@@ -28,3 +36,33 @@ pnpm test
 lockfiles
   pnpm-lock.yaml:    910 bytes (authoritative)
   package-lock.json: absent
+
+---
+
+=== CURRENT BATCH (stage 0.5) ===
+recorded_at: 2026-10-27T00:13:43.4079998+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 102
+  ℹ suites 11
+  ℹ pass 99
+  ℹ fail 0
+  ℹ skipped 3
+  exit=0
+
+skipped:
+  ﹣ memory directories and files are owner-only on POSIX (1.1579ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2401ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (5.7605ms) # cannot create file links here
+
+note: tests run against AGENT_MEMORY_ROOT=<temp-dir> (temp), real memory store untouched

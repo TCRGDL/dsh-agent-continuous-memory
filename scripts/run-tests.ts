@@ -17,3 +17,4 @@ import '../tests/review-pack.test.ts';
 import '../tests/fs-safe.test.ts';
 import '../tests/write-safety.test.ts';
 import '../tests/deletion.test.ts';
+import '../tests/recovery-fail-closed.test.ts';
