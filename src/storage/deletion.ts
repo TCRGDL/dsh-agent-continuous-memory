@@ -20,7 +20,7 @@
  * next start.
  */
 
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
@@ -32,6 +32,7 @@ import {
 import { MEMORY_ID_RE } from '../core/access-policy.ts';
 import {
   fileIdentity,
+  lstatOrNull,
   readFileVerified,
   removeIfSameFile,
   writeFileAtomic,
@@ -70,10 +71,19 @@ function journalPath(store: LocalMemoryStore): string {
 export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
   const file = journalPath(store);
 
-  // Only "the file does not exist" may be read as "no pending transactions".
-  // Every other outcome is an error, because guessing "empty" would erase the
-  // evidence of an interrupted deletion.
-  if (!existsSync(file)) return [];
+  // Only a definitive ENOENT may be read as "no pending transactions". Any
+  // other failure (EACCES, EIO, ENOTDIR) means the filesystem could not answer,
+  // and guessing "empty" would erase the evidence of an interrupted deletion.
+  let exists: unknown;
+  try {
+    exists = lstatOrNull(file);
+  } catch (error) {
+    throw new JournalCorruptError(
+      'the deletion journal path cannot be inspected safely; refusing to treat it as empty',
+      [error instanceof Error ? error.message : String(error)],
+    );
+  }
+  if (exists === null) return [];
 
   let text: string;
   try {
@@ -107,6 +117,18 @@ export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
     if (record) records.push(record);
   });
 
+  // Duplicate ids make the journal ambiguous: two records could claim the same
+  // transaction or the same card, and "pick one" is exactly the guess this
+  // module refuses to make.
+  const seenTxid = new Set<string>();
+  const seenMemory = new Set<string>();
+  for (const record of records) {
+    if (seenTxid.has(record.txid)) problems.push(`duplicate txid: ${record.txid}`);
+    seenTxid.add(record.txid);
+    if (seenMemory.has(record.memoryId)) problems.push(`duplicate memoryId: ${record.memoryId}`);
+    seenMemory.add(record.memoryId);
+  }
+
   if (problems.length > 0) {
     throw new JournalCorruptError(
       `the deletion journal has ${problems.length} invalid record(s); refusing to use unverified ` +
@@ -118,8 +140,14 @@ export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
   return records;
 }
 
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+/**
+ * Windows file IDs can exceed Number.MAX_SAFE_INTEGER; Node still reports them
+ * as integer-valued doubles. Requiring `isSafeInteger` would reject every
+ * record on such a filesystem, so only require a finite, non-negative integer —
+ * and compare the same values back, never re-parse them from strings.
+ */
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && value >= 0;
 }
 
 /**
@@ -152,7 +180,7 @@ function validateRecord(
   if (typeof raw.stagedAt !== 'string' || Number.isNaN(Date.parse(raw.stagedAt))) {
     problems.push(`${prefix}: invalid stagedAt`);
   }
-  if (!isPositiveInteger(raw.dev) || !isPositiveInteger(raw.ino)) {
+  if (!isNonNegativeInteger(raw.dev) || !isNonNegativeInteger(raw.ino)) {
     problems.push(`${prefix}: invalid dev/ino`);
   }
 
@@ -177,7 +205,7 @@ function validateRecord(
 function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
   if (records.length === 0) {
     const file = journalPath(store);
-    if (existsSync(file)) rmSync(file);
+    if (lstatOrNull(file) !== null) rmSync(file);
     return;
   }
   writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(records, null, 2)}\n`);
@@ -208,7 +236,7 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   const quarantineName = `${memoryId}.${txid}.md`;
   const quarantinePath = join(quarantineDir, quarantineName);
 
-  if (existsSync(quarantinePath)) {
+  if (lstatOrNull(quarantinePath) !== null) {
     throw new SecurityError(`refusing to overwrite a quarantined file: ${quarantineName}`);
   }
 
@@ -276,7 +304,7 @@ export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): 
   ) {
     return false;
   }
-  if (existsSync(originalPath)) {
+  if (lstatOrNull(originalPath) !== null) {
     // Someone put a file back at the original name during the rebuild; never
     // overwrite it. The staged copy stays quarantined and the journal reports it.
     return false;
@@ -354,8 +382,8 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
     // not by itself a contradiction. The branches below judge from the files.
     const quarantinePath = quarantineDir === null ? null : join(quarantineDir, record.quarantineName);
     const originalPath = store.memoryFilePathFor(record.memoryId);
-    const quarantineExists = quarantinePath !== null && existsSync(quarantinePath);
-    const originalExists = existsSync(originalPath);
+    const quarantineExists = quarantinePath !== null && lstatOrNull(quarantinePath) !== null;
+    const originalExists = lstatOrNull(originalPath) !== null;
 
     if (record.phase === 'staged') {
       if (originalExists && quarantineExists) {
@@ -403,8 +431,21 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
     }
 
     // phase === 'indexed'
+    // A committed deletion must never have a file at the original path. If one
+    // reappeared, the evidence contradicts the journal: keep everything and let
+    // a human decide — do not purge the quarantined copy and do not drop the
+    // record, because a rebuild would then index the resurrected card.
+    if (originalExists) {
+      report.needsAttention.push(
+        `${record.memoryId}: deletion was recorded as committed, but a file exists at the ` +
+          'original path; quarantined copy and journal kept',
+      );
+      remaining.push(record);
+      continue;
+    }
+
     if (!quarantineExists) {
-      // Already purged; the record is stale but harmless.
+      // Both paths clear: the purge already happened; the record is stale.
       report.cleared.push(record.memoryId);
       continue;
     }

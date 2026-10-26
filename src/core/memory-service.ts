@@ -204,7 +204,11 @@ export class MemoryService {
     return this.store.list();
   }
 
-  /** Files in the memory directory that were skipped as unreadable or inconsistent. */
+  /**
+   * Diagnostic escape hatch: this one deliberately does NOT run the recovery
+   * gate, so an operator can inspect a blocked store. It only reports issue
+   * metadata — never memory bodies — and performs no writes.
+   */
   diagnostics(): StoreIssue[] {
     return this.store.scan().issues;
   }
@@ -232,11 +236,12 @@ export class MemoryService {
 
     try {
       markIndexed(this.store, staged.record.txid);
-    } catch {
+    } catch (error) {
       throw partialDeletion(
         memoryId,
         staged.record.txid,
-        'the index was committed but the deletion journal could not be updated',
+        `the index was committed but the deletion journal could not be updated (` +
+          `${error instanceof Error ? error.message : String(error)})`,
       );
     }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -40,8 +40,10 @@ describe('rollbackOrReport', () => {
     writeFileSync(file, 'ours', 'utf8');
     const identity = fileIdentity(file);
 
-    // Replace the file: same path, different inode.
-    rmSync(file);
+    // Replace the file: park the original first so its inode is not freed and
+    // cannot be reused for the replacement on Linux.
+    const parked = `${file}.parked`;
+    renameSync(file, parked);
     writeFileSync(file, 'someone else', 'utf8');
 
     assert.throws(

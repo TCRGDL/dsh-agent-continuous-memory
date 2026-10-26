@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -114,8 +123,10 @@ describe('quarantine deletion', () => {
     const staged = stageDeletion(service.store, memoryId);
     markIndexed(service.store, staged.record.txid);
 
-    // Replace the quarantined file with a different one.
-    rmSync(staged.quarantinePath);
+    // Replace the quarantined file with a different one, parking the original
+    // first so its inode stays allocated (Linux may otherwise reuse the number).
+    const parked = `${staged.quarantinePath}.parked`;
+    renameSync(staged.quarantinePath, parked);
     writeFileSync(staged.quarantinePath, 'imposter', 'utf8');
 
     const report = recoverDeletions(service.store);

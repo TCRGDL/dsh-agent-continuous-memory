@@ -31,6 +31,7 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import type { Stats } from 'node:fs';
 import { SecurityError, UntrustedFileError, ValidationError } from './errors.ts';
 import { isInside } from './access-policy.ts';
 
@@ -58,9 +59,27 @@ export function assertSafeComponent(part: string): string {
   return part;
 }
 
+/**
+ * `lstat` that distinguishes "this path does not exist" (ENOENT → null) from
+ * "the filesystem could not answer" (EACCES, EIO, ENOTDIR ... → throw).
+ *
+ * `existsSync` collapses both cases into `false`, which turns an unreadable
+ * transaction journal into "no pending transactions" — the exact failure this
+ * module exists to prevent.
+ */
+export function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 export function assertNotLink(path: string, label: string): void {
-  if (!existsSync(path)) return;
-  if (lstatSync(path).isSymbolicLink()) {
+  const stat = lstatOrNull(path);
+  if (stat === null) return;
+  if (stat.isSymbolicLink()) {
     throw new SecurityError(`${label} is a symlink or junction: ${path}`);
   }
 }
@@ -83,13 +102,14 @@ export function ensureSafeSubdir(
     const part = assertSafeComponent(raw);
     current = join(current, part);
 
-    if (!existsSync(current)) {
+    const existing = lstatOrNull(current);
+    if (existing === null) {
       if (!create) return null;
       mkdirSync(current, { mode: DIR_MODE });
       continue;
     }
 
-    const stat = lstatSync(current);
+    const stat = existing;
     if (stat.isSymbolicLink()) {
       throw new SecurityError(`refusing to use a linked directory: ${current}`);
     }
@@ -111,7 +131,7 @@ export function ensureSafeSubdir(
 
 /** Create a directory that must live under `rootReal`, with restrictive mode. */
 export function ensureRootDir(root: string): string {
-  if (!existsSync(root)) mkdirSync(root, { recursive: true, mode: DIR_MODE });
+  if (lstatOrNull(root) === null) mkdirSync(root, { recursive: true, mode: DIR_MODE });
   return realPath(root);
 }
 
@@ -120,14 +140,14 @@ export interface FileIdentity {
   ino: number;
 }
 
-/** Device+inode of the current file at `path`, or null if it cannot be read. */
+/**
+ * Device+inode of the current file, or null when it does not exist.
+ * Access failures propagate: "cannot look" is not "not there".
+ */
 export function fileIdentity(path: string): FileIdentity | null {
-  try {
-    const stat = lstatSync(path);
-    return { dev: stat.dev, ino: stat.ino };
-  } catch {
-    return null;
-  }
+  const stat = lstatOrNull(path);
+  if (stat === null) return null;
+  return { dev: stat.dev, ino: stat.ino };
 }
 
 /**
@@ -215,6 +235,34 @@ export function tryWriteExclusive(path: string, data: string | Uint8Array): bool
   }
 }
 
+/** Blocking sleep, used only for short retry backoff in a synchronous API. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * `rename` that tolerates a transient sharing violation.
+ *
+ * On Windows an antivirus or the search indexer can hold the freshly written
+ * file for a few milliseconds, which surfaces as EPERM/EBUSY/EAGAIN. Those are
+ * retryable; every other error is not.
+ */
+function renameWithRetry(from: string, to: string, attempts = 6): void {
+  let last: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EAGAIN') throw error;
+      last = error;
+      sleepSync(10 * (attempt + 1));
+    }
+  }
+  throw last;
+}
+
 /**
  * Replace `dir/name` without ever writing through a pre-planted file name: the
  * temporary name is random and created with O_EXCL, so a planted `.tmp` link is
@@ -226,7 +274,7 @@ export function writeFileAtomic(dir: string, name: string, data: string): void {
   writeExclusive(temp, data);
   const identity = fileIdentity(temp);
   try {
-    renameSync(temp, join(dir, name));
+    renameWithRetry(temp, join(dir, name));
   } catch (error) {
     removeIfSameFile(temp, identity);
     throw error;

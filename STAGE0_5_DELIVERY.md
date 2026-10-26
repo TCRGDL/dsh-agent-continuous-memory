@@ -1,122 +1,157 @@
-# 阶段 0.5 交付：删除日志恢复安全修正
+# 阶段 0.5 补充修正交付：journal 缺失判定与 indexed 恢复边界
 
-- **范围**：只改删除日志读取、恢复判定、恢复结果报告与对应测试
-- **未做**（按约定留给后续）：Schema 迁移、Adapter、完整 FsOps、事务四态、tombstone、索引事务 ID、单写者锁
-- **基线**：`main` @ `62f540b` + 本轮的未提交改动
-
----
-
-## 一、基线报告的修正
-
-`STAGE0_BASELINE_AUDIT.md` 已更新：
-
-1. **§5A 第 1 行改写**。原文说"journal 写入后、rename 前崩溃会直接丢弃记录"，这是错的：当前代码先判原路径是否存在。现在补充说明——恢复会先比对原卡 `dev+ino` 与日志，匹配才清除过期记录，不匹配则保留并报 `needsAttention`；本轮又把这条判定收紧成显式分支并有测试。
-2. **§2 增加两批日志的对照表**。`docs/pnpm-verify.txt` 里的 79/76 是隔离式删除合入**之前**的批次，95/92 是 005 包那一批，本轮是 102/99。历史区块原样保留，文件末尾标 `CURRENT` 的才是当前基线。
-3. **§9 第 1 项换成显式映射表**：旧 `kind` 在读取投影里映射，卡片文件一个字节都不改，原值以 `legacy_kind` 标签带出。
+- **范围**：删除日志读取、恢复判定、恢复报告、对应测试；未实现 FsOps、索引事务 ID、tombstone、锁、真实子进程崩溃、partial 视图
+- **基线**：`main` @ `62f540b` → 本轮提交
 
 ---
 
-## 二、fail-closed 行为
+## 一、journal 缺失判定：只认 ENOENT
 
-### 1. 只有"日志确实不存在"才算没有事务
+新增 `fs-safe.lstatOrNull()`：
 
-`readDeletionJournal()` 现在分四种结果：
+```ts
+try { return lstatSync(path); }
+catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+```
 
-| 情况 | 结果 |
+`readDeletionJournal()` 改用它——**只有确认 ENOENT 才返回 `[]`**；`EACCES/EIO/ENOTDIR` 等一律包装成 `JournalCorruptError`（`details` 带原始错误）。
+
+同样的规则扩散到所有"这个文件在不在"的判断：
+
+| 位置 | 改动 |
 | --- | --- |
-| 文件不存在 | 返回 `[]`（唯一的"空"） |
-| 文件存在但读不了（目录、链接、EACCES…） | 抛 `JournalCorruptError` |
-| 不是合法 JSON / 不是数组 | 抛 `JournalCorruptError` |
-| 记录字段不合法 | 抛 `JournalCorruptError`，`details` 逐条列出 |
+| `fileIdentity()` | 由"任何错误都返回 null"改为 ENOENT→null，其他错误抛出 |
+| `ensureSafeSubdir()` | 逐级 `lstatOrNull`，访问失败不再被当成"目录不存在" |
+| `ensureRootDir()` | 同上 |
+| `recoverDeletions()` 的原卡/隔离卡存在性 | `lstatOrNull(...) !== null` |
+| `stageDeletion()` 的隔离目标占用检查 | 同上 |
+| `restoreStaged()` 的原路径占用检查 | 同上 |
+| `writeDeletionJournal()` 的空日志清理 | 同上 |
 
-### 2. 记录严格校验
+**首次初始化不会被破坏**：新建 Agent 时目录确实不存在，`lstatOrNull` 返回 null，走创建分支；只有"存在但读不到"才报错。
 
-校验项：`txid` 形如 `del-<base36>-<8hex>`；`memoryId` 符合 `MEMORY_ID_RE`；`phase ∈ {staged, indexed}`；`stagedAt` 可解析；`dev/ino` 为非负安全整数；`originalName` 必须恰为 `<memoryId>.md`；`quarantineName` 必须恰为 `<memoryId>.<txid>.md`。
+---
 
-**任何一条不合法，整份日志作废**，不会挑着"看起来正常"的记录去 rename 或删除。
+## 二、indexed 恢复分支
 
-### 3. 恢复判定（staged）
-
-| 磁盘状态 | 处理 |
+| 磁盘状态 | 现在 |
 | --- | --- |
-| 原卡在 + 隔离卡在 | 什么都不动，报 `needsAttention`（两边都在，证据矛盾） |
-| 原卡在 + 隔离卡不在 + 原卡身份匹配 | 判定"移动未发生"，清除过期记录（`cleared`） |
-| 原卡在 + 隔离卡不在 + 原卡身份不匹配 | **不动原卡**，保留记录，报 `needsAttention` |
-| 原卡不在 + 隔离卡在 | 校验隔离卡身份后移回（`restored`）；身份不符则保留并报 |
-| 两边都不在 | 证据丢失，保留记录并报 `needsAttention` |
+| 原卡路径存在（隔离卡在或不在） | 保留隔离文件与 journal，`needsAttention`，**不 purge、不 clear** |
+| 原卡路径不存在 + 隔离卡存在且身份匹配 | 继续清理（`purged`） |
+| 原卡路径不存在 + 隔离卡不存在 | 记录过期，`cleared` |
 
-### 4. `init()` 不再吞掉报告
+新增两条测试：
 
-`init(): RecoveryReport`；若 `needsAttention` 非空，抛 `RecoveryIncompleteError`（`details` 为逐条原因）。CLI 的 `init` 只有在恢复完全干净时才打印 "initialised"。
+- `indexed_deletion_with_reappeared_original_blocks_recovery`
+- `indexed_deletion_with_missing_quarantine_and_original_present_keeps_journal`
 
-### 5. 普通命令不能绕过恢复
-
-`create / read / list / remove / reindex / search / contextForModel` 开头都会跑一次恢复，**不缓存**——一次失败删除留下的记录，下一次调用必须看见。存在未解决项时全部抛 `RecoveryIncompleteError`，写操作不会落盘。
-
-`pendingDeletions()` 与 `recoverDeletions()` 保持显式语义，不自动触发。
+两条都断言：不 purge、journal 保留、后续 `list()` 抛 `RecoveryIncompleteError`。
 
 ---
 
-## 三、新增测试（7 条）
+## 三、journal 整体校验
 
-`tests/recovery-fail-closed.test.ts`：
+在逐条校验之后增加两道整份校验：
 
-1. `corrupt_deletion_journal_is_not_treated_as_empty`
-2. `unreadable_deletion_journal_blocks_mutations`
-3. `a journal record with an invalid structure is rejected wholesale`（附加）
-4. `crash_after_journal_before_rename_is_recovered_safely`
-5. `mismatched_original_file_is_never_overwritten`
-6. `recovery_attention_is_reported_by_init`
-7. `ordinary_cli_operation_does_not_bypass_pending_recovery`
+- 重复 `txid` → 拒绝
+- 重复 `memoryId` → 拒绝
 
-全部在临时记忆库上运行（`mkdtemp`），不触碰 `H:\workwork\AgentMemory`。
+理由：两条记录指向同一事务或同一张卡时，"先处理哪条"没有正确答案，而猜测正是本模块拒绝做的事。测试 `duplicate transaction records are rejected wholesale` 覆盖两种重复。
 
 ---
 
-## 四、实际执行记录
+## 四、测试夹具不再依赖 inode 分配策略
+
+原来用"删除后立即重建文件"制造身份替换，在 Linux 上可能复用刚释放的 inode，导致 `dev+ino` 看起来相同。现在统一改为：
+
+```ts
+const parked = `${file}.parked`;
+renameSync(file, parked);       // 旧 inode 仍被占用
+writeFileSync(file, 'new');     // 新文件必然拿到不同身份
+```
+
+修改的用例：
+
+- `tests/deletion.test.ts` → `recovery refuses to purge a quarantined file whose identity changed`
+- `tests/recovery-fail-closed.test.ts` → `mismatched_original_file_is_never_overwritten`、`recovery_attention_is_reported_by_init`、`ordinary_cli_operation_does_not_bypass_pending_recovery`
+- `tests/write-safety.test.ts` → `reports a partial commit when the file was replaced`
+
+没有放宽任何断言，身份检查原样保留。
+
+---
+
+## 五、过程中发现并修掉的真实缺陷
+
+严格校验上线后，`remove()` 在 Windows 上**每次都失败**，报 "deletion journal could not be updated"。根因：
+
+- 本机 NTFS 的 `ino` 是 `29273397578691620`，超过 `Number.MAX_SAFE_INTEGER`
+- 我最初用 `Number.isSafeInteger` 校验 `dev/ino`，于是自己写出的合法记录被自己判为非法
+
+修复：改为"有限、非负、整数"（`Number.isInteger` 而不是 `isSafeInteger`），并注明 Windows 文件 ID 可能超出安全整数范围、比较时始终用同一批数值而不是字符串重解析。
+
+另加一个稳定性修正：`writeFileAtomic` 的 `rename` 在 Windows 上偶尔被 AV/索引器短暂占用（`EPERM/EBUSY/EAGAIN`），现在做最多 6 次、10–60 ms 退避的重试；其他错误照旧直接抛出并清理临时文件。
+
+---
+
+## 六、`ordinary_cli_operation_does_not_bypass_pending_recovery` 现在真的启动 CLI
+
+原用例只调用 `MemoryService.create()`，名不副实。现在用 `spawnSync(process.execPath, ['src/cli.ts', 'list', ...])` 启动子进程，断言：
+
+- 退出码 1
+- stderr 含 `RECOVERY_INCOMPLETE` 与该记忆 ID
+
+无法 spawn 的环境会 `t.skip` 并给出原因，不伪装通过。
+
+---
+
+## 七、测试与类型检查（同一轮，目标 Windows）
 
 ```
-=== CURRENT BATCH (stage 0.5) ===
-os:   Windows 11 (win32 x64)
+os: Windows 11 (win32 x64)
 node: v24.21.0
 pnpm: 11.28.5
-tsc:  5.9.3
+tsc: 5.9.3
+AGENT_MEMORY_ROOT=<temp-dir>（真实记忆库未被触碰）
 
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 102 / pass 99 / fail 0 / skipped 3 / exit=0
+pnpm test                        tests 105 / pass 102 / fail 0 / skipped 3 / exit=0
 ```
 
-跳过项（3）：
+连续 4 次运行结果一致（均为 105/102/0/3），排除之前的偶发失败。
+
+跳过项（3，均为平台能力）：
 
 - `memory directories and files are owner-only on POSIX` — Windows 无 mode 语义
 - `the policy file is owner-only on POSIX` — 同上
 - `refuses a file link to a memory file` — Windows 创建文件符号链接需管理员权限
 
-完整记录见 `docs/pnpm-verify.txt`（历史 + 当前两批）。
+---
+
+## 八、仍未解决（留到阶段 1b）
+
+1. 恢复测试仍是进程内构造 journal，**没有真实子进程终止**。
+2. **孤儿隔离文件**仍不诊断（恢复只遍历 journal）；将来由 `memory doctor` 负责，不能永久不可见。
+3. 没有 `last_committed_transaction_id`、tombstone、活跃事务标记，所以"索引已提交、状态未落盘"继续按未提交保守处理。
+4. journal 单文件读改写，同 Agent 并发删除会互相覆盖；无单写者锁。
+5. partial 只读视图未实现；journal 损坏时读写都失败（刻意 fail-closed）。
+6. `dev/ino` 超出安全整数时只能做"同一进程内一致比较"，不能跨序列化精确重建；跨平台迁移不应依赖 inode。
 
 ---
 
-## 五、尚未解决（明确不在本轮）
-
-1. **恢复只在进程内模拟**：测试直接构造 journal 并调用恢复，没有真实子进程终止（测试策略 §4 要求 1b 再做）。
-2. **孤儿隔离文件**：恢复只遍历 journal，`quarantine/` 里没有记录的文件不会被诊断（v0.9 §5.5）。本轮未加。
-3. **索引侧证据**：没有 `last_committed_transaction_id`、tombstone、活跃事务标记，所以"索引已提交、状态未落盘"的窗口仍无法与"未提交"区分——本轮明确不猜，一律按未提交处理（保守方向）。
-4. **journal 并发**：单文件读改写，同 Agent 并发删除会互相覆盖；无锁（1b）。
-5. **恢复开销**：每个公共操作都跑一次恢复（无 journal 时只是一次 `existsSync`，有 journal 时读一次 JSON）。个人规模可接受，若成为瓶颈再引入缓存 + 显式失效。
-6. **行为变化**：journal 损坏或恢复未解决时，**读操作也会失败**。这是刻意的 fail-closed，但会让 `list`/`search` 在库不健康时不可用；如果希望"只读仍可看安全子集"，那是 v0.9 §5.7 的 partial 视图，属于后续任务。
-
----
-
-## 六、改动文件
+## 九、改动文件
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/core/errors.ts` | 新增 `JournalCorruptError`、`RecoveryIncompleteError` |
-| `src/storage/deletion.ts` | 严格读取与校验；恢复分支重写；`RecoveryReport.cleared` |
-| `src/core/memory-service.ts` | `ensureRecovered()`（不缓存）+ 七个操作入口调用；`init()` 返回报告 |
-| `src/cli.ts` | `init` 打印恢复摘要；错误处理打印 `details` |
-| `tests/deletion.test.ts` | 隔离目视测试改用 store 级接口（服务层现在会自动恢复） |
-| `tests/recovery-fail-closed.test.ts` | 新增 7 条 |
-| `docs/pnpm-verify.txt` | 历史 + 当前两批记录 |
-| `STAGE0_BASELINE_AUDIT.md` | §2、§5A、§9 修正 |
+| `src/core/fs-safe.ts` | 新增 `lstatOrNull`；`fileIdentity`/`ensureSafeSubdir`/`ensureRootDir` 改用错误码判定；`renameWithRetry` |
+| `src/storage/deletion.ts` | ENOENT-only 读取；重复记录拒绝；indexed 分支检查原卡；`dev/ino` 校验放宽到非安全整数；全部存在性判断改用 `lstatOrNull` |
+| `src/core/memory-service.ts` | 诊断接口注释明确为逃生通道；失败信息带原始错误 |
+| `tests/recovery-fail-closed.test.ts` | 重写：10 条用例（含 2 条 indexed 冲突、1 条重复记录、1 条真实 CLI 子进程） |
+| `tests/deletion.test.ts`、`tests/write-safety.test.ts` | 身份替换夹具改为"先 rename 保留旧 inode" |
+| `docs/pnpm-verify.txt` | 追加本轮 CURRENT 区块，历史区块保留 |
+
+---
+
+## 十、给复审的结论
+
+阶段 0.5 的两项缺口（journal 缺失判定、indexed 原卡冲突）已按建议修复，并补上重复记录校验与测试夹具稳定性。仍然只有保守恢复：不猜测、不重建索引掩盖冲突、不因可用性放宽 fail-closed。
