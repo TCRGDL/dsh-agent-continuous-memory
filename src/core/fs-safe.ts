@@ -296,28 +296,34 @@ export function writeFileAtomic(dir: string, name: string, data: string): void {
  * Read a file through a handle and prove it is the same regular, singly-linked
  * file that `lstat` described. This closes the "check then open by path" window
  * that a path-only re-verification cannot close.
+ *
+ * Stats are requested with `{ bigint: true }` on both calls: device and inode
+ * numbers can exceed Number.MAX_SAFE_INTEGER (Windows file IDs do), and a
+ * comparison that has already rounded cannot tell two files apart. Size is
+ * compared the same way, so a file that grows or shrinks between the two calls
+ * is rejected rather than silently read at the wrong length.
  */
 export function readFileVerified(path: string, label = path): Buffer {
-  const before = lstatSync(path);
+  const before = lstatSync(path, { bigint: true });
   if (before.isSymbolicLink()) {
     throw new UntrustedFileError(`${label} is a symlink: ${path}`);
   }
   if (!before.isFile()) {
     throw new UntrustedFileError(`${label} is not a regular file: ${path}`);
   }
-  if (before.nlink > 1) {
+  if (before.nlink > 1n) {
     throw new UntrustedFileError(`${label} has ${before.nlink} hard links: ${path}`);
   }
 
   const noFollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
   const fd = openSync(path, constants.O_RDONLY | noFollow);
   try {
-    const after = fstatSync(fd);
+    const after = fstatSync(fd, { bigint: true });
     if (
       after.ino !== before.ino ||
       after.dev !== before.dev ||
       after.size !== before.size ||
-      after.nlink > 1
+      after.nlink > 1n
     ) {
       throw new UntrustedFileError(`${label} changed while it was being opened: ${path}`);
     }

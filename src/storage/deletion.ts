@@ -142,14 +142,20 @@ export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
   return records;
 }
 
+/** Device/inode numbers are unsigned 64-bit on every platform we support. */
+const MAX_IDENTITY = 18446744073709551615n;
+
 /**
  * Parse an identity field.
  *
- * Canonical form is a decimal string holding an exact 64-bit value. A legacy
- * numeric field is accepted only when it is a non-negative *safe* integer —
- * those convert to BigInt without loss. An unsafe legacy number has already
- * lost precision, so it is rejected instead of being "restored" by stringifying
- * a rounded double.
+ * Canonical form is a **decimal string without sign, exponent, whitespace or
+ * leading zeros**, in the range `0 … 2^64-1` — exactly what
+ * `BigInt.prototype.toString(10)` produces.
+ *
+ * A legacy numeric field is accepted only when it is a non-negative *safe*
+ * integer — those convert to BigInt without loss. An unsafe legacy number has
+ * already lost precision, so it is rejected instead of being "restored" by
+ * stringifying a rounded double.
  */
 function parseIdentity(
   value: unknown,
@@ -158,11 +164,19 @@ function parseIdentity(
   problems: string[],
 ): bigint | null {
   if (typeof value === 'string') {
-    if (!/^\d+$/.test(value)) {
-      problems.push(`${prefix}: ${field} must be a decimal string of digits`);
+    if (!/^(0|[1-9][0-9]*)$/.test(value)) {
+      problems.push(
+        `${prefix}: ${field} must be a canonical decimal string (digits only, no sign, ` +
+          'no exponent, no leading zeros)',
+      );
       return null;
     }
-    return BigInt(value);
+    const parsed = BigInt(value);
+    if (parsed > MAX_IDENTITY) {
+      problems.push(`${prefix}: ${field} is outside the unsigned 64-bit range`);
+      return null;
+    }
+    return parsed;
   }
 
   if (typeof value === 'number') {

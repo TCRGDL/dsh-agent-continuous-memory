@@ -291,6 +291,27 @@ describe('deletion journal fail-closed behaviour', () => {
     assert.throws(() => readDeletionJournal(f.service.store), { name: 'JournalCorruptError' });
   });
 
+  test('journal_identity_rejects_non_canonical_decimal', () => {
+    const f = fixture();
+    for (const bad of ['007', '+7', ' 7', '7 ', '0x10', '1e3', '', '  ']) {
+      writeJournal(f, [{ ...recordFor(f), ino: bad }]);
+      assert.throws(
+        () => readDeletionJournal(f.service.store),
+        { name: 'JournalCorruptError' },
+        `expected rejection for ${JSON.stringify(bad)}`,
+      );
+    }
+  });
+
+  test('journal_identity_rejects_out_of_range', () => {
+    const f = fixture();
+    writeJournal(f, [{ ...recordFor(f), ino: '18446744073709551616' }]); // 2^64
+    assert.throws(() => readDeletionJournal(f.service.store), { name: 'JournalCorruptError' });
+
+    writeJournal(f, [{ ...recordFor(f), ino: '18446744073709551615' }]); // 2^64-1
+    assert.equal(readDeletionJournal(f.service.store).length, 1);
+  });
+
   test('recovery_attention_is_reported_by_init', () => {
     const f = fixture();
     const record = recordFor(f);

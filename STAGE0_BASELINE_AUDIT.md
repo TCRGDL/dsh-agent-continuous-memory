@@ -85,7 +85,7 @@ H:\workwork\AgentMemory/          # 记忆数据根（只有 agents/），不是
 | --- | --- | --- |
 | `pnpm install --frozen-lockfile` | 0 | 依赖已就绪 |
 | `pnpm typecheck`（`tsc --noEmit`） | 0 | 无输出 |
-| `pnpm test`（`node --test`） | 0 | tests 111 / **pass 108 / fail 0 / skipped 3**（阶段 0.5 修订后重跑；阶段 0 当时为 95/92） |
+| `pnpm test`（`node --test`） | 0 | tests 116 / **pass 113 / fail 0 / skipped 3**（阶段 0.5 修订后重跑；阶段 0 当时为 95/92） |
 
 跳过项（原样）：
 
@@ -93,7 +93,7 @@ H:\workwork\AgentMemory/          # 记忆数据根（只有 agents/），不是
 2. `the policy file is owner-only on POSIX` — 同上
 3. `refuses a file link to a memory file` — Windows 创建文件符号链接需管理员权限
 
-覆盖范围：`tests/` 下 9 个文件（阶段 0.5 新增 `recovery-fail-closed.test.ts`）、103 处 `test(...)` 声明，运行时展开为 111 个用例（`indexer.test.ts` 的错误码循环把 1 条声明展开成 8 条）。按文件声明数：`memory` 18、`isolation` 8、`indexer` 13、`policy` 5、`review-pack` 22、`fs-safe` 10、`write-safety` 3、`deletion` 8、`recovery-fail-closed` 16。
+覆盖范围：`tests/` 下 9 个文件（阶段 0.5 新增 `recovery-fail-closed.test.ts`）、108 处 `test(...)` 声明，运行时展开为 116 个用例（`indexer.test.ts` 的错误码循环把 1 条声明展开成 8 条）。按文件声明数：`memory` 18、`isolation` 8、`indexer` 13、`policy` 5、`review-pack` 22、`fs-safe` 13、`write-safety` 3、`deletion` 8、`recovery-fail-closed` 18。
 
 **没有覆盖**：锁、备份/导出、归档、schema 迁移、fsync/目录同步、ENOSPC、真实子进程崩溃、Adapter。
 

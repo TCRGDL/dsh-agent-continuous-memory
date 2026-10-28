@@ -18,6 +18,8 @@ import { after, describe, test } from 'node:test';
 import {
   DIR_MODE,
   FILE_MODE,
+  fileIdentity,
+  readFileVerified,
   writeExclusive,
   writeExclusiveUsing,
   writeFileAtomic,
@@ -141,6 +143,53 @@ describe('writeFileAtomic', () => {
       'no temporary file may be left behind',
     );
     assert.equal(statSync(join(dir, 'target')).isDirectory(), true, 'target must be untouched');
+  });
+});
+
+describe('readFileVerified', () => {
+  test('reads a multi-megabyte file byte for byte', () => {
+    const dir = tempDir();
+    const file = join(dir, 'big.bin');
+    const data = Buffer.alloc(3 * 1024 * 1024, 0x33);
+    writeFileSync(file, data);
+
+    const read = readFileVerified(file);
+    assert.equal(read.length, data.length);
+    assert.ok(read.equals(data));
+  });
+
+  test('rejects a file that gained a hard link, then accepts it again', () => {
+    const dir = tempDir();
+    const file = join(dir, 'card.md');
+    const alias = join(dir, 'alias.md');
+    writeFileSync(file, 'content', 'utf8');
+
+    assert.equal(readFileVerified(file).toString('utf8'), 'content');
+
+    linkSync(file, alias);
+    assert.throws(() => readFileVerified(file), { name: 'UntrustedFileError' });
+
+    unlinkSync(alias);
+    assert.equal(readFileVerified(file).toString('utf8'), 'content');
+  });
+
+  test('file identity is exact bigint, not a rounded number', () => {
+    const dir = tempDir();
+    const first = join(dir, 'a.md');
+    const second = join(dir, 'b.md');
+    writeFileSync(first, 'a', 'utf8');
+    writeFileSync(second, 'b', 'utf8');
+
+    const a = fileIdentity(first);
+    const b = fileIdentity(second);
+    assert.ok(a && b);
+    assert.equal(typeof a.dev, 'bigint');
+    assert.equal(typeof a.ino, 'bigint');
+    assert.equal(typeof a.ino.toString(10), 'string');
+    assert.ok(
+      a.dev !== b.dev || a.ino !== b.ino,
+      'two different files must not share an identity',
+    );
   });
 });
 
