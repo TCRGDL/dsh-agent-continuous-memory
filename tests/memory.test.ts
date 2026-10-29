@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { contentClassOf, sourceRefsOf } from '../src/core/meta.ts';
 import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
 import { agentIndexPath, memoryFilePath } from '../src/core/paths.ts';
 
@@ -49,17 +50,18 @@ describe('MemoryService', () => {
 
     assert.match(created.meta.id, MEMORY_ID_RE);
     assert.equal(created.meta.agentId, 'agent_a');
-    assert.equal(created.meta.containsRawConversation, false);
+    assert.equal(contentClassOf(created.meta), 'distilled');
 
     const onDisk = readFileSync(created.filePath, 'utf8');
     assert.ok(onDisk.startsWith('---\n'), 'file starts with a front matter fence');
+    assert.match(onDisk, /schema_version: "1"/);
     assert.match(onDisk, /kind: "lesson"/);
-    assert.match(onDisk, /contains_raw_conversation: false/);
+    assert.match(onDisk, /content_class: "distilled"/);
 
     const read = service.read(created.meta.id);
     assert.equal(read.meta.title, '沙箱里 node --test 会 EPERM');
     assert.equal(read.meta.kind, 'lesson');
-    assert.equal(read.meta.sourceId, 'conv-2026-10-23-a');
+    assert.deepEqual(sourceRefsOf(read.meta), ['conv-2026-10-23-a']);
     assert.deepEqual(read.meta.tags, ['sandbox', 'node']);
     assert.equal(read.meta.eventTime, '2026-10-23T04:00:00.000Z');
     assert.ok(read.body.includes('改为直接运行单个测试文件'));
@@ -223,7 +225,7 @@ describe('MemoryService', () => {
     assert.equal(listed.length, 1);
     assert.equal(listed[0]!.meta.id, legacy);
     // No classification field on disk: must be treated as raw, not distilled.
-    assert.equal(listed[0]!.meta.containsRawConversation, true);
+    assert.equal(contentClassOf(listed[0]!.meta), 'raw_conversation');
 
     const index = service.reindex();
     assert.equal(index.entries.length, 1);

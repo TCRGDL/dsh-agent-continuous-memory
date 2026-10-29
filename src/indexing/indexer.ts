@@ -12,8 +12,13 @@ import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import type { IndexEntry, MemoryIndex, MemoryRecord } from '../core/memory-types.ts';
+import { kindOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 import type { ScanResult } from '../storage/scan.ts';
+
+function sameRefs(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
 
 function toIndexPath(store: LocalMemoryStore, filePath: string): string {
   return relative(store.root, filePath).replace(/\\/g, '/');
@@ -55,11 +60,12 @@ export function writeIndex(
 ): MemoryIndex {
   const entries: IndexEntry[] = records.map((record) => ({
     id: record.meta.id,
-    kind: record.meta.kind,
+    kind: kindOf(record.meta),
     title: record.meta.title,
-    sourceId: record.meta.sourceId,
+    sourceRefs: sourceRefsOf(record.meta),
     eventTime: record.meta.eventTime,
     recordedAt: record.meta.recordedAt,
+    status: statusOf(record.meta),
     sha256: record.digest,
     path: toIndexPath(store, record.filePath),
   }));
@@ -136,8 +142,9 @@ function matchesScan(
     return (
       entry.sha256 === record.digest &&
       entry.title === record.meta.title &&
-      entry.kind === record.meta.kind &&
-      entry.sourceId === record.meta.sourceId &&
+      entry.kind === kindOf(record.meta) &&
+      sameRefs(entry.sourceRefs, sourceRefsOf(record.meta)) &&
+      entry.status === statusOf(record.meta) &&
       entry.eventTime === record.meta.eventTime &&
       entry.recordedAt === record.meta.recordedAt &&
       entry.path === toIndexPath(store, record.filePath)
@@ -168,7 +175,7 @@ export function searchIndex(index: MemoryIndex, query: string): IndexEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === '') return [];
   return index.entries.filter((entry) =>
-    [entry.title, entry.sourceId, entry.kind].join(' ').toLowerCase().includes(needle),
+    [entry.title, entry.sourceRefs.join(' '), entry.kind].join(' ').toLowerCase().includes(needle),
   );
 }
 
@@ -204,7 +211,12 @@ export function searchStore(store: LocalMemoryStore, query: string): SearchHit[]
   const hits: SearchHit[] = [];
   for (const entry of ensureIndex(store).entries) {
     const record = store.read(entry.id);
-    const metaText = [record.meta.title, record.meta.sourceId, record.meta.kind, ...record.meta.tags]
+    const metaText = [
+      record.meta.title,
+      sourceRefsOf(record.meta).join(' '),
+      kindOf(record.meta),
+      ...record.meta.tags,
+    ]
       .join(' ')
       .toLowerCase();
     if (metaText.includes(needle)) {

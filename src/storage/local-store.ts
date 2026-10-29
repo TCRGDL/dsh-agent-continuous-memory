@@ -27,7 +27,7 @@ import { parseMemory, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
 import { sha256 } from '../core/hash.ts';
-import type { MemoryMeta, MemoryRecord } from '../core/memory-types.ts';
+import type { MemoryRecord, StoredMeta } from '../core/memory-types.ts';
 
 export type { ScanResult, StoreIssue } from './scan.ts';
 
@@ -115,7 +115,7 @@ export class LocalMemoryStore {
    * Returns the file's identity so a failed follow-up step can roll it back
    * without ever deleting by path alone.
    */
-  write(meta: MemoryMeta, body: string): { filePath: string; identity: FileIdentity | null } {
+  write(meta: StoredMeta, body: string): { filePath: string; identity: FileIdentity | null } {
     this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
     const identity = writeExclusive(filePath, serializeMemory(meta, body));

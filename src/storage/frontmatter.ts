@@ -1,41 +1,241 @@
 /**
- * A deliberately tiny front-matter format: `key: "json-string"` lines between
- * `---` fences, followed by the free-form Markdown body.
+ * Front matter for both formats.
  *
- * Why not YAML? A YAML parser is a dependency and a foot-gun; JSON string
- * literals are unambiguous, escape-safe, and readable in the file. Tags are a
- * JSON array. Anything else is body text and never parsed.
+ * Legacy cards (no `schema_version`) keep the original five-key shape and are
+ * parsed leniently enough to stay readable. v1 cards are validated strictly: a
+ * card that claims `schema_version: "1"` is never silently downgraded to the
+ * legacy reader when a field is missing, mistyped or out of range.
  */
 
 import { ValidationError } from '../core/errors.ts';
-import { MEMORY_KINDS } from '../core/memory-types.ts';
-import type { MemoryKind, MemoryMeta } from '../core/memory-types.ts';
+import {
+  CERTAINTIES,
+  CLASSIFIED_BY_VALUES,
+  CONTENT_CLASSES,
+  LEGACY_KINDS,
+  MEMORY_ORIGINS,
+  MEMORY_STATUSES,
+  SENSITIVITIES,
+  V1_KINDS,
+} from '../core/memory-types.ts';
+import type {
+  Certainty,
+  ClassifiedBy,
+  ContentClass,
+  LegacyKind,
+  LegacyMeta,
+  MemoryOrigin,
+  MemoryStatus,
+  Sensitivity,
+  StoredMeta,
+  V1Kind,
+  V1Meta,
+} from '../core/memory-types.ts';
 
 export interface ParsedMemory {
-  meta: MemoryMeta;
+  meta: StoredMeta;
   body: string;
 }
 
-const REQUIRED_KEYS = ['id', 'agent_id', 'kind', 'title', 'source_id', 'recorded_at'] as const;
+type Fields = Map<string, string>;
 
-function parseScalar(raw: string, key: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('"')) {
-    throw new ValidationError(`front matter field "${key}" must be a JSON string`);
-  }
-  try {
-    const value: unknown = JSON.parse(trimmed);
-    if (typeof value !== 'string') {
-      throw new ValidationError(`front matter field "${key}" must be a string`);
-    }
-    return value;
-  } catch (err) {
-    if (err instanceof ValidationError) throw err;
-    throw new ValidationError(`front matter field "${key}" is not valid JSON`);
-  }
+interface Split {
+  fields: Fields;
+  body: string;
 }
 
-export function serializeMemory(meta: MemoryMeta, body: string): string {
+function splitFrontMatter(text: string, sourcePath: string): Split {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) {
+    throw new ValidationError(`${sourcePath}: missing front matter fence`);
+  }
+  const end = normalized.indexOf('\n---\n', 4);
+  if (end === -1) {
+    throw new ValidationError(`${sourcePath}: unterminated front matter`);
+  }
+
+  const fields: Fields = new Map();
+  for (const line of normalized.slice(4, end).split('\n')) {
+    if (line.trim() === '') continue;
+    const idx = line.indexOf(':');
+    if (idx <= 0) {
+      throw new ValidationError(`${sourcePath}: malformed front matter line ${JSON.stringify(line)}`);
+    }
+    fields.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+  }
+
+  return { fields, body: normalized.slice(end + 5).replace(/^\n/, '').replace(/\s+$/, '') };
+}
+
+function parseScalar(fields: Fields, key: string, sourcePath: string): string {
+  const raw = fields.get(key);
+  if (raw === undefined) {
+    throw new ValidationError(`${sourcePath}: missing front matter field "${key}"`);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('"')) {
+    throw new ValidationError(`${sourcePath}: field "${key}" must be a JSON string`);
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(trimmed);
+  } catch {
+    throw new ValidationError(`${sourcePath}: field "${key}" is not valid JSON`);
+  }
+  if (typeof value !== 'string') {
+    throw new ValidationError(`${sourcePath}: field "${key}" must be a string`);
+  }
+  return value;
+}
+
+function parseOptionalScalar(fields: Fields, key: string, sourcePath: string): string | null {
+  const raw = fields.get(key);
+  if (raw === undefined || raw.trim() === 'null') return null;
+  return parseScalar(fields, key, sourcePath);
+}
+
+function parseStringArray(
+  fields: Fields,
+  key: string,
+  sourcePath: string,
+  required: boolean,
+): string[] {
+  const raw = fields.get(key);
+  if (raw === undefined) {
+    if (required) throw new ValidationError(`${sourcePath}: missing front matter field "${key}"`);
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ValidationError(`${sourcePath}: field "${key}" must be a JSON array`);
+  }
+  if (!Array.isArray(parsed) || parsed.some((entry) => typeof entry !== 'string')) {
+    throw new ValidationError(`${sourcePath}: field "${key}" must be an array of strings`);
+  }
+  return parsed as string[];
+}
+
+function assertEnum<T extends string>(
+  value: string,
+  allowed: readonly T[],
+  sourcePath: string,
+  key: string,
+): T {
+  if (!allowed.includes(value as T)) {
+    throw new ValidationError(
+      `${sourcePath}: field "${key}" has invalid value ${JSON.stringify(value)} ` +
+        `(expected ${allowed.join('|')})`,
+    );
+  }
+  return value as T;
+}
+
+// ---------------------------------------------------------------------------
+// Legacy
+// ---------------------------------------------------------------------------
+
+function parseLegacy(fields: Fields, sourcePath: string): LegacyMeta {
+  const kindRaw = parseScalar(fields, 'kind', sourcePath);
+  if (!LEGACY_KINDS.includes(kindRaw as LegacyKind)) {
+    throw new ValidationError(`${sourcePath}: unknown legacy kind ${JSON.stringify(kindRaw)}`);
+  }
+
+  const rawFlag = (fields.get('contains_raw_conversation') ?? 'true').trim();
+  if (rawFlag !== 'true' && rawFlag !== 'false') {
+    throw new ValidationError(`${sourcePath}: "contains_raw_conversation" must be true or false`);
+  }
+
+  return {
+    schemaVersion: 0,
+    id: parseScalar(fields, 'id', sourcePath),
+    agentId: parseScalar(fields, 'agent_id', sourcePath),
+    kind: kindRaw as LegacyKind,
+    title: parseScalar(fields, 'title', sourcePath),
+    sourceId: parseScalar(fields, 'source_id', sourcePath),
+    eventTime: parseOptionalScalar(fields, 'event_time', sourcePath),
+    recordedAt: parseScalar(fields, 'recorded_at', sourcePath),
+    tags: parseStringArray(fields, 'tags', sourcePath, false),
+    containsRawConversation: rawFlag === 'true',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// v1
+// ---------------------------------------------------------------------------
+
+function parseV1(fields: Fields, sourcePath: string): V1Meta {
+  const version = parseScalar(fields, 'schema_version', sourcePath);
+  if (version !== '1') {
+    throw new ValidationError(
+      `${sourcePath}: unsupported schema_version ${JSON.stringify(version)} (only "1" is known)`,
+    );
+  }
+
+  return {
+    schemaVersion: 1,
+    id: parseScalar(fields, 'id', sourcePath),
+    agentId: parseScalar(fields, 'agent_id', sourcePath),
+    kind: assertEnum<V1Kind>(parseScalar(fields, 'kind', sourcePath), V1_KINDS, sourcePath, 'kind'),
+    origin: assertEnum<MemoryOrigin>(
+      parseScalar(fields, 'origin', sourcePath),
+      MEMORY_ORIGINS,
+      sourcePath,
+      'origin',
+    ),
+    contentClass: assertEnum<ContentClass>(
+      parseScalar(fields, 'content_class', sourcePath),
+      CONTENT_CLASSES,
+      sourcePath,
+      'content_class',
+    ),
+    classifiedBy: assertEnum<ClassifiedBy>(
+      parseScalar(fields, 'classified_by', sourcePath),
+      CLASSIFIED_BY_VALUES,
+      sourcePath,
+      'classified_by',
+    ),
+    certainty: assertEnum<Certainty>(
+      parseScalar(fields, 'certainty', sourcePath),
+      CERTAINTIES,
+      sourcePath,
+      'certainty',
+    ),
+    sourceRefs: parseStringArray(fields, 'source_refs', sourcePath, true),
+    status: assertEnum<MemoryStatus>(
+      parseScalar(fields, 'status', sourcePath),
+      MEMORY_STATUSES,
+      sourcePath,
+      'status',
+    ),
+    supersedes: parseStringArray(fields, 'supersedes', sourcePath, true),
+    sensitivity: assertEnum<Sensitivity>(
+      parseScalar(fields, 'sensitivity', sourcePath),
+      SENSITIVITIES,
+      sourcePath,
+      'sensitivity',
+    ),
+    title: parseScalar(fields, 'title', sourcePath),
+    eventTime: parseOptionalScalar(fields, 'event_time', sourcePath),
+    recordedAt: parseScalar(fields, 'recorded_at', sourcePath),
+    tags: parseStringArray(fields, 'tags', sourcePath, false),
+  };
+}
+
+export function parseMemory(text: string, sourcePath: string): ParsedMemory {
+  const { fields, body } = splitFrontMatter(text, sourcePath);
+  const meta = fields.has('schema_version')
+    ? parseV1(fields, sourcePath)
+    : parseLegacy(fields, sourcePath);
+  return { meta, body };
+}
+
+// ---------------------------------------------------------------------------
+// Serialisation
+// ---------------------------------------------------------------------------
+
+function legacyText(meta: LegacyMeta, body: string): string {
   return [
     '---',
     `id: ${JSON.stringify(meta.id)}`,
@@ -54,78 +254,40 @@ export function serializeMemory(meta: MemoryMeta, body: string): string {
   ].join('\n');
 }
 
-export function parseMemory(text: string, sourcePath: string): ParsedMemory {
-  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  if (!normalized.startsWith('---\n')) {
-    throw new ValidationError(`${sourcePath}: missing front matter fence`);
-  }
-  const end = normalized.indexOf('\n---\n', 4);
-  if (end === -1) {
-    throw new ValidationError(`${sourcePath}: unterminated front matter`);
-  }
+function v1Text(meta: V1Meta, body: string): string {
+  return [
+    '---',
+    'schema_version: "1"',
+    `id: ${JSON.stringify(meta.id)}`,
+    `agent_id: ${JSON.stringify(meta.agentId)}`,
+    `kind: ${JSON.stringify(meta.kind)}`,
+    `origin: ${JSON.stringify(meta.origin)}`,
+    `content_class: ${JSON.stringify(meta.contentClass)}`,
+    `classified_by: ${JSON.stringify(meta.classifiedBy)}`,
+    `certainty: ${JSON.stringify(meta.certainty)}`,
+    `source_refs: ${JSON.stringify(meta.sourceRefs)}`,
+    `status: ${JSON.stringify(meta.status)}`,
+    `supersedes: ${JSON.stringify(meta.supersedes)}`,
+    `sensitivity: ${JSON.stringify(meta.sensitivity)}`,
+    `title: ${JSON.stringify(meta.title)}`,
+    `event_time: ${meta.eventTime === null ? 'null' : JSON.stringify(meta.eventTime)}`,
+    `recorded_at: ${JSON.stringify(meta.recordedAt)}`,
+    `tags: ${JSON.stringify(meta.tags)}`,
+    '---',
+    '',
+    body.replace(/\r\n/g, '\n').replace(/\s+$/, ''),
+    '',
+  ].join('\n');
+}
 
-  const header = normalized.slice(4, end);
-  const body = normalized.slice(end + 5).replace(/^\n/, '');
-  const fields = new Map<string, string>();
+export function serializeMemory(meta: StoredMeta, body: string): string {
+  return meta.schemaVersion === 1 ? v1Text(meta, body) : legacyText(meta, body);
+}
 
-  for (const line of header.split('\n')) {
-    if (line.trim() === '') continue;
-    const idx = line.indexOf(':');
-    if (idx <= 0) {
-      throw new ValidationError(`${sourcePath}: malformed front matter line ${JSON.stringify(line)}`);
-    }
-    const key = line.slice(0, idx).trim();
-    fields.set(key, line.slice(idx + 1).trim());
-  }
+export function serializeLegacy(meta: LegacyMeta, body: string): string {
+  return legacyText(meta, body);
+}
 
-  for (const key of REQUIRED_KEYS) {
-    if (!fields.has(key)) {
-      throw new ValidationError(`${sourcePath}: missing front matter field "${key}"`);
-    }
-  }
-
-  const kindRaw = parseScalar(fields.get('kind') ?? '', 'kind');
-  if (!MEMORY_KINDS.includes(kindRaw as MemoryKind)) {
-    throw new ValidationError(`${sourcePath}: unknown kind ${JSON.stringify(kindRaw)}`);
-  }
-
-  const eventRaw = fields.get('event_time') ?? 'null';
-  const eventTime = eventRaw === 'null' ? null : parseScalar(eventRaw, 'event_time');
-
-  let tags: string[] = [];
-  const tagsRaw = fields.get('tags');
-  if (tagsRaw !== undefined) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(tagsRaw);
-    } catch {
-      throw new ValidationError(`${sourcePath}: "tags" must be a JSON array`);
-    }
-    if (!Array.isArray(parsed) || parsed.some((tag) => typeof tag !== 'string')) {
-      throw new ValidationError(`${sourcePath}: "tags" must be an array of strings`);
-    }
-    tags = parsed as string[];
-  }
-
-  // Cards written before the field existed are treated as raw conversation:
-  // we cannot prove they were distilled, and guessing "safe" is the one guess
-  // that must never be made here.
-  const rawFlag = (fields.get('contains_raw_conversation') ?? 'true').trim();
-  if (rawFlag !== 'true' && rawFlag !== 'false') {
-    throw new ValidationError(`${sourcePath}: "contains_raw_conversation" must be true or false`);
-  }
-
-  const meta: MemoryMeta = {
-    id: parseScalar(fields.get('id') ?? '', 'id'),
-    agentId: parseScalar(fields.get('agent_id') ?? '', 'agent_id'),
-    kind: kindRaw as MemoryKind,
-    title: parseScalar(fields.get('title') ?? '', 'title'),
-    sourceId: parseScalar(fields.get('source_id') ?? '', 'source_id'),
-    eventTime,
-    recordedAt: parseScalar(fields.get('recorded_at') ?? '', 'recorded_at'),
-    tags,
-    containsRawConversation: rawFlag === 'true',
-  };
-
-  return { meta, body: body.replace(/\s+$/, '') };
+export function serializeV1(meta: V1Meta, body: string): string {
+  return v1Text(meta, body);
 }

@@ -35,17 +35,21 @@ export {
 } from './core/paths.ts';
 
 export { LocalMemoryStore } from './storage/local-store.ts';
-export { LEGACY_KIND_MAP, projectMemory } from './core/memory-view.ts';
-export type {
-  Certainty,
-  ClassifiedBy,
-  ContentClass,
-  MemoryOrigin,
-  MemoryStatus,
-  MemoryView,
-  ProjectedKind,
-  Sensitivity,
-} from './core/memory-view.ts';
+export { LEGACY_KIND_MAP, projectLegacyRecord, projectMemory } from './core/memory-view.ts';
+export { normalizeCreateInput } from './core/create-input.ts';
+export {
+  certaintyOf,
+  classifiedByOf,
+  contentClassOf,
+  isV1,
+  kindOf,
+  originOf,
+  sensitivityOf,
+  sourceRefsOf,
+  statusOf,
+  supersedesOf,
+} from './core/meta.ts';
+export type { MemoryView, ProjectedKind } from './core/memory-view.ts';
 export {
   ensureIndex,
   indexIsFresh,
@@ -67,14 +71,24 @@ export {
 } from './core/errors.ts';
 
 export type {
+  Certainty,
+  ClassifiedBy,
+  ContentClass,
   CreateMemoryInput,
   IndexEntry,
+  InputKind,
   MemoryIndex,
   MemoryKind,
-  MemoryMeta,
+  MemoryOrigin,
   MemoryRecord,
+  MemoryStatus,
   Policy,
   PolicyKey,
+  Sensitivity,
+  StoredMeta,
+  V1Kind,
+  V1Meta,
+  LegacyMeta,
 } from './core/memory-types.ts';
 
 import { MemoryService } from './core/memory-service.ts';

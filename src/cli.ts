@@ -11,7 +11,8 @@ import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { ValidationError } from './core/errors.ts';
-import { MEMORY_KINDS } from './core/memory-types.ts';
+import { INPUT_KINDS } from './core/memory-types.ts';
+import { kindOf } from './core/meta.ts';
 import type { MemoryKind, PolicyKey } from './core/memory-types.ts';
 
 interface Args {
@@ -82,21 +83,30 @@ function main(argv: readonly string[]): number {
       // Required, not defaulted: an omitted class would otherwise be stored as
       // "distilled" and slip past the raw-egress switch.
       const contentClass = required(args, 'content-class');
-      if (contentClass !== 'raw' && contentClass !== 'distilled') {
-        throw new ValidationError('--content-class must be "raw" or "distilled"');
+      if (contentClass !== 'raw' && contentClass !== 'raw_conversation' && contentClass !== 'distilled') {
+        throw new ValidationError('--content-class must be "raw_conversation" (or legacy "raw") or "distilled"');
       }
 
       const kindRaw = required(args, 'kind');
-      if (!MEMORY_KINDS.includes(kindRaw as MemoryKind)) {
+      if (!INPUT_KINDS.includes(kindRaw as (typeof INPUT_KINDS)[number])) {
         throw new ValidationError(
-          `--kind must be one of ${MEMORY_KINDS.join(', ')}; got ${JSON.stringify(kindRaw)}`,
+          `--kind must be one of ${INPUT_KINDS.join(', ')}; got ${JSON.stringify(kindRaw)}`,
         );
       }
 
+      const sourceRefs =
+        optional(args, 'source-refs')
+          ?.split(',')
+          .map((ref) => ref.trim())
+          .filter(Boolean) ?? undefined;
+      if (!optional(args, 'source') && (sourceRefs === undefined || sourceRefs.length === 0)) {
+        throw new ValidationError('provide --source or --source-refs');
+      }
       const record = service.create({
-        kind: kindRaw as MemoryKind,
+        kind: kindRaw as (typeof INPUT_KINDS)[number],
         title: required(args, 'title'),
-        sourceId: required(args, 'source'),
+        sourceId: optional(args, 'source'),
+        sourceRefs,
         body,
         eventTime: optional(args, 'event-time') ?? null,
         tags: optional(args, 'tags')?.split(',').map((tag) => tag.trim()).filter(Boolean) ?? [],
@@ -127,7 +137,7 @@ function main(argv: readonly string[]): number {
         console.log('(no memories)');
       } else {
         for (const record of records) {
-          console.log(`${record.meta.id}\t${record.meta.kind}\t${record.meta.title}`);
+          console.log(`${record.meta.id}\t${kindOf(record.meta)}\t${record.meta.title}`);
         }
       }
       return 0;
@@ -224,7 +234,7 @@ function main(argv: readonly string[]): number {
           'usage: node src/cli.ts <command> [flags]',
           '',
           '  init     --root <dir> --agent <id>',
-          '  write    --root <dir> --agent <id> --kind <kind> --title <t> --source <id> --content-class raw|distilled (--body <b> | --body-file <f>)',
+          '  write    --root <dir> --agent <id> --kind <event|lesson|experience|error|relationship|fact> --title <t> (--source <id> | --source-refs a,b) --content-class raw_conversation|distilled (--body <b> | --body-file <f>)',
           '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
           '  list     --root <dir> --agent <id> [--json]',
           '  delete   --root <dir> --agent <id> --id <memory-id>',

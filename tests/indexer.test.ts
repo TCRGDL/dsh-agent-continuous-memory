@@ -158,7 +158,7 @@ describe('index', () => {
 
     const refreshed = ensureIndex(service.store);
     assert.equal(refreshed.entries[0]!.title, 'REAL TITLE');
-    assert.equal(refreshed.entries[0]!.kind, 'fact');
+    assert.equal(refreshed.entries[0]!.kind, 'event');
   });
 
   for (const code of ['EACCES', 'EPERM', 'EIO', 'EBUSY', 'ELOOP', 'ENOTDIR', 'EINVAL', 'ESTALE']) {

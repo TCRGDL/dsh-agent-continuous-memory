@@ -1,12 +1,22 @@
 /**
- * Shared types. No runtime code: Node strips interfaces away entirely, so this
- * file describes the data contract without costing anything at run time.
+ * Shared types.
+ *
+ * Two on-disk formats coexist:
+ *   - legacy cards (no `schema_version`) with the original five kinds;
+ *   - v1 cards (`schema_version: "1"`) with the v0.9 contract fields.
+ *
+ * Every read-side consumer must go through `core/meta.ts` helpers instead of
+ * touching `record.meta.kind` directly, so legacy mapping happens in exactly one
+ * place and never leaks into v1 behaviour.
  */
 
-/** What a memory card is about. Deliberately small; the plan forbids heavy taxonomies. */
-export type MemoryKind = 'experience' | 'error' | 'lesson' | 'relationship' | 'fact';
+/** Kinds written by the pre-v1 prototype. */
+export type LegacyKind = 'experience' | 'error' | 'lesson' | 'relationship' | 'fact';
 
-export const MEMORY_KINDS: readonly MemoryKind[] = [
+/** Historical alias; still used by the legacy projection tests. */
+export type MemoryKind = LegacyKind;
+
+export const LEGACY_KINDS: readonly LegacyKind[] = [
   'experience',
   'error',
   'lesson',
@@ -14,31 +24,82 @@ export const MEMORY_KINDS: readonly MemoryKind[] = [
   'fact',
 ];
 
-/** Front-matter metadata of a single memory card. */
-export interface MemoryMeta {
+/** Kinds allowed on disk for v1 cards. */
+export type V1Kind = 'event' | 'lesson';
+
+export const V1_KINDS: readonly V1Kind[] = ['event', 'lesson'];
+
+/** What `create()` accepts: v1 kinds plus the legacy five for compatibility. */
+export type InputKind = LegacyKind | V1Kind;
+
+export const INPUT_KINDS: readonly InputKind[] = [
+  'event',
+  'lesson',
+  'experience',
+  'error',
+  'relationship',
+  'fact',
+];
+
+export type MemoryOrigin = 'experienced' | 'learned' | 'inferred';
+export type ContentClass = 'raw_conversation' | 'distilled';
+export type ClassifiedBy = 'host' | 'user_explicit' | 'migration' | 'legacy';
+export type Certainty = 'confirmed' | 'inferred' | 'uncertain';
+export type MemoryStatus = 'active' | 'superseded' | 'archived';
+export type Sensitivity = 'normal' | 'sensitive' | 'secret';
+
+export const MEMORY_ORIGINS: readonly MemoryOrigin[] = ['experienced', 'learned', 'inferred'];
+export const CONTENT_CLASSES: readonly ContentClass[] = ['raw_conversation', 'distilled'];
+export const CLASSIFIED_BY_VALUES: readonly ClassifiedBy[] = [
+  'host',
+  'user_explicit',
+  'migration',
+  'legacy',
+];
+export const CERTAINTIES: readonly Certainty[] = ['confirmed', 'inferred', 'uncertain'];
+export const MEMORY_STATUSES: readonly MemoryStatus[] = ['active', 'superseded', 'archived'];
+export const SENSITIVITIES: readonly Sensitivity[] = ['normal', 'sensitive', 'secret'];
+
+/** A card written before schema_version existed. Never rewritten by this code. */
+export interface LegacyMeta {
+  schemaVersion: 0;
   /** `mem-YYYYMMDD-HHMMSS-xxxx`, unique inside one agent's store. */
   id: string;
-  /** Owner. Never rewritten: a card read from another agent is not "mine". */
   agentId: string;
-  kind: MemoryKind;
+  kind: LegacyKind;
   title: string;
-  /** Where this memory came from (conversation id, URL, note id ...). */
+  /** Single source reference, as stored by the prototype. */
   sourceId: string;
-  /** When the event happened, if that is meaningfully known. */
   eventTime: string | null;
-  /** When the system learned about it. Always present. */
   recordedAt: string;
   tags: string[];
-  /**
-   * The body contains verbatim conversation text. Such a card may only be put
-   * into a model context when `allowRawConversationEgress` is on, not merely
-   * because general cloud context is allowed.
-   */
   containsRawConversation: boolean;
 }
 
+/** A card written by this version. Fields are used as stored, never defaulted. */
+export interface V1Meta {
+  schemaVersion: 1;
+  id: string;
+  agentId: string;
+  kind: V1Kind;
+  origin: MemoryOrigin;
+  contentClass: ContentClass;
+  classifiedBy: ClassifiedBy;
+  certainty: Certainty;
+  sourceRefs: string[];
+  status: MemoryStatus;
+  supersedes: string[];
+  sensitivity: Sensitivity;
+  title: string;
+  eventTime: string | null;
+  recordedAt: string;
+  tags: string[];
+}
+
+export type StoredMeta = LegacyMeta | V1Meta;
+
 export interface MemoryRecord {
-  meta: MemoryMeta;
+  meta: StoredMeta;
   body: string;
   /** Absolute path on disk, for the CLI / debugging only. */
   filePath: string;
@@ -47,30 +108,39 @@ export interface MemoryRecord {
 }
 
 export interface CreateMemoryInput {
-  kind: MemoryKind;
+  kind: InputKind;
   title: string;
   body: string;
-  sourceId: string;
+  /** Legacy single reference; folded into `sourceRefs` when provided. */
+  sourceId?: string;
+  sourceRefs?: string[];
   eventTime?: string | null;
   tags?: string[];
   /**
-   * What the body is. Required: an omitted class used to be read as "distilled",
-   * which let verbatim conversation bypass the raw-egress switch when a caller
-   * forgot the argument. Callers must now say which one they mean.
+   * `raw` is the legacy spelling and is accepted as an alias for
+   * `raw_conversation`; the card is always stored with the v1 value.
    */
-  contentClass: 'distilled' | 'raw';
+  contentClass: 'distilled' | 'raw_conversation' | 'raw';
+  origin?: MemoryOrigin;
+  certainty?: Certainty;
+  classifiedBy?: ClassifiedBy;
+  sensitivity?: Sensitivity;
+  status?: MemoryStatus;
+  supersedes?: string[];
   /** Test hook: pin the timestamp instead of using `new Date()`. */
   recordedAt?: Date;
 }
 
-/** One row of the derived, rebuildable index. */
+/** One row of the derived, rebuildable index (normalised across both formats). */
 export interface IndexEntry {
   id: string;
-  kind: MemoryKind;
+  kind: V1Kind;
   title: string;
-  sourceId: string;
+  /** v1: the stored array; legacy: `[sourceId]` (empty string → `[]`). */
+  sourceRefs: string[];
   eventTime: string | null;
   recordedAt: string;
+  status: MemoryStatus;
   /** sha256 of the memory file; lets us detect out-of-date indexes. */
   sha256: string;
   /** Path relative to the memory root, forward slashes. */

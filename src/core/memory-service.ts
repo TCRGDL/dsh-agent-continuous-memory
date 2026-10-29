@@ -32,13 +32,14 @@ import {
 } from '../storage/deletion.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import type { FileIdentity } from './fs-safe.ts';
-import { MEMORY_KINDS } from './memory-types.ts';
+import { normalizeCreateInput } from './create-input.ts';
+import { contentClassOf } from './meta.ts';
 import type {
   CreateMemoryInput,
   MemoryIndex,
-  MemoryKind,
   MemoryRecord,
   Policy,
+  V1Meta,
 } from './memory-types.ts';
 import { LocalMemoryStore } from '../storage/local-store.ts';
 import type { StoreIssue } from '../storage/local-store.ts';
@@ -121,19 +122,31 @@ export class MemoryService {
 
   create(input: CreateMemoryInput): MemoryRecord {
     this.ensureRecovered();
-    if (!MEMORY_KINDS.includes(input.kind)) {
-      throw new ValidationError(`unknown kind: ${JSON.stringify(input.kind)}`);
-    }
     const title = assertSingleLine(input.title, 'title', MAX_TITLE);
-    const sourceId = assertSingleLine(input.sourceId, 'source_id', MAX_SOURCE_ID);
     const body = typeof input.body === 'string' ? input.body.replace(/\r\n/g, '\n').trim() : '';
     if (body === '') throw new ValidationError('body must not be empty');
     if (body.length > MAX_BODY_CHARS) {
       throw new ValidationError(`body is longer than ${MAX_BODY_CHARS} characters`);
     }
 
+    if (input.contentClass !== 'distilled' && input.contentClass !== 'raw' && input.contentClass !== 'raw_conversation') {
+      throw new ValidationError(
+        'contentClass is required: pass "raw_conversation" (or the legacy "raw") for verbatim ' +
+          'conversation, or "distilled" for a summary. It is not defaulted, because guessing ' +
+          '"distilled" would let raw dialogue bypass its own switch.',
+      );
+    }
+
+    // Translate legacy input kinds here; the write path below only sees v1 values.
+    const normalized = normalizeCreateInput(input);
+
     const tags = (input.tags ?? []).map((tag) => assertSingleLine(tag, 'tag', MAX_TAG));
     if (tags.length > MAX_TAGS) throw new ValidationError(`at most ${MAX_TAGS} tags are allowed`);
+
+    const sourceRefs = normalized.sourceRefs.map((ref) =>
+      assertSingleLine(ref, 'source_ref', MAX_SOURCE_ID),
+    );
+    const supersedes = normalized.supersedes.map((id) => assertSingleLine(id, 'supersedes', MAX_SOURCE_ID));
 
     let eventTime: string | null = null;
     if (input.eventTime !== undefined && input.eventTime !== null) {
@@ -145,13 +158,6 @@ export class MemoryService {
     }
 
     const now = input.recordedAt ?? new Date();
-    const contentClass = input.contentClass;
-    if (contentClass !== 'distilled' && contentClass !== 'raw') {
-      throw new ValidationError(
-        'contentClass is required: pass "raw" for verbatim conversation or "distilled" for a summary. ' +
-          'It is not defaulted, because guessing "distilled" would let raw dialogue bypass its own switch.',
-      );
-    }
 
     // Refuse before writing anything: a store whose card set cannot be verified
     // must not receive new data, and a filesystem error here aborts too.
@@ -160,16 +166,23 @@ export class MemoryService {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const suffix = randomBytes(3).toString('hex').slice(0, 6);
       const id = `mem-${timestampPrefix(now)}-${suffix}`;
-      const meta = {
+      const meta: V1Meta = {
+        schemaVersion: 1,
         id,
         agentId: this.agentId,
-        kind: input.kind as MemoryKind,
+        kind: normalized.kind,
+        origin: normalized.origin,
+        contentClass: normalized.contentClass,
+        classifiedBy: normalized.classifiedBy,
+        certainty: normalized.certainty,
+        sourceRefs,
+        status: normalized.status,
+        supersedes,
+        sensitivity: normalized.sensitivity,
         title,
-        sourceId,
         eventTime,
         recordedAt: now.toISOString(),
-        tags,
-        containsRawConversation: contentClass === 'raw',
+        tags: [...tags, ...normalized.tags.filter((tag) => !tags.includes(tag))],
       };
 
       let written: { filePath: string; identity: FileIdentity | null };
@@ -311,7 +324,7 @@ export class MemoryService {
     requireCloudContext(policy, 'building model context from memory');
 
     const records = memoryIds.map((id) => this.store.read(id));
-    const rawCards = records.filter((record) => record.meta.containsRawConversation);
+    const rawCards = records.filter((record) => contentClassOf(record.meta) === 'raw_conversation');
     if (rawCards.length > 0) {
       requireRawConversationEgress(
         policy,

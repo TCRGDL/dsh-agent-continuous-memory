@@ -1,27 +1,32 @@
 /**
- * Read-only projection from the stored card to the v0.9 data contract.
+ * Read-only projection onto the v0.9 contract.
  *
- * Stage 1a-1 deliberately does **not** change the on-disk format: legacy cards
- * keep their bytes and their old `kind`, and every new field is derived at read
- * time. Writing the new fields is a later task (1a-2), so the projection has to
- * be honest about what it guessed:
+ * Two paths, deliberately separate:
+ *   - `projectLegacyRecord()` applies the frozen legacy mapping (and labels the
+ *     result `classified_by: "legacy"`, `sensitivity: "normal"`, ...);
+ *   - v1 cards are converted field-for-field, so their stored `origin`,
+ *     `certainty`, `classified_by`, `status`, `supersedes`, `sensitivity` and
+ *     `source_refs` are never replaced by legacy defaults.
  *
- *   - `classified_by = "legacy"` — the card predates the field;
- *   - `certainty` follows the conservative defaults below, never `confirmed`
- *     for anything that was not recorded as experienced;
- *   - the old kind is preserved as a `legacy_kind:<value>` tag instead of being
- *     silently dropped.
+ * Neither path writes to disk.
  */
 
-import type { MemoryKind, MemoryRecord } from './memory-types.ts';
+import { LEGACY_KIND_MAP, isV1 } from './meta.ts';
+import type {
+  Certainty,
+  ClassifiedBy,
+  ContentClass,
+  LegacyMeta,
+  MemoryOrigin,
+  MemoryRecord,
+  MemoryStatus,
+  Sensitivity,
+  V1Kind,
+  V1Meta,
+} from './memory-types.ts';
 
-export type ProjectedKind = 'event' | 'lesson';
-export type MemoryOrigin = 'experienced' | 'learned' | 'inferred';
-export type ContentClass = 'raw_conversation' | 'distilled';
-export type ClassifiedBy = 'host' | 'user_explicit' | 'migration' | 'legacy';
-export type Certainty = 'confirmed' | 'inferred' | 'uncertain';
-export type MemoryStatus = 'active' | 'superseded' | 'archived';
-export type Sensitivity = 'normal' | 'sensitive' | 'secret';
+export type ProjectedKind = V1Kind;
+export type { Certainty, ClassifiedBy, ContentClass, MemoryOrigin, MemoryStatus, Sensitivity };
 
 export interface MemoryView {
   id: string;
@@ -45,44 +50,58 @@ export interface MemoryView {
   body: string;
 }
 
-/** Old five-value kinds → (kind, origin, certainty). */
-export const LEGACY_KIND_MAP: Readonly<
-  Record<MemoryKind, { kind: ProjectedKind; origin: MemoryOrigin; certainty: Certainty }>
-> = {
-  experience: { kind: 'event', origin: 'experienced', certainty: 'confirmed' },
-  relationship: { kind: 'event', origin: 'experienced', certainty: 'confirmed' },
-  error: { kind: 'lesson', origin: 'experienced', certainty: 'confirmed' },
-  // A general lesson may have been learned rather than lived; do not claim
-  // confirmation the file never recorded.
-  lesson: { kind: 'lesson', origin: 'learned', certainty: 'uncertain' },
-  // A bare "fact" is knowledge without a stated source; treat it as inferred.
-  fact: { kind: 'event', origin: 'learned', certainty: 'inferred' },
-};
+export { LEGACY_KIND_MAP };
 
-export function projectMemory(record: MemoryRecord): MemoryView {
-  const mapped = LEGACY_KIND_MAP[record.meta.kind];
-  const legacyTag = `legacy_kind:${record.meta.kind}`;
-  const tags = record.meta.tags.includes(legacyTag)
-    ? [...record.meta.tags]
-    : [...record.meta.tags, legacyTag];
+function viewFromV1(meta: V1Meta, body: string): MemoryView {
+  return {
+    id: meta.id,
+    agentId: meta.agentId,
+    schemaVersion: 1,
+    kind: meta.kind,
+    origin: meta.origin,
+    contentClass: meta.contentClass,
+    classifiedBy: meta.classifiedBy,
+    certainty: meta.certainty,
+    sourceRefs: [...meta.sourceRefs],
+    status: meta.status,
+    supersedes: [...meta.supersedes],
+    sensitivity: meta.sensitivity,
+    title: meta.title,
+    eventTime: meta.eventTime,
+    recordedAt: meta.recordedAt,
+    tags: [...meta.tags],
+    body,
+  };
+}
+
+export function projectLegacyRecord(record: MemoryRecord & { meta: LegacyMeta }): MemoryView {
+  const meta = record.meta;
+  const mapped = LEGACY_KIND_MAP[meta.kind];
+  const legacyTag = `legacy_kind:${meta.kind}`;
+  const tags = meta.tags.includes(legacyTag) ? [...meta.tags] : [...meta.tags, legacyTag];
 
   return {
-    id: record.meta.id,
-    agentId: record.meta.agentId,
+    id: meta.id,
+    agentId: meta.agentId,
     schemaVersion: 1,
     kind: mapped.kind,
     origin: mapped.origin,
-    contentClass: record.meta.containsRawConversation ? 'raw_conversation' : 'distilled',
+    contentClass: meta.containsRawConversation ? 'raw_conversation' : 'distilled',
     classifiedBy: 'legacy',
     certainty: mapped.certainty,
-    sourceRefs: record.meta.sourceId === '' ? [] : [record.meta.sourceId],
+    sourceRefs: meta.sourceId === '' ? [] : [meta.sourceId],
     status: 'active',
     supersedes: [],
     sensitivity: 'normal',
-    title: record.meta.title,
-    eventTime: record.meta.eventTime,
-    recordedAt: record.meta.recordedAt,
+    title: meta.title,
+    eventTime: meta.eventTime,
+    recordedAt: meta.recordedAt,
     tags,
     body: record.body,
   };
+}
+
+export function projectMemory(record: MemoryRecord): MemoryView {
+  if (isV1(record.meta)) return viewFromV1(record.meta, record.body);
+  return projectLegacyRecord(record as MemoryRecord & { meta: LegacyMeta });
 }

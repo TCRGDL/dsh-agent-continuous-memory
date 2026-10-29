@@ -19,3 +19,4 @@ import '../tests/write-safety.test.ts';
 import '../tests/deletion.test.ts';
 import '../tests/recovery-fail-closed.test.ts';
 import '../tests/memory-view.test.ts';
+import '../tests/v1-format.test.ts';
