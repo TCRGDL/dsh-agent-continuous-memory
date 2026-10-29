@@ -43,7 +43,7 @@ lockfiles
 
 ## HISTORICAL — stage 0.5 revision 1 (102 tests)
 
-=== CURRENT BATCH (stage 0.5) ===
+=== BATCH RECORD (stage 0.5, revision 1) ===
 recorded_at: 2026-10-27T00:13:43.4079998+08:00
 os: Windows 11 (win32 x64)
 node: v24.21.0
@@ -75,7 +75,7 @@ note: tests run against AGENT_MEMORY_ROOT=<temp-dir> (temp), real memory store u
 
 ## HISTORICAL — stage 0.5 revision 2 (105 tests)
 
-=== CURRENT BATCH (stage 0.5, revision 2) ===
+=== BATCH RECORD (stage 0.5, revision 2) ===
 recorded_at: 2026-10-27T00:34:56.6603067+08:00
 os: Windows 11 (win32 x64)
 node: v24.21.0
@@ -107,7 +107,7 @@ note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was 
 
 ## HISTORICAL — stage 0.5 revision 3 (111 tests, reviewed by v0.3)
 
-=== CURRENT BATCH (stage 0.5, revision 3) ===
+=== BATCH RECORD (stage 0.5, revision 3) ===
 recorded_at: 2026-10-27T00:48:41.6512666+08:00
 os: Windows 11 (win32 x64)
 node: v24.21.0
@@ -140,6 +140,8 @@ note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was 
 ## CURRENT — stage 0.5 revision 4 (116 tests)
 
 === CURRENT BATCH (stage 0.5, revision 4) ===
+  commit:        b81f9fc2a1eef3d1f96cd3175eb14076fa9fb83d
+  source_sha256: a7413b5d2cde2c22f610bf01fa197fc4fd4f806b4082895d5adce659eff6ecf0  (sha256 over sorted "<sha256>  <path>" of every tracked file)
 recorded_at: 2026-10-28T20:01:03.2837174+08:00
 os: Windows 11 (win32 x64)
 node: v24.21.0
