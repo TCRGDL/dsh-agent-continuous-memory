@@ -137,7 +137,7 @@ note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was 
 
 ---
 
-## CURRENT — stage 0.5 revision 4 (116 tests)
+## HISTORICAL — stage 0.5 revision 4 (116 tests)
 
 === CURRENT BATCH (stage 0.5, revision 4) ===
   commit:        b81f9fc2a1eef3d1f96cd3175eb14076fa9fb83d
@@ -168,3 +168,34 @@ skipped:
   ﹣ refuses a file link to a memory file (4.3055ms) # cannot create file links here
 
 note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was not touched
+
+---
+
+## CURRENT — stage 1a-1: read-only projection (124 tests)
+
+recorded_at: 2026-10-29T21:52:19.6681021+08:00
+source_sha256: 88ff552758b5ab6ef50a56ed44d92b65e7e580af4d476c9530cc87b7d0f8e239  (tracked files except this log)
+commit:        99e21743aca3f69411710184ebb1cb26cc280371
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 124
+  ℹ suites 13
+  ℹ pass 121
+  ℹ fail 0
+  ℹ skipped 3
+  exit=0
+
+skipped:
+  ﹣ memory directories and files are owner-only on POSIX (0.654ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2724ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (5.843ms) # cannot create file links here
