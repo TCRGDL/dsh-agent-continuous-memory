@@ -171,7 +171,7 @@ note: tests ran against AGENT_MEMORY_ROOT=<temp-dir>; the real memory store was 
 
 ---
 
-## CURRENT — stage 1a-1: read-only projection (124 tests)
+## HISTORICAL — stage 1a-1: read-only projection (124 tests)
 
 recorded_at: 2026-10-29T21:52:19.6681021+08:00
 source_sha256: 88ff552758b5ab6ef50a56ed44d92b65e7e580af4d476c9530cc87b7d0f8e239  (tracked files except this log)
@@ -199,3 +199,34 @@ skipped:
   ﹣ memory directories and files are owner-only on POSIX (0.654ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
   ﹣ the policy file is owner-only on POSIX (0.2724ms) # POSIX mode bits are not meaningful on Windows
   ﹣ refuses a file link to a memory file (5.843ms) # cannot create file links here
+
+---
+
+## CURRENT — stage 1a-2: v1 write path (132 tests)
+
+recorded_at: 2026-10-29T22:07:26.1318830+08:00
+source_sha256: 08cc509686323e985dae15e38bfe7eeab64591890a22e500a28e0a2f91736b73  (tracked files except this log)
+commit:        149400535bb9ef78a273e0c28a63cffb6b0ac6e4
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 132
+  ℹ suites 14
+  ℹ pass 129
+  ℹ fail 0
+  ℹ skipped 3
+  exit=0
+
+skipped:
+  ﹣ memory directories and files are owner-only on POSIX (0.2963ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.1191ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (4.53ms) # cannot create file links here
