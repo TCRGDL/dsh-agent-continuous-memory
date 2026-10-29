@@ -10,7 +10,7 @@
 import { ValidationError } from '../core/errors.ts';
 import {
   CERTAINTIES,
-  CLASSIFIED_BY_VALUES,
+  V1_CLASSIFIED_BY_VALUES,
   CONTENT_CLASSES,
   LEGACY_KINDS,
   MEMORY_ORIGINS,
@@ -20,7 +20,7 @@ import {
 } from '../core/memory-types.ts';
 import type {
   Certainty,
-  ClassifiedBy,
+  V1ClassifiedBy,
   ContentClass,
   LegacyKind,
   LegacyMeta,
@@ -61,7 +61,14 @@ function splitFrontMatter(text: string, sourcePath: string): Split {
     if (idx <= 0) {
       throw new ValidationError(`${sourcePath}: malformed front matter line ${JSON.stringify(line)}`);
     }
-    fields.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+    const key = line.slice(0, idx).trim();
+    // A repeated key is ambiguous input. Refuse it instead of letting Map.set
+    // silently keep the last value — "kind" appears twice would otherwise let a
+    // hand-edited card change its parsed type without any error.
+    if (fields.has(key)) {
+      throw new ValidationError(`${sourcePath}: duplicate front matter field "${key}"`);
+    }
+    fields.set(key, line.slice(idx + 1).trim());
   }
 
   return { fields, body: normalized.slice(end + 5).replace(/^\n/, '').replace(/\s+$/, '') };
@@ -190,9 +197,9 @@ function parseV1(fields: Fields, sourcePath: string): V1Meta {
       sourcePath,
       'content_class',
     ),
-    classifiedBy: assertEnum<ClassifiedBy>(
+    classifiedBy: assertEnum<V1ClassifiedBy>(
       parseScalar(fields, 'classified_by', sourcePath),
-      CLASSIFIED_BY_VALUES,
+      V1_CLASSIFIED_BY_VALUES,
       sourcePath,
       'classified_by',
     ),

@@ -43,17 +43,28 @@ export const INPUT_KINDS: readonly InputKind[] = [
 
 export type MemoryOrigin = 'experienced' | 'learned' | 'inferred';
 export type ContentClass = 'raw_conversation' | 'distilled';
-export type ClassifiedBy = 'host' | 'user_explicit' | 'migration' | 'legacy';
+/**
+ * Who classified a v1 card. `legacy` is deliberately absent: it is a read-only
+ * projection value, never something a new card may claim.
+ */
+export type V1ClassifiedBy = 'host' | 'user_explicit' | 'migration';
+/** Values a projection may emit, including the legacy marker. */
+export type ClassifiedBy = V1ClassifiedBy | 'legacy';
 export type Certainty = 'confirmed' | 'inferred' | 'uncertain';
 export type MemoryStatus = 'active' | 'superseded' | 'archived';
 export type Sensitivity = 'normal' | 'sensitive' | 'secret';
 
 export const MEMORY_ORIGINS: readonly MemoryOrigin[] = ['experienced', 'learned', 'inferred'];
 export const CONTENT_CLASSES: readonly ContentClass[] = ['raw_conversation', 'distilled'];
-export const CLASSIFIED_BY_VALUES: readonly ClassifiedBy[] = [
+/** What a v1 card may store on disk. */
+export const V1_CLASSIFIED_BY_VALUES: readonly V1ClassifiedBy[] = [
   'host',
   'user_explicit',
   'migration',
+];
+/** What a projection may emit (adds the legacy marker). */
+export const PROJECTED_CLASSIFIED_BY_VALUES: readonly ClassifiedBy[] = [
+  ...V1_CLASSIFIED_BY_VALUES,
   'legacy',
 ];
 export const CERTAINTIES: readonly Certainty[] = ['confirmed', 'inferred', 'uncertain'];
@@ -84,7 +95,7 @@ export interface V1Meta {
   kind: V1Kind;
   origin: MemoryOrigin;
   contentClass: ContentClass;
-  classifiedBy: ClassifiedBy;
+  classifiedBy: V1ClassifiedBy;
   certainty: Certainty;
   sourceRefs: string[];
   status: MemoryStatus;

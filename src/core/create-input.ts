@@ -11,7 +11,7 @@ import { ValidationError } from './errors.ts';
 import { LEGACY_KIND_MAP } from './meta.ts';
 import {
   CERTAINTIES,
-  CLASSIFIED_BY_VALUES,
+  V1_CLASSIFIED_BY_VALUES,
   CONTENT_CLASSES,
   MEMORY_ORIGINS,
   MEMORY_STATUSES,
@@ -20,7 +20,7 @@ import {
 } from './memory-types.ts';
 import type {
   Certainty,
-  ClassifiedBy,
+  V1ClassifiedBy,
   ContentClass,
   CreateMemoryInput,
   LegacyKind,
@@ -35,12 +35,26 @@ export interface NormalizedCreate {
   origin: MemoryOrigin;
   certainty: Certainty;
   contentClass: ContentClass;
-  classifiedBy: ClassifiedBy;
+  classifiedBy: V1ClassifiedBy;
   sensitivity: Sensitivity;
   status: MemoryStatus;
   supersedes: string[];
   sourceRefs: string[];
   tags: string[];
+}
+
+/**
+ * `legacy` describes a card that predates v1. A new card claiming it would
+ * be lying about its own provenance, so refuse instead of rewriting to host.
+ */
+function legacyClassifiedByGuard(value: unknown): V1ClassifiedBy {
+  if (value === 'legacy') {
+    throw new ValidationError(
+      'classifiedBy "legacy" is reserved for projections of old cards; a new card must be ' +
+        '"host", "user_explicit" or "migration"',
+    );
+  }
+  return pickEnum(value, V1_CLASSIFIED_BY_VALUES, 'classifiedBy') ?? 'host';
 }
 
 function pickEnum<T extends string>(
@@ -88,7 +102,7 @@ export function normalizeCreateInput(input: CreateMemoryInput): NormalizedCreate
     contentClass,
     // A new card is written by the core on behalf of a trusted caller; it is
     // never labelled "legacy" and never inherits that projection.
-    classifiedBy: pickEnum(input.classifiedBy, CLASSIFIED_BY_VALUES, 'classifiedBy') ?? 'host',
+    classifiedBy: legacyClassifiedByGuard(input.classifiedBy),
     sensitivity: pickEnum(input.sensitivity, SENSITIVITIES, 'sensitivity') ?? 'normal',
     status: pickEnum(input.status, MEMORY_STATUSES, 'status') ?? 'active',
     supersedes: [...(input.supersedes ?? [])],

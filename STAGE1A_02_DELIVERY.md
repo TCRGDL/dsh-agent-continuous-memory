@@ -103,3 +103,26 @@ pnpm test                        tests 132 / pass 129 / fail 0 / skipped 3
 1. `lesson` 输入与 v1 原生 `lesson` 重名时"不打 legacy 标签"的选择是否可接受（设计文档 §3 已写明理由）。
 2. v1 校验是否需要**拒绝未知字段**（当前忽略未知键，避免为将来扩展锁死格式）。
 3. 索引 `sourceRefs` 采用数组逐项比较：卡片顺序改变会导致索引重建，这是否符合预期。
+
+---
+
+## 六、复审修正（P1 / P2）
+
+### P1：新卡不再接受 `classifiedBy: "legacy"`
+
+- 枚举拆分：`V1_CLASSIFIED_BY_VALUES = host | user_explicit | migration`（磁盘值）；`PROJECTED_CLASSIFIED_BY_VALUES` 额外含 `legacy`（仅投影）。
+- `normalizeCreateInput()` 显式拒绝 `legacy`，抛 `ValidationError`，**不静默改写为 `host`**。
+- v1 parser 同样只接受三种磁盘值：手写 `classified_by: "legacy"` 的 v1 卡会被拒绝，不会降级。
+- 测试：`v1_create_rejects_legacy_classified_by`（断言失败且目录里没有新增卡片）。
+
+### P2：重复 front matter key 直接失败
+
+`splitFrontMatter()` 遇到重复 key 抛 `ValidationError`，不再由 `Map.set` 静默覆盖。
+测试：`duplicate_v1_frontmatter_key_fails_closed`（重复 `kind`、重复 `schema_version`，两种都断言读取失败且扫描报 data issue）。
+
+### 本轮实测
+
+```
+pnpm typecheck   exit=0
+pnpm test        tests 134 / pass 131 / fail 0 / skipped 3
+```

@@ -15,7 +15,7 @@
 | 写入 | **永不写**（旧卡不迁移） | 所有新卡 |
 | 默认值来源 | 旧卡投影的兼容推断 | 调用方显式传入；缺省值单独定义（见 §四） |
 
-**不静默降级**：出现 `schema_version` 但值不是 `"1"`、必需字段缺失、枚举非法、类型错误时，一律 `ValidationError`。**绝不**把这些卡当作旧格式读取。反之，没有 `schema_version` 的卡即使带新字段，也按旧格式解析并忽略未知字段（未知字段不参与任何决策）。
+**不静默降级**：出现 `schema_version` 但值不是 `"1"`、必需字段缺失、枚举非法、类型错误、**同一字段重复出现**时，一律 `ValidationError`。重复 key 不做"取第一个/最后一个"的猜测——`kind` 出现两次就足以让一张手工改过的卡静默改变类型。**绝不**把这些卡当作旧格式读取。反之，没有 `schema_version` 的卡即使带新字段，也按旧格式解析并忽略未知字段（未知字段不参与任何决策）。
 
 ---
 
@@ -28,7 +28,7 @@
 | `kind` | 是 | `event` / `lesson` | — |
 | `origin` | 是 | `experienced` / `learned` / `inferred` | 输入未给时 `inferred` |
 | `content_class` | 是 | `raw_conversation` / `distilled` | — |
-| `classified_by` | 是 | `host` / `user_explicit` / `migration` / `legacy` | 新卡默认 `host`（可信调用方声明；**永不写 `legacy`**） |
+| `classified_by` | 是 | **仅** `host` / `user_explicit` / `migration` | 新卡默认 `host`；显式传 `legacy` 直接拒绝（`legacy` 只存在于旧卡投影视图，不是 v1 磁盘值） |
 | `certainty` | 是 | `confirmed` / `inferred` / `uncertain` | 输入未给时 `uncertain` |
 | `source_refs` | 是（可为空数组） | 字符串数组 | 由 `sourceId` 兼容输入推导 |
 | `status` | 是 | `active` / `superseded` / `archived` | `active` |

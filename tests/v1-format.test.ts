@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
@@ -287,6 +287,77 @@ describe('v1 format', () => {
       assert.equal(issues.length, 1, `${name} must appear as a scan issue`);
       assert.equal(issues[0]!.severity, 'data', `${name} is unreadable data, not tampering`);
     });
+  });
+
+  test('v1_create_rejects_legacy_classified_by', () => {
+    const dir = service.store.memoriesDirPath();
+    const before = readdirSync(dir).filter((name) => name.endsWith('.md')).length;
+
+    assert.throws(
+      () =>
+        service.create({
+          contentClass: 'distilled',
+          kind: 'lesson',
+          title: 'claims to be legacy',
+          body: 'body',
+          classifiedBy: 'legacy',
+        }),
+      { name: 'ValidationError' },
+    );
+
+    const after = readdirSync(dir).filter((name) => name.endsWith('.md')).length;
+    assert.equal(after, before, 'a rejected create must not leave a card behind');
+  });
+
+  test('duplicate_v1_frontmatter_key_fails_closed', () => {
+    const dir = service.store.memoriesDirPath();
+    const base = [
+      'agent_id: "agent_a"',
+      'origin: "experienced"',
+      'content_class: "distilled"',
+      'classified_by: "host"',
+      'certainty: "confirmed"',
+      'source_refs: []',
+      'status: "active"',
+      'supersedes: []',
+      'sensitivity: "normal"',
+      'title: "duplicate"',
+      'recorded_at: "2026-10-04T00:00:00.000Z"',
+    ];
+
+    const cases: Array<[string, string[], string]> = [
+      [
+        'duplicate-kind',
+        [
+          'schema_version: "1"',
+          'id: "mem-20261004-000001-aaaaaa"',
+          'kind: "event"',
+          ...base,
+          'kind: "lesson"',
+        ],
+        'mem-20261004-000001-aaaaaa',
+      ],
+      [
+        'duplicate-version',
+        [
+          'schema_version: "1"',
+          'id: "mem-20261004-000002-bbbbbb"',
+          'kind: "event"',
+          ...base,
+          'schema_version: "1"',
+        ],
+        'mem-20261004-000002-bbbbbb',
+      ],
+    ];
+
+    for (const [name, lines, id] of cases) {
+      writeFileSync(join(dir, `${id}.md`), `---\n${lines.join('\n')}\n---\n\nbody\n`, 'utf8');
+
+      assert.throws(() => service.read(id), { name: 'ValidationError' }, name);
+      const issues = service.diagnostics().filter((issue) => issue.file.includes(id));
+      assert.equal(issues.length, 1, name);
+      assert.equal(issues[0]!.severity, 'data', name);
+    }
   });
 
   test('new_card_defaults_do_not_bypass_egress_policy', () => {
