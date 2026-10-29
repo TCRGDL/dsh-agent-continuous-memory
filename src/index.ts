@@ -35,6 +35,17 @@ export {
 } from './core/paths.ts';
 
 export { LocalMemoryStore } from './storage/local-store.ts';
+export { LEGACY_KIND_MAP, projectMemory } from './core/memory-view.ts';
+export type {
+  Certainty,
+  ClassifiedBy,
+  ContentClass,
+  MemoryOrigin,
+  MemoryStatus,
+  MemoryView,
+  ProjectedKind,
+  Sensitivity,
+} from './core/memory-view.ts';
 export {
   ensureIndex,
   indexIsFresh,

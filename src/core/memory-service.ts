@@ -19,6 +19,8 @@ import {
   requireRawConversationEgress,
 } from './access-policy.ts';
 import { rollbackOrReport } from './write-safety.ts';
+import { projectMemory } from './memory-view.ts';
+import type { MemoryView } from './memory-view.ts';
 import {
   markIndexed,
   partialDeletion,
@@ -202,6 +204,16 @@ export class MemoryService {
   list(): MemoryRecord[] {
     this.ensureRecovered();
     return this.store.list();
+  }
+
+  /** Read one card projected onto the v0.9 contract. Never writes to disk. */
+  readView(memoryId: string): MemoryView {
+    return projectMemory(this.read(memoryId));
+  }
+
+  /** All cards projected onto the v0.9 contract. Never writes to disk. */
+  listViews(): MemoryView[] {
+    return this.list().map(projectMemory);
   }
 
   /**
