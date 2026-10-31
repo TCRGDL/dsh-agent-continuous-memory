@@ -301,9 +301,24 @@ describe('archive lifecycle', () => {
     assert.throws(() => service.archive(card.meta.id), { name: 'PartialCommitError' });
     assert.match(readFileSync(card.filePath, 'utf8'), /^status: "archived"$/m);
 
+    // Clearing the fault must be enough: search() calls ensureIndex(), which
+    // rebuilds a stale or missing index from the cards themselves.
     rmSync(indexPath, { recursive: true, force: true });
-    rebuildIndex(service.store);
-    assert.equal(service.search('archive me').length, 0, 'archived stays out of default recall');
+    assert.equal(
+      service.search('archive me').length,
+      0,
+      'the repaired index still hides the archived card by default',
+    );
+    assert.equal(
+      service.search('archive me', { includeArchived: true }).length,
+      1,
+      'the card is still findable in the explicit management view',
+    );
+
+    const repaired = loadIndex(service.store);
+    assert.ok(repaired, 'search must have rebuilt the index');
+    assert.equal(repaired.entries[0]!.status, 'archived');
+    assert.equal(indexIsFresh(service.store, repaired), true);
   });
 
   test('archive_rejects_replaced_target_without_overwriting_it', () => {
@@ -337,6 +352,38 @@ describe('archive lifecycle', () => {
     assert.equal(service.search('born archived').length, 0);
     assert.equal(service.list({ includeArchived: true }).length, 1);
     assert.throws(() => service.contextForModel([card.meta.id]), { name: 'ValidationError' });
+  });
+
+  test('cli_write_does_not_expose_status', (t) => {
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        'write',
+        '--root',
+        root,
+        '--agent',
+        'agent_a',
+        '--kind',
+        'event',
+        '--title',
+        'cli archived',
+        '--source',
+        's1',
+        '--content-class',
+        'distilled',
+        '--body',
+        'body',
+        '--status',
+        'archived',
+      ],
+      { encoding: 'utf8', env: { ...process.env, AGENT_MEMORY_ROOT: root } },
+    );
+
+    if (result.error) return t.skip(`cannot spawn node here: ${result.error.message}`);
+    assert.equal(result.status, 1, 'the CLI must refuse a flag it does not support');
+    assert.match(String(result.stderr), /--status/);
   });
 
   test('cli_archive_unarchive_and_filtering', (t) => {

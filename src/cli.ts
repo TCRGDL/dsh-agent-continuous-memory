@@ -94,6 +94,14 @@ function main(argv: readonly string[]): number {
         );
       }
 
+      // The service API can create an archived card on purpose; the CLI must not
+      // expose that yet, and a silently ignored flag would look like it worked.
+      if (optional(args, 'status') !== undefined) {
+        throw new ValidationError(
+          '--status is not available on the CLI yet; archived cards can only be created through the service API',
+        );
+      }
+
       const sourceRefs =
         optional(args, 'source-refs')
           ?.split(',')

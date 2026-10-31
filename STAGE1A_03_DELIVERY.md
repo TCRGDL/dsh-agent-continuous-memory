@@ -92,3 +92,26 @@ pnpm test                        tests 158 / pass 155 / fail 0 / skipped 3
 1. `archive` 在 archived 状态下返回原记录、**零写入**（字节比对测试）是否符合预期幂等语义。
 2. 索引刷新失败选择"保留新状态 + PartialCommitError"而不是回滚，是否符合失败优先级的取舍。
 3. `create({status:'archived'})` 未被禁止，只受召回过滤约束——是否需要改为创建时拒绝。
+
+---
+
+## 八、复审决定（已冻结）
+
+三项取舍按复审意见定稿，本轮不改归档实现，只补一处测试：
+
+1. **幂等语义：批准。** `archived -> archived` 与 `active -> active` 直接返回现有记录，零写入、文件字节不变。
+2. **索引刷新失败：批准保留新状态 + `PartialCommitError`。** 卡片文件是事实来源，索引是派生数据；已经写入成功的归档不做第二次反向写入。错误信息必须写明"卡片已提交、索引待重建"。
+   测试 `index_rebuild_failure_after_archive_reports_partial_commit` 已加强：解除模拟故障后**不手动重建**，直接调用 `service.search()`，验证 `ensureIndex()` 自动修复索引、archived 卡仍被默认过滤、`includeArchived` 仍能查到、修复后的索引条目 `status=archived` 且 `indexIsFresh` 为真。
+3. **`create({ status: "archived" })`：批准允许。** 约束如下并已落实：
+   - 默认 `status` 仍是 `active`；
+   - 只有可信调用方可显式设置 `archived`（服务 API）；
+   - Adapter 的模型工具 schema 不得暴露 `status`（Adapter 尚未实现，此项记入 1b 前置约束）；
+   - 创建即 archived 的卡：默认 list/search 隐藏，`contextForModel` 按 ID 传入也必须拒绝（有测试 `card_created_as_archived_is_hidden_from_default_recall`）；
+   - CLI 不开放 `--status`：传入会被明确拒绝（`ValidationError`），测试 `cli_write_does_not_expose_status`。
+
+### 本轮实测（追加）
+
+```
+pnpm typecheck   exit=0
+pnpm test        tests 159 / pass 156 / fail 0 / skipped 3
+```
