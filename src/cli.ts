@@ -12,14 +12,14 @@ import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { ValidationError } from './core/errors.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
-import { kindOf } from './core/meta.ts';
-import type { MemoryKind, PolicyKey } from './core/memory-types.ts';
+import { kindOf, statusOf } from './core/meta.ts';
+import type { PolicyKey } from './core/memory-types.ts';
 
 interface Args {
   [key: string]: string | boolean | undefined;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived']);
 
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
@@ -130,16 +130,27 @@ function main(argv: readonly string[]): number {
 
     case 'list': {
       const service = serviceFrom(args);
-      const records = service.list();
+      const records = service.list({ includeArchived: args['include-archived'] === true });
       if (args['json']) {
         console.log(JSON.stringify(records.map((record) => record.meta), null, 2));
       } else if (records.length === 0) {
         console.log('(no memories)');
       } else {
         for (const record of records) {
-          console.log(`${record.meta.id}\t${kindOf(record.meta)}\t${record.meta.title}`);
+          console.log(
+            `${record.meta.id}\t${kindOf(record.meta)}\t${statusOf(record.meta)}\t${record.meta.title}`,
+          );
         }
       }
+      return 0;
+    }
+
+    case 'archive':
+    case 'unarchive': {
+      const service = serviceFrom(args);
+      const id = required(args, 'id');
+      const record = command === 'archive' ? service.archive(id) : service.unarchive(id);
+      console.log(`${command}d ${id} (status: ${statusOf(record.meta)})`);
       return 0;
     }
 
@@ -159,9 +170,11 @@ function main(argv: readonly string[]): number {
 
     case 'search': {
       const service = serviceFrom(args);
-      const hits = service.search(required(args, 'query'));
+      const hits = service.search(required(args, 'query'), {
+        includeArchived: args['include-archived'] === true,
+      });
       for (const hit of hits) {
-        console.log(`${hit.entry.id}\t${hit.entry.kind}\t${hit.entry.title}`);
+        console.log(`${hit.entry.id}\t${hit.entry.kind}\t${hit.entry.status}\t${hit.entry.title}`);
         if (hit.matchedIn === 'body') console.log(`    … ${hit.excerpt}`);
       }
       if (hits.length === 0) console.log('(no matches)');
@@ -234,12 +247,14 @@ function main(argv: readonly string[]): number {
           'usage: node src/cli.ts <command> [flags]',
           '',
           '  init     --root <dir> --agent <id>',
+          '  archive  --root <dir> --agent <id> --id <memory-id>',
+          '  unarchive --root <dir> --agent <id> --id <memory-id>',
           '  write    --root <dir> --agent <id> --kind <event|lesson|experience|error|relationship|fact> --title <t> (--source <id> | --source-refs a,b) --content-class raw_conversation|distilled (--body <b> | --body-file <f>)',
           '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
-          '  list     --root <dir> --agent <id> [--json]',
+          '  list     --root <dir> --agent <id> [--json] [--include-archived]',
           '  delete   --root <dir> --agent <id> --id <memory-id>',
           '  reindex  --root <dir> --agent <id>',
-          '  search   --root <dir> --agent <id> --query <text>',
+          '  search   --root <dir> --agent <id> --query <text> [--include-archived]',
           '  policy   --root <dir> [--set key=true|false]',
           '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-flagged <paths> --allow-reason <text>]',
         ].join('\n'),

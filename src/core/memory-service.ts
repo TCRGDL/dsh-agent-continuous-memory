@@ -11,7 +11,14 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { IntegrityError, PolicyError, RecoveryIncompleteError, ValidationError } from './errors.ts';
+import {
+  IntegrityError,
+  PartialCommitError,
+  PolicyError,
+  RecoveryIncompleteError,
+  UntrustedFileError,
+  ValidationError,
+} from './errors.ts';
 import {
   loadPolicy,
   requireCloudContext,
@@ -31,9 +38,12 @@ import {
   stageDeletion,
 } from '../storage/deletion.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
+import { fileIdentity } from './fs-safe.ts';
 import type { FileIdentity } from './fs-safe.ts';
+import { writeCardStatus } from '../storage/card-update.ts';
 import { normalizeCreateInput } from './create-input.ts';
-import { contentClassOf } from './meta.ts';
+import { contentClassOf, statusOf } from './meta.ts';
+import type { MemoryStatus } from './memory-types.ts';
 import type {
   CreateMemoryInput,
   MemoryIndex,
@@ -41,6 +51,28 @@ import type {
   Policy,
   V1Meta,
 } from './memory-types.ts';
+
+export interface ListOptions {
+  includeArchived?: boolean;
+}
+
+export interface SearchOptions {
+  includeArchived?: boolean;
+}
+
+function statusRank(status: MemoryStatus): number {
+  if (status === 'active') return 0;
+  if (status === 'superseded') return 1;
+  return 2;
+}
+
+/** Default recall: hide archived, and keep active ahead of superseded. */
+function filterRecall<T extends MemoryRecord>(records: T[], options: ListOptions): T[] {
+  const visible = options.includeArchived
+    ? [...records]
+    : records.filter((record) => statusOf(record.meta) !== 'archived');
+  return visible.sort((left, right) => statusRank(statusOf(left.meta)) - statusRank(statusOf(right.meta)));
+}
 import { LocalMemoryStore } from '../storage/local-store.ts';
 import type { StoreIssue } from '../storage/local-store.ts';
 import { rebuildIndex, searchStore } from '../indexing/indexer.ts';
@@ -214,9 +246,9 @@ export class MemoryService {
     return this.store.read(memoryId);
   }
 
-  list(): MemoryRecord[] {
+  list(options: ListOptions = {}): MemoryRecord[] {
     this.ensureRecovered();
-    return this.store.list();
+    return filterRecall(this.store.list(), options);
   }
 
   /** Read one card projected onto the v0.9 contract. Never writes to disk. */
@@ -225,8 +257,65 @@ export class MemoryService {
   }
 
   /** All cards projected onto the v0.9 contract. Never writes to disk. */
-  listViews(): MemoryView[] {
-    return this.list().map(projectMemory);
+  listViews(options: ListOptions = {}): MemoryView[] {
+    return filterRecall(this.list(), options).map(projectMemory);
+  }
+
+  /**
+   * Archive one v1 card: it stays on disk and in the index but leaves the
+   * default recall paths. Only `active -> archived` is supported; legacy and
+   * superseded cards are refused rather than silently rewritten.
+   */
+  archive(memoryId: string): MemoryRecord {
+    return this.setStatus(memoryId, 'archived');
+  }
+
+  /** Undo `archive()`: `archived -> active`. */
+  unarchive(memoryId: string): MemoryRecord {
+    return this.setStatus(memoryId, 'active');
+  }
+
+  private setStatus(memoryId: string, next: 'archived' | 'active'): MemoryRecord {
+    this.ensureRecovered();
+    // A store that cannot be verified must not receive an in-place rewrite.
+    this.assertStoreHealthy();
+
+    const record = this.store.read(memoryId);
+    if (record.meta.schemaVersion !== 1) {
+      throw new ValidationError(
+        `card ${memoryId} is a legacy card; legacy cards are read-only and cannot be ` +
+          `${next === 'archived' ? 'archived' : 'unarchived'}`,
+      );
+    }
+
+    const current = record.meta.status;
+    if (current === next) return record; // idempotent: no rewrite, same bytes
+    if (current === 'superseded') {
+      throw new ValidationError(
+        `card ${memoryId} is superseded; 1a-3 does not archive or unarchive superseded cards`,
+      );
+    }
+
+    const identity = fileIdentity(record.filePath);
+    if (identity === null) {
+      throw new UntrustedFileError(`card ${memoryId} disappeared before its status could change`);
+    }
+
+    writeCardStatus(record, next, identity);
+
+    const updated = this.store.read(memoryId);
+    try {
+      rebuildIndex(this.store);
+    } catch {
+      // The card is really archived now. Rolling it back would be a second
+      // unverified write; report the split state and let ensureIndex rebuild.
+      throw new PartialCommitError(
+        `status of ${memoryId} is now "${next}", but the index could not be refreshed; ` +
+          'the card keeps the new status and the next search rebuilds the index',
+        memoryId,
+      );
+    }
+    return updated;
   }
 
   /**
@@ -306,9 +395,9 @@ export class MemoryService {
     return rebuildIndex(this.store);
   }
 
-  search(query: string): SearchHit[] {
+  search(query: string, options: SearchOptions = {}): SearchHit[] {
     this.ensureRecovered();
-    return searchStore(this.store, query);
+    return searchStore(this.store, query, options);
   }
 
   /**
@@ -317,6 +406,10 @@ export class MemoryService {
    * Two gates, both read from disk right now: general cloud-context egress, and
    * — for any card whose body is verbatim conversation — the separate raw-egress
    * switch. A general "yes" must not smuggle raw dialogue out.
+   *
+   * Archived cards are refused outright, even when the caller names them by id:
+   * silently dropping one would send the model a context that the caller did not
+   * ask for.
    */
   contextForModel(memoryIds: readonly string[]): string {
     this.ensureRecovered();
@@ -324,6 +417,13 @@ export class MemoryService {
     requireCloudContext(policy, 'building model context from memory');
 
     const records = memoryIds.map((id) => this.store.read(id));
+    const archived = records.filter((record) => statusOf(record.meta) === 'archived');
+    if (archived.length > 0) {
+      throw new ValidationError(
+        `cannot build model context: ${archived.map((record) => record.meta.id).join(', ')} ` +
+          'is archived; unarchive it first',
+      );
+    }
     const rawCards = records.filter((record) => contentClassOf(record.meta) === 'raw_conversation');
     if (rawCards.length > 0) {
       requireRawConversationEgress(

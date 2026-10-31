@@ -258,7 +258,7 @@ function sleepSync(ms: number): void {
  * file for a few milliseconds, which surfaces as EPERM/EBUSY/EAGAIN. Those are
  * retryable; every other error is not.
  */
-function renameWithRetry(from: string, to: string, attempts = 6): void {
+export function renameWithRetry(from: string, to: string, attempts = 6): void {
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {

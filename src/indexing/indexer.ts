@@ -11,7 +11,7 @@ import { relative } from 'node:path';
 import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
-import type { IndexEntry, MemoryIndex, MemoryRecord } from '../core/memory-types.ts';
+import type { IndexEntry, MemoryIndex, MemoryRecord, MemoryStatus } from '../core/memory-types.ts';
 import { kindOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 import type { ScanResult } from '../storage/scan.ts';
@@ -171,12 +171,35 @@ export function ensureIndex(store: LocalMemoryStore): MemoryIndex {
  * Keyword search over the index. Deliberately dumb: case-insensitive substring
  * over title/source/kind. Semantic recall is out of scope until real misses show up.
  */
-export function searchIndex(index: MemoryIndex, query: string): IndexEntry[] {
+export interface SearchOptions {
+  /** Explicit management view: include archived entries behind active/superseded. */
+  includeArchived?: boolean;
+}
+
+function statusRank(status: MemoryStatus): number {
+  if (status === 'active') return 0;
+  if (status === 'superseded') return 1;
+  return 2;
+}
+
+function recallable<T extends { status: MemoryStatus }>(entries: readonly T[], options: SearchOptions): T[] {
+  const visible = options.includeArchived
+    ? [...entries]
+    : entries.filter((entry) => entry.status !== 'archived');
+  return visible.sort((left, right) => statusRank(left.status) - statusRank(right.status));
+}
+
+export function searchIndex(
+  index: MemoryIndex,
+  query: string,
+  options: SearchOptions = {},
+): IndexEntry[] {
   const needle = query.trim().toLowerCase();
   if (needle === '') return [];
-  return index.entries.filter((entry) =>
+  const matches = index.entries.filter((entry) =>
     [entry.title, entry.sourceRefs.join(' '), entry.kind].join(' ').toLowerCase().includes(needle),
   );
+  return recallable(matches, options);
 }
 
 export interface SearchHit {
@@ -204,12 +227,16 @@ function excerptAround(body: string, needle: string, radius = 40): string {
  * acceptable for a personal store (hundreds of cards); it is the honest tradeoff
  * for not maintaining a full-text index yet. Revisit if a real store gets slow.
  */
-export function searchStore(store: LocalMemoryStore, query: string): SearchHit[] {
+export function searchStore(
+  store: LocalMemoryStore,
+  query: string,
+  options: SearchOptions = {},
+): SearchHit[] {
   const needle = query.trim().toLowerCase();
   if (needle === '') return [];
 
   const hits: SearchHit[] = [];
-  for (const entry of ensureIndex(store).entries) {
+  for (const entry of recallable(ensureIndex(store).entries, options)) {
     const record = store.read(entry.id);
     const metaText = [
       record.meta.title,
