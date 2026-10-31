@@ -295,7 +295,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1a-3 rev 2: frozen decisions + index self-repair (159 tests)
+## HISTORICAL — stage 1a-3 rev 2: frozen decisions + index self-repair (159 tests)
 
 recorded_at: 2026-10-31T12:25:04.0796622+08:00
 source_sha256: 673b2db9cc26e12921ad12b68940fe1747daeb76d08271d395be83eb95f15b96  (tracked files except this log)
@@ -323,3 +323,34 @@ skipped:
   ﹣ memory directories and files are owner-only on POSIX (0.5211ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
   ﹣ the policy file is owner-only on POSIX (0.2396ms) # POSIX mode bits are not meaningful on Windows
   ﹣ refuses a file link to a memory file (5.8817ms) # cannot create file links here
+
+---
+
+## CURRENT — stage 1a-3 rev 3: listViews options fix (161 tests)
+
+recorded_at: 2026-10-31T12:48:49.5805357+08:00
+source_sha256: c38d95bcafc0e495d16fb225e915cee5727c9808f0ee8e2824c302af8f546f37  (tracked files except this log)
+commit:        1253d24bbd87e5ff2e37744e39838e82209d345e
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 161
+  ℹ suites 15
+  ℹ pass 158
+  ℹ fail 0
+  ℹ skipped 3
+  exit=0
+
+skipped:
+  ﹣ memory directories and files are owner-only on POSIX (0.3982ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2068ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (5.5232ms) # cannot create file links here
