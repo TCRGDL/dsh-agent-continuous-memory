@@ -60,23 +60,25 @@ CLI 新增 `archive` / `unarchive`；`list`、`search` 支持 `--include-archive
 
 状态更新后重新读取卡，再 `rebuildIndex()`。若索引刷新失败：**不回滚卡状态**，抛 `PartialCommitError`（`PARTIAL_COMMIT`），说明"卡已更新、索引待重建"，`ensureIndex()` / `search` 会从正文重建。
 
-## 五、测试（新增 24 条，合计 158）
+## 五、测试（新增 26 条，合计 161）
 
 生命周期：`archive_active_v1_sets_archived_status`、`archive_preserves_body_and_all_non_status_metadata`、`archive_keeps_original_card_on_disk`、`archive_legacy_card_is_rejected_without_rewrite`、`legacy_card_bytes_remain_unchanged_after_archive_attempt`、`archive_superseded_card_is_rejected`、`archive_is_idempotent_without_rewriting_file`、`unarchive_archived_card_returns_to_active`、`unarchive_is_idempotent_without_rewriting_file`、`unarchive_superseded_card_is_rejected`。
 
-召回：`list_excludes_archived_by_default`、`list_include_archived_returns_archived_cards`、`search_excludes_archived_metadata_matches_by_default`、`search_excludes_archived_body_matches_by_default`、`search_include_archived_returns_archived_hits`、`active_search_results_precede_superseded_results`、`read_by_id_can_read_archived_card`、`archived_card_cannot_enter_model_context_by_explicit_id`、`card_created_as_archived_is_hidden_from_default_recall`。
+召回：`list_excludes_archived_by_default`、`list_include_archived_returns_archived_cards`、`list_views_excludes_archived_by_default`、`list_views_include_archived_returns_projected_archived_cards`、`search_excludes_archived_metadata_matches_by_default`、`search_excludes_archived_body_matches_by_default`、`search_include_archived_returns_archived_hits`、`active_search_results_precede_superseded_results`、`read_by_id_can_read_archived_card`、`archived_card_cannot_enter_model_context_by_explicit_id`、`card_created_as_archived_is_hidden_from_default_recall`。
 
-索引与失败：`rebuild_index_keeps_archived_entry_with_archived_status`、`archive_and_unarchive_invalidate_then_refresh_index`、`index_rebuild_failure_after_archive_reports_partial_commit`、`archive_rejects_replaced_target_without_overwriting_it`。
+索引与失败：`rebuild_index_keeps_archived_entry_with_archived_status`、`archive_and_unarchive_invalidate_then_refresh_index`、`index_rebuild_failure_after_archive_reports_partial_commit`（解除故障后仅调用 `service.search()` 即自动修复索引；archived 默认隐藏、`includeArchived` 可见、条目 `status=archived`、`indexIsFresh` 为真）、`archive_rejects_replaced_target_without_overwriting_it`。
 
-CLI：`cli_archive_unarchive_and_filtering`（真实子进程：archive → list 隐藏 → `--include-archived` 可见 → unarchive → 恢复）。
+CLI：`cli_archive_unarchive_and_filtering`（真实子进程：archive → list 隐藏 → `--include-archived` 可见 → unarchive → 恢复）、`cli_write_does_not_expose_status`（`--status` 被明确拒绝，避免静默忽略）。
 
-### 实测（Windows 11 / Node 24.21.0，同一轮）
+### 实测（当前批次，Windows 11 / Node 24.21.0）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 158 / pass 155 / fail 0 / skipped 3
+pnpm test                        tests 161 / pass 158 / fail 0 / skipped 3
 ```
+
+> **早期历史批次**：本文件 §五 最初记录的是 158 tests / 155 pass（以及后来一次 159 / 156 的追加）。它们都是 `listViews()` 修复前的旧结果，仅作历史保留；当前有效结果是 **161 / 158 / 3**，对应 `docs/pnpm-verify.txt` 中标为 `CURRENT — stage 1a-3 rev 3` 的批次。
 
 ## 六、已知限制（本轮不做）
 
@@ -109,9 +111,9 @@ pnpm test                        tests 158 / pass 155 / fail 0 / skipped 3
    - 创建即 archived 的卡：默认 list/search 隐藏，`contextForModel` 按 ID 传入也必须拒绝（有测试 `card_created_as_archived_is_hidden_from_default_recall`）；
    - CLI 不开放 `--status`：传入会被明确拒绝（`ValidationError`），测试 `cli_write_does_not_expose_status`。
 
-### 本轮实测（追加）
+### 本轮实测（历史追加，已被 §五 当前批次取代）
 
 ```
 pnpm typecheck   exit=0
-pnpm test        tests 159 / pass 156 / fail 0 / skipped 3
+pnpm test        tests 159 / pass 156 / fail 0 / skipped 3   # 早期历史批次
 ```

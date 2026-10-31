@@ -249,6 +249,33 @@ describe('archive lifecycle', () => {
     assert.equal(hits[1]!.entry.id, superseded.meta.id);
   });
 
+  test('list_views_excludes_archived_by_default', () => {
+    const active = makeCard(service, 'active view');
+    const archived = makeCard(service, 'archived view');
+    service.archive(archived.meta.id);
+
+    const views = service.listViews();
+    assert.deepEqual(views.map((view) => view.id), [active.meta.id]);
+  });
+
+  test('list_views_include_archived_returns_projected_archived_cards', () => {
+    const superseded = makeCard(service, 'superseded view', 'body', 'superseded');
+    const active = makeCard(service, 'active view');
+    const archived = makeCard(service, 'archived view');
+    service.archive(archived.meta.id);
+
+    const views = service.listViews({ includeArchived: true });
+    assert.deepEqual(
+      views.map((view) => view.id),
+      [active.meta.id, superseded.meta.id, archived.meta.id],
+      'active first, then superseded, archived last',
+    );
+    const projected = views.find((view) => view.id === archived.meta.id);
+    assert.ok(projected);
+    assert.equal(projected.status, 'archived');
+    assert.equal(projected.schemaVersion, 1);
+  });
+
   test('read_by_id_can_read_archived_card', () => {
     const card = makeCard(service);
     service.archive(card.meta.id);

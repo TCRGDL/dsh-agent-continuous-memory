@@ -258,7 +258,9 @@ export class MemoryService {
 
   /** All cards projected onto the v0.9 contract. Never writes to disk. */
   listViews(options: ListOptions = {}): MemoryView[] {
-    return filterRecall(this.list(), options).map(projectMemory);
+    // Pass the options through: filtering twice cannot bring back a card that
+    // the inner call already dropped (includeArchived would silently do nothing).
+    return this.list(options).map(projectMemory);
   }
 
   /**
