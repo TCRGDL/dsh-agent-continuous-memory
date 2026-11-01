@@ -40,6 +40,7 @@ import {
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
 import type { FileIdentity } from './fs-safe.ts';
+import type { FsOps } from './fsops.ts';
 import { writeCardStatus } from '../storage/card-update.ts';
 import { normalizeCreateInput } from './create-input.ts';
 import { contentClassOf, statusOf } from './meta.ts';
@@ -89,6 +90,8 @@ export interface MemoryServiceOptions {
   /** Memory root; defaults to `AGENT_MEMORY_ROOT` or `~/AgentMemory`. */
   root?: string;
   agentId: string;
+  /** Filesystem seam (stage 1a-4); tests inject faults, production omits it. */
+  fsOps?: FsOps;
 }
 
 function pad(value: number, width = 2): string {
@@ -117,7 +120,9 @@ export class MemoryService {
   readonly store: LocalMemoryStore;
 
   constructor(options: MemoryServiceOptions) {
-    this.store = new LocalMemoryStore(options.root, options.agentId);
+    this.store = new LocalMemoryStore(options.root, options.agentId, {
+      ...(options.fsOps === undefined ? {} : { fsOps: options.fsOps }),
+    });
     this.agentId = this.store.agentId;
     this.root = this.store.root;
   }

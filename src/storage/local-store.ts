@@ -23,6 +23,8 @@ import {
   writeExclusive,
 } from '../core/fs-safe.ts';
 import type { FileIdentity } from '../core/fs-safe.ts';
+import { nodeFsOps } from '../core/fsops.ts';
+import type { FsOps } from '../core/fsops.ts';
 import { parseMemory, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
@@ -34,8 +36,11 @@ export type { ScanResult, StoreIssue } from './scan.ts';
 export class LocalMemoryStore {
   readonly root: string;
   readonly agentId: string;
+  /** Filesystem seam; production uses node:fs, tests may inject faults. */
+  readonly fsOps: FsOps;
 
-  constructor(root: string | undefined, agentId: string) {
+  constructor(root: string | undefined, agentId: string, options: { fsOps?: FsOps } = {}) {
+    this.fsOps = options.fsOps ?? nodeFsOps;
     const resolved = resolveMemoryRoot(root);
     // Canonicalise once so a junctioned parent cannot make two spellings of the
     // same tree look like two different roots.
@@ -118,7 +123,7 @@ export class LocalMemoryStore {
   write(meta: StoredMeta, body: string): { filePath: string; identity: FileIdentity | null } {
     this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
-    const identity = writeExclusive(filePath, serializeMemory(meta, body));
+    const identity = writeExclusive(filePath, serializeMemory(meta, body), this.fsOps);
     return { filePath, identity };
   }
 
@@ -178,7 +183,7 @@ export class LocalMemoryStore {
    * through a handle so the bytes come from the file that was verified.
    */
   parseRecord(filePath: string): MemoryRecord {
-    const bytes = readFileVerified(filePath);
+    const bytes = readFileVerified(filePath, filePath, this.fsOps);
     const { meta, body } = parseMemory(bytes.toString('utf8'), filePath);
     if (meta.agentId !== this.agentId) {
       throw new UntrustedFileError(

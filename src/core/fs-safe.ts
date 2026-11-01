@@ -30,8 +30,10 @@ import {
   writeSync,
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { nodeFsOps } from './fsops.ts';
+import type { FsOps } from './fsops.ts';
 import { join, resolve } from 'node:path';
-import type { BigIntStats, Stats } from 'node:fs';
+import type { BigIntStats } from 'node:fs';
 import { SecurityError, UntrustedFileError, ValidationError } from './errors.ts';
 import { isInside } from './access-policy.ts';
 
@@ -67,9 +69,9 @@ export function assertSafeComponent(part: string): string {
  * transaction journal into "no pending transactions" — the exact failure this
  * module exists to prevent.
  */
-export function lstatOrNull(path: string): Stats | null {
+export function lstatOrNull(path: string, ops: FsOps = nodeFsOps): BigIntStats | null {
   try {
-    return lstatSync(path);
+    return ops.lstat(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -145,10 +147,10 @@ export interface FileIdentity {
  * Device+inode as exact integers, or null when the file does not exist.
  * Access failures propagate: "cannot look" is not "not there".
  */
-export function fileIdentity(path: string): FileIdentity | null {
+export function fileIdentity(path: string, ops: FsOps = nodeFsOps): FileIdentity | null {
   let stat: BigIntStats;
   try {
-    stat = lstatSync(path, { bigint: true });
+    stat = ops.lstat(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -166,13 +168,17 @@ export function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
  * Returns true when our file was removed; false when it had been replaced or
  * could not be removed (the caller must then report a partial commit).
  */
-export function removeIfSameFile(path: string, identity: FileIdentity | null): boolean {
+export function removeIfSameFile(
+  path: string,
+  identity: FileIdentity | null,
+  ops: FsOps = nodeFsOps,
+): boolean {
   if (identity === null) return false;
-  const current = fileIdentity(path);
+  const current = fileIdentity(path, ops);
   if (current === null) return false;
   if (current.dev !== identity.dev || current.ino !== identity.ino) return false;
   try {
-    unlinkSync(path);
+    ops.unlink(path);
     return true;
   } catch {
     return false;
@@ -186,11 +192,16 @@ export function removeIfSameFile(path: string, identity: FileIdentity | null): b
  * write less than asked. Treating one call as complete is how a memory card or
  * an index ends up truncated on a full disk or a network share.
  */
-export function writeAll(fd: number, data: string | Uint8Array): void {
-  const buffer = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+export function writeAll(fd: number, data: string | Uint8Array, ops: FsOps = nodeFsOps): void {
+  const buffer =
+    typeof data === 'string'
+      ? Buffer.from(data, 'utf8')
+      : Buffer.isBuffer(data)
+        ? data
+        : Buffer.from(data);
   let offset = 0;
   while (offset < buffer.length) {
-    const written = writeSync(fd, buffer, offset, buffer.length - offset);
+    const written = ops.write(fd, buffer, offset, buffer.length - offset);
     if (written <= 0) {
       throw new Error(`write made no progress at offset ${offset} of ${buffer.length}`);
     }
@@ -204,8 +215,12 @@ export function writeAll(fd: number, data: string | Uint8Array): void {
  * Returns the identity of what it created, so a later rollback can prove it is
  * deleting the same file.
  */
-export function writeExclusive(path: string, data: string | Uint8Array): FileIdentity | null {
-  return writeExclusiveUsing(path, data, writeAll);
+export function writeExclusive(
+  path: string,
+  data: string | Uint8Array,
+  ops: FsOps = nodeFsOps,
+): FileIdentity | null {
+  return writeExclusiveUsing(path, data, (fd, payload) => writeAll(fd, payload, ops), ops);
 }
 
 /** Injection seam for failure tests; not part of the public entry point. */
@@ -213,11 +228,12 @@ export function writeExclusiveUsing(
   path: string,
   data: string | Uint8Array,
   write: (fd: number, data: string | Uint8Array) => void,
+  ops: FsOps = nodeFsOps,
 ): FileIdentity | null {
-  const fd = openSync(path, 'wx', FILE_MODE);
+  const fd = ops.openExclusive(path, FILE_MODE);
   const identity = (() => {
     try {
-      const stat = fstatSync(fd, { bigint: true });
+      const stat = ops.fstat(fd);
       return { dev: stat.dev, ino: stat.ino };
     } catch {
       return null;
@@ -226,12 +242,18 @@ export function writeExclusiveUsing(
 
   try {
     write(fd, data);
+    // Make the bytes durable before anyone can rename this file into place.
+    ops.fsync(fd);
     return identity;
   } catch (error) {
-    removeIfSameFile(path, identity);
+    removeIfSameFile(path, identity, ops);
     throw error;
   } finally {
-    closeSync(fd);
+    try {
+      ops.close(fd);
+    } catch {
+      // the write result is what matters; a close failure cannot be undone
+    }
   }
 }
 
@@ -258,11 +280,16 @@ function sleepSync(ms: number): void {
  * file for a few milliseconds, which surfaces as EPERM/EBUSY/EAGAIN. Those are
  * retryable; every other error is not.
  */
-export function renameWithRetry(from: string, to: string, attempts = 6): void {
+export function renameWithRetry(
+  from: string,
+  to: string,
+  attempts = 6,
+  ops: FsOps = nodeFsOps,
+): void {
   let last: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
-      renameSync(from, to);
+      ops.rename(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -280,14 +307,19 @@ export function renameWithRetry(from: string, to: string, attempts = 6): void {
  * irrelevant. `rename` replaces the directory entry, not a link target.
  * A failed rename removes the temporary file.
  */
-export function writeFileAtomic(dir: string, name: string, data: string): void {
+export function writeFileAtomic(
+  dir: string,
+  name: string,
+  data: string,
+  ops: FsOps = nodeFsOps,
+): void {
   const temp = join(dir, `.${assertSafeComponent(name)}.${randomBytes(6).toString('hex')}.tmp`);
-  writeExclusive(temp, data);
-  const identity = fileIdentity(temp);
+  writeExclusive(temp, data, ops);
+  const identity = fileIdentity(temp, ops);
   try {
-    renameWithRetry(temp, join(dir, name));
+    renameWithRetry(temp, join(dir, name), 6, ops);
   } catch (error) {
-    removeIfSameFile(temp, identity);
+    removeIfSameFile(temp, identity, ops);
     throw error;
   }
 }
@@ -303,8 +335,8 @@ export function writeFileAtomic(dir: string, name: string, data: string): void {
  * compared the same way, so a file that grows or shrinks between the two calls
  * is rejected rather than silently read at the wrong length.
  */
-export function readFileVerified(path: string, label = path): Buffer {
-  const before = lstatSync(path, { bigint: true });
+export function readFileVerified(path: string, label = path, ops: FsOps = nodeFsOps): Buffer {
+  const before = ops.lstat(path);
   if (before.isSymbolicLink()) {
     throw new UntrustedFileError(`${label} is a symlink: ${path}`);
   }
@@ -315,10 +347,9 @@ export function readFileVerified(path: string, label = path): Buffer {
     throw new UntrustedFileError(`${label} has ${before.nlink} hard links: ${path}`);
   }
 
-  const noFollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
-  const fd = openSync(path, constants.O_RDONLY | noFollow);
+  const fd = ops.openRead(path);
   try {
-    const after = fstatSync(fd, { bigint: true });
+    const after = ops.fstat(fd);
     if (
       after.ino !== before.ino ||
       after.dev !== before.dev ||
@@ -327,8 +358,8 @@ export function readFileVerified(path: string, label = path): Buffer {
     ) {
       throw new UntrustedFileError(`${label} changed while it was being opened: ${path}`);
     }
-    return readFileSync(fd);
+    return ops.readAll(fd);
   } finally {
-    closeSync(fd);
+    ops.close(fd);
   }
 }

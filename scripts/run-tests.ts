@@ -21,3 +21,4 @@ import '../tests/recovery-fail-closed.test.ts';
 import '../tests/memory-view.test.ts';
 import '../tests/v1-format.test.ts';
 import '../tests/archive.test.ts';
+import '../tests/fsops.test.ts';
