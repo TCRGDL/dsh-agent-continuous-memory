@@ -78,7 +78,9 @@ export function writeIndex(
   };
 
   const dir = store.agentDirPath();
-  writeFileAtomic(dir, 'index.json', `${JSON.stringify(index, null, 2)}\n`);
+  // Index writes go through the same seam as the cards, so a service-level
+  // fault injection can prove the atomic-replace path really is the one used.
+  writeFileAtomic(dir, 'index.json', `${JSON.stringify(index, null, 2)}\n`, store.fsOps);
   return index;
 }
 
@@ -88,7 +90,7 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
 
   // Read errors (EACCES, EBUSY) must stay visible: they are an environment
   // problem, not a stale cache. Only malformed content is treated as stale.
-  const text = readFileVerified(file, 'index file').toString('utf8');
+  const text = readFileVerified(file, 'index file', store.fsOps).toString('utf8');
 
   let raw: unknown;
   try {

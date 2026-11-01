@@ -41,17 +41,17 @@
 - **验收**：归档卡不出现在活动视图；文件仍在；恢复后回到视图。
 - **测试**：`archive_excludes_from_active_recall`、`archived_card_can_be_restored`、`archive_keeps_file_on_disk`。
 
-### 1a-4 最小 FsOps 接口与故障注入（按复审 v0.2 §6 提前到 1a-4）
+### 1a-4 最小 FsOps 与故障注入基础设施
+
+- **做什么**：把已有安全读写原语（`lstat/openRead/openExclusive/fstat/write/fsync/close/readAll/rename/unlink`）收进窄接口；生产实现调真实 fs；按 `op + at`（每操作独立 1-based 计数）注入单点故障。仅接入 `fs-safe` 原语、`LocalMemoryStore.write/read`、`indexer` 的 `writeIndex/loadIndex`；目录创建、realpath、scan、删除恢复路径不接入。
+- **验收**：既有测试在默认 `nodeFsOps` 下全绿；注入 rename/fsync/openExclusive/openRead 等故障可观察到正确清理或错误传播。
+- **测试**：`fault_injection_fires_on_the_nth_call_only`、`write_file_atomic_cleans_temp_when_rename_fails`、`write_exclusive_removes_owned_file_when_fsync_fails`、`create_with_failing_open_leaves_no_card`、`create_with_failing_index_replace_rolls_back_the_card`、`index_read_failure_propagates_from_injected_open_read`。
+
+### 1a-5 单写者实例锁
 
 - **做什么**：`<root>/.lock` 原子创建并写入 PID/nonce/时间；启动检测；`lock status`；`lock break --force` 需确认。
 - **验收**：第二写者被拒；空锁限次重试后报明确错误；残留锁不按年龄自动删。
 - **测试**：`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`lock_break_requires_confirmation`。
-
-### 1a-5 单写者实例锁
-
-- **做什么**：把关键写入/同步/rename/目录操作/身份查询收进窄接口；生产实现调真实 fs；测试实现按调用序号注入。**先出接口文档与注入点清单，再改调用点。**
-- **验收**：现有 116 项测试在 FsOps 下全绿；至少 `partial_write` 与 `rename` 两个注入点可用。
-- **测试**：`fsops_write_partial_failure`、`fsops_rename_failure_cleans_temp`、`production_and_injection_share_path`。
 
 ### 1a-6 backup / export 原型
 

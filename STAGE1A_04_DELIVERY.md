@@ -1,4 +1,4 @@
-# 阶段 1a-4 交付：最小 FsOps 与故障注入基础设施
+# 阶段 1a-4 交付：部分 FsOps 注入与故障注入基础设施
 
 - **版本**：2026-11-01
 - **依据**：复审 v0.2 §6 的建议顺序（先冻结接口与注入点，再逐步接入）
@@ -11,10 +11,12 @@
 
 `src/core/fsops.ts` 冻结 10 个同步操作：`lstat / openRead / openExclusive / fstat / write / fsync / close / readAll / rename / unlink`。
 
+**这是"部分 FsOps 注入"**：目录创建、目录遍历、realpath、scan 与删除恢复路径**不在**接口内，仍直接调用 `node:fs`。
+
 - `lstat`、`fstat` 返回 **BigIntStats**，沿用 1a-2 的精确身份语义；
 - `write` 允许短写，`writeAll` 负责循环；
 - 生产实现 `nodeFsOps` 直接委托 `node:fs`；
-- `fs-safe` 的每个原语新增可选 `ops` 参数（默认 `nodeFsOps`），**所有既有调用点零改动**。
+- 接入的方法：`writeExclusive`、`writeExclusiveUsing`、`writeFileAtomic`、`readFileVerified`、`removeIfSameFile`、`fileIdentity`、`lstatOrNull`、`renameWithRetry`（均可选 `ops`，默认 `nodeFsOps`）。
 
 ## 二、故障注入
 
@@ -34,6 +36,7 @@ const ops = createFaultFsOps(nodeFsOps, [{ op: 'rename', at: 1, error: ioError('
 | --- | --- |
 | `writeExclusive` / `writeExclusiveUsing` | 是 |
 | `writeFileAtomic` | 是 |
+| `indexer.writeIndex` / `indexer.loadIndex` | 是（显式传 `store.fsOps`） |
 | `readFileVerified` | 是 |
 | `removeIfSameFile` | 是 |
 | `LocalMemoryStore.write/read` | 是（构造参数 `fsOps`） |
@@ -45,11 +48,11 @@ const ops = createFaultFsOps(nodeFsOps, [{ op: 'rename', at: 1, error: ioError('
 
 `writeExclusiveUsing` 在写完、关闭前调用 `fsync(fd)`：
 
-- 保证数据块落盘后才可能发生后续 rename；
-- **不是**抗断电保证——目录项仍未同步，1b 需要目录 fsync 与恢复测试；
+- 仅表示**已向操作系统发出文件内容同步请求**，不构成物理持久性保证；
+- 目录项仍未同步，1b 需要目录同步能力与崩溃恢复测试；
 - 幂等归档的"零写入"路径不受影响（不触发写）。
 
-## 五、测试（新增 6 条，合计 167）
+## 五、测试（新增 8 条，合计 169）
 
 - `fault_injection_fires_on_the_nth_call_only`
 - `fault_plan_does_not_leak_between_operations`
@@ -58,14 +61,14 @@ const ops = createFaultFsOps(nodeFsOps, [{ op: 'rename', at: 1, error: ioError('
 - `create_with_failing_open_leaves_no_card`（含"故障只触发一次，重试成功"）
 - `production_fsops_round_trips_exclusive_write_and_verified_read`
 
-既有 161 条测试全部保持通过。
+既有 161 条测试全部保持通过；索引接线补正后总计 169 条。
 
 ### 实测（Windows 11 / Node 24.21.0，同一轮）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 167 / pass 164 / fail 0 / skipped 3
+pnpm test                        tests 169 / pass 166 / fail 0 / skipped 3
 ```
 
 ## 六、已知限制 / 留给后续
@@ -81,3 +84,16 @@ pnpm test                        tests 167 / pass 164 / fail 0 / skipped 3
 1. 接口是否足够窄——是否应该在 1a-4 就把目录操作也收进来，还是保持现状留到 1b。
 2. `fsync` 放在 close 之前、rename 之前是否合理；是否应在 1a 阶段就补目录 fsync（可能显著影响 Windows 性能）。
 3. 故障注入按"每操作独立计数"是否符合后续故障矩阵的需要。
+
+## 八、复审决定与接线补正
+
+1. **接口范围：批准最小接口**，目录操作留 1b；文档统一称"部分 FsOps 注入"。
+2. **fsync 顺序批准**；本轮不加目录 fsync，Windows 不得把不支持的目录同步静默视为成功（1b 处理）。
+3. **故障计数批准** `op + at`；1b 再加事务阶段命名检查点。
+
+补正：`indexer.writeIndex()` / `loadIndex()` 现在显式传递 `store.fsOps`，服务级注入可覆盖 `index.json` 的替换与读取。新增：
+
+- `create_with_failing_index_replace_rolls_back_the_card`（rename 第 1 次失败 → 卡片回滚、无 `.tmp`、无 `index.json`）；
+- `index_read_failure_propagates_from_injected_open_read`（`openRead` 与 `readAll` 故障均从 `loadIndex()` 传播）。
+
+`STAGE1A_PLAN.md` 已修正 1a-4 / 1a-5 的任务内容对调。

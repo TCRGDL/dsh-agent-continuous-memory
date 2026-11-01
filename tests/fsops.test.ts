@@ -6,6 +6,8 @@ import { after, describe, test } from 'node:test';
 import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { readFileVerified, writeExclusive, writeFileAtomic } from '../src/core/fs-safe.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { LocalMemoryStore } from '../src/storage/local-store.ts';
+import { loadIndex } from '../src/indexing/indexer.ts';
 
 const dirs: string[] = [];
 
@@ -117,6 +119,59 @@ describe('FsOps seam', () => {
       body: 'body',
     });
     assert.equal(service.read(card.meta.id).meta.id, card.meta.id);
+  });
+
+  test('create_with_failing_index_replace_rolls_back_the_card', () => {
+    const root = tempDir();
+    const ops = createFaultFsOps(nodeFsOps, [
+      { op: 'rename', at: 1, error: ioError('injected index replace failure') },
+    ]);
+    const service = new MemoryService({ root, agentId: 'agent_a', fsOps: ops });
+    service.init();
+
+    assert.throws(
+      () =>
+        service.create({
+          contentClass: 'distilled',
+          kind: 'event',
+          title: 'index fault',
+          body: 'body',
+        }),
+      { code: 'EIO' },
+    );
+
+    // The card was written, the index replace failed, and rollback removed the
+    // card it still owned: no half-committed memory may remain.
+    assert.equal(service.list().length, 0);
+    assert.deepEqual(
+      readdirSync(service.store.memoriesDirPath()).filter((name) => name.endsWith('.tmp')),
+      [],
+    );
+    assert.equal(existsSync(join(service.store.agentDirPath(), 'index.json')), false);
+  });
+
+  test('index_read_failure_propagates_from_injected_open_read', () => {
+    const root = tempDir();
+    const service = new MemoryService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({
+      contentClass: 'distilled',
+      kind: 'event',
+      title: 'readable index',
+      body: 'body',
+    });
+
+    const openFaults = createFaultFsOps(nodeFsOps, [
+      { op: 'openRead', at: 1, error: ioError('injected openRead failure') },
+    ]);
+    const store = new LocalMemoryStore(root, 'agent_a', { fsOps: openFaults });
+    assert.throws(() => loadIndex(store), { code: 'EIO' }, 'loadIndex must not bypass the seam');
+
+    const readFaults = createFaultFsOps(nodeFsOps, [
+      { op: 'readAll', at: 1, error: ioError('injected readAll failure') },
+    ]);
+    const readStore = new LocalMemoryStore(root, 'agent_a', { fsOps: readFaults });
+    assert.throws(() => loadIndex(readStore), { code: 'EIO' });
   });
 
   test('production_fsops_round_trips_exclusive_write_and_verified_read', () => {

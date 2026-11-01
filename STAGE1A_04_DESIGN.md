@@ -1,4 +1,4 @@
-# 阶段 1a-4：最小 FsOps 接口与故障注入基础设施
+# 阶段 1a-4：部分 FsOps 注入与故障注入基础设施
 
 - **版本**：2026-11-01
 - **前置**：1a-3 已按复审 v0.2 验收
@@ -30,7 +30,7 @@ export interface FsOps {
 1. 全部同步——与现有调用方式一致，本阶段不引入 async。
 2. `lstat`/`fstat` 返回 **BigIntStats**：身份比较沿用 1a-2 的精确语义。
 3. `write` 允许短写，调用方必须循环（`writeAll` 已如此）。
-4. 生产实现 `nodeFsOps` 直接委托 `node:fs`；`fs-safe` 的每个原语都接受可选 `ops`，默认 `nodeFsOps`，因此现有调用点零改动。
+4. 生产实现 `nodeFsOps` 直接委托 `node:fs`。**并非所有文件系统调用都可注入**：只有 `writeExclusive` / `writeExclusiveUsing` / `writeFileAtomic` / `readFileVerified` / `removeIfSameFile` / `fileIdentity` / `lstatOrNull` / `renameWithRetry` 接受可选 `ops`，默认 `nodeFsOps`，现有调用点零改动。目录创建、realpath、scan 遍历、删除恢复路径不在本接口内。
 5. 本阶段只覆盖写/读/替换/清理所需的操作，不包含目录遍历、realpath、mode 设置等（仍由现有函数直接处理）。
 
 ## 2. 故障注入点清单
@@ -56,7 +56,8 @@ export interface FsOps {
 | --- | --- |
 | `writeExclusive` / `writeExclusiveUsing`（卡片创建、临时文件） | 是 |
 | `writeFileAtomic`（index.json、journal、policy 等原子替换） | 是（经由默认 ops；调用方可显式传） |
-| `readFileVerified`（所有安全读取） | 是 |
+| `readFileVerified`（卡片、索引、策略的安全读取） | 是 |
+| `indexer.writeIndex` / `indexer.loadIndex` | 是（显式传 `store.fsOps`） |
 | `removeIfSameFile`（清理自己的文件） | 是 |
 | `LocalMemoryStore.write/read` | 是——`fsOps` 构造参数 |
 | `MemoryService` | 是——`options.fsOps` 透传 |
@@ -66,7 +67,11 @@ export interface FsOps {
 
 ## 4. 顺带的行为变化
 
-`writeExclusiveUsing` 在写完字节后、关闭前调用 `fsync(fd)`。这不是"抗断电保证"（目录项尚未同步），但至少保证：数据块落盘后才会发生后续 rename，减少"文件已改名、内容还在缓存"的窗口。1b 的完整 durability 需要目录 fsync，未在本轮实现。
+`writeExclusiveUsing` 在写完字节后、关闭前调用 `fsync(fd)`，顺序为 
+`open → writeAll → fsync(file fd) → close → rename`。
+
+这只表示**向操作系统发出文件内容同步请求**，不代表绝对物理持久性；目录项未同步。
+1b 需要定义目录句柄同步的平台能力，Windows 上不得把不支持的目录同步静默当作成功。
 
 ## 5. 测试
 
@@ -88,3 +93,18 @@ export interface FsOps {
 - 不做完整 FsOps 覆盖（目录、realpath、scan、删除恢复路径），不做故障注入矩阵驱动的恢复测试。
 - 不声称抗断电：`fsync` 只覆盖文件内容，不含目录项。
 - 不改变任何对外 API 语义；`fsOps` 是可选注入点。
+
+## 7. 复审决定（已冻结）
+
+1. **接口范围：保持最小接口。** 目录创建、realpath、目录遍历、scan 与删除恢复路径留到 1b；文档必须称为"部分 FsOps 注入"，不得声称整个记忆库的文件系统操作都可注入。
+2. **fsync：保留当前顺序，本轮不加目录 fsync。** 仅声明"已对文件内容发出 fsync 请求"；目录项同步与平台能力检测留给 1b。
+3. **故障计数：保留 `op + at`（每操作独立 1-based）。** 1b 再增加事务阶段级命名检查点或全局调用轨迹，用于精确模拟崩溃窗口，不替换当前机制。
+
+## 8. 接线补正（复审发现）
+
+`indexer.ts` 的 `writeIndex()` 与 `loadIndex()` 原先未传 `store.fsOps`，服务级注入无法覆盖 `index.json`。本轮已补：
+
+    writeFileAtomic(dir, "index.json", json, store.fsOps);
+    const text = readFileVerified(file, "index file", store.fsOps).toString("utf8");
+
+新增测试：`create_with_failing_index_replace_rolls_back_the_card`（rename 注入 → 卡片回滚、无临时文件、无 `index.json`）与 `index_read_failure_propagates_from_injected_open_read`（`openRead` / `readAll` 故障从 `loadIndex()` 传播）。
