@@ -38,6 +38,8 @@ export { LocalMemoryStore } from './storage/local-store.ts';
 export { LEGACY_KIND_MAP, projectLegacyRecord, projectMemory } from './core/memory-view.ts';
 export { normalizeCreateInput } from './core/create-input.ts';
 export { createFaultFsOps, nodeFsOps } from './core/fsops.ts';
+export { AgentLock, breakLock, lockStatus } from './core/lock.ts';
+export type { LockInfo, LockStatus } from './core/lock.ts';
 export type { FaultPlan, FaultingFsOps, FsOps } from './core/fsops.ts';
 export {
   certaintyOf,

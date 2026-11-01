@@ -11,6 +11,7 @@ import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { ValidationError } from './core/errors.ts';
+import { AgentLock, breakLock, lockStatus } from './core/lock.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
 import type { PolicyKey } from './core/memory-types.ts';
@@ -19,11 +20,18 @@ interface Args {
   [key: string]: string | boolean | undefined;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
+
+/** Commands that never take the single-writer lock. */
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'policy']);
 
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
   const args: Args = {};
+  // `lock status` / `lock break` are the only positional subcommands.
+  if (command === 'lock' && rest[0] !== undefined && !rest[0].startsWith('--')) {
+    args['action'] = rest.shift();
+  }
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
     if (!token.startsWith('--')) throw new ValidationError(`unexpected argument: ${token}`);
@@ -62,7 +70,12 @@ function serviceFrom(args: Args): MemoryService {
 function main(argv: readonly string[]): number {
   const { command, args } = parseArgs(argv);
 
-  switch (command) {
+  const lock = LOCK_EXEMPT.has(command)
+    ? null
+    : AgentLock.acquire(optional(args, 'root'), { command });
+
+  try {
+    switch (command) {
     case 'init': {
       const service = serviceFrom(args);
       const report = service.init();
@@ -249,6 +262,25 @@ function main(argv: readonly string[]): number {
       return 0;
     }
 
+    case 'lock': {
+      const action = optional(args, 'action') ?? 'status';
+      if (action === 'status') {
+        console.log(JSON.stringify(lockStatus(optional(args, 'root')), null, 2));
+        return 0;
+      }
+      if (action === 'break') {
+        const status = breakLock(optional(args, 'root'), {
+          force: args['force'] === true,
+          reason: optional(args, 'reason'),
+        });
+        console.log(
+          status.held ? `broke lock held by pid ${status.info?.pid ?? 'unknown'}` : 'no lock file',
+        );
+        return 0;
+      }
+      throw new ValidationError('lock expects "status" or "break"');
+    }
+
     default:
       console.log(
         [
@@ -263,11 +295,15 @@ function main(argv: readonly string[]): number {
           '  delete   --root <dir> --agent <id> --id <memory-id>',
           '  reindex  --root <dir> --agent <id>',
           '  search   --root <dir> --agent <id> --query <text> [--include-archived]',
+          '  lock     --root <dir> status | lock --root <dir> break --force --reason <why>',
           '  policy   --root <dir> [--set key=true|false]',
           '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-flagged <paths> --allow-reason <text>]',
         ].join('\n'),
       );
       return command === '' || command === 'help' ? 0 : 2;
+    }
+  } finally {
+    lock?.release();
   }
 }
 

@@ -113,3 +113,17 @@ export class NotFoundError extends AppError {
     super('NOT_FOUND', message);
   }
 }
+
+/**
+ * Another process holds the single-writer lock, or the lock file cannot be
+ * understood. Always fail closed: never delete a lock automatically.
+ */
+export class LockError extends AppError {
+  readonly details: string[];
+
+  constructor(message: string, details: string[] = []) {
+    super('LOCKED', message);
+    this.name = 'LockError';
+    this.details = details;
+  }
+}
