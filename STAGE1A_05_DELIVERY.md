@@ -27,9 +27,10 @@ breakLock(root, { force, reason }): LockStatus
 
 ## 二、CLI 接入
 
-- 新增 `lock --root <dir> status` 与 `lock --root <dir> break --force --reason "<why>"`；
-- 除 `lock` / `policy` / `pack` / 帮助外，所有命令派发前取锁、`finally` 释放；
-- 只读命令也串行化：`list/search` 可能重建索引（写 `index.json`），1a 阶段按保守选择处理。
+- 新增 `lock --root <dir> status` 与 `lock --root <dir> break --force --reason "<why>"`（可选 `--expect-nonce`）；
+- 除 `lock` / `pack` / 帮助外，**所有**访问记忆根的命令派发前取锁、`finally` 释放，**包括 `policy` 的查询与 `--set`**；
+- 只读命令也串行化：`list/search` 可能重建索引（写 `index.json`），1a 阶段按保守选择处理；
+- 释放失败（锁文件已变化）时向 stderr 输出 `[LOCK]` 告警，不删除新锁。
 
 ## 三、行为边界
 
@@ -38,32 +39,35 @@ breakLock(root, { force, reason }): LockStatus
 | 第二个进程启动 | `LOCKED`，消息含持有者 pid/host/时间 |
 | 锁文件为空 | 重试后 `LOCKED`，文件保留 |
 | 锁文件来自崩溃进程 | 不自动清除；`lock status` 可看到 `pidAlive` 提示 |
-| 人为确认后 | `lock break --force --reason` 清除 |
-| 释放时锁已被替换 | 不删除；返回 false |
+| 人为确认后 | `lock break --force --reason` 清除；`pidAlive` 为真时告警"PID 似乎仍存活"；输出回显 reason（不宣称形成持久审计） |
+| 破锁前锁已换人 | `--expect-nonce` 与当前 nonce 不符时 `LOCKED`，新锁保留 |
+| 释放时锁已被替换 | 不删除；CLI 输出 `[LOCK]` 警告并返回 false |
 
 `pidAlive` 仅用于提示，不驱动任何自动行为。
 
-## 四、测试（新增 9 条，合计 178）
+## 四、测试（新增 14 条，合计 183）
 
-`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`。
+`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`。
 
-既有 169 条在 CLI 接入锁后全部保持通过。
+既有 169 条在 CLI 接入锁后全部保持通过；补 5 条回归/CLI 测试后总计 183 条。
 
 ### 实测（Windows 11 / Node 24.21.0，同一轮）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 178 / pass 175 / fail 0 / skipped 3
+pnpm test                        tests 183 / pass 180 / fail 0 / skipped 3
 ```
+
+> 早前的 178/175 是锁回归修正前的结果，仅作历史保留。
 
 ## 五、已知限制
 
 1. **仅本机文件系统**：网络盘上的 `O_EXCL` 语义不保证，不承诺跨机器互斥。
 2. **无租约/心跳/自动过期**：崩溃留下的锁需要人工破。
-3. **库调用者不自动加锁**：`MemoryService` 不隐式取锁；CLI 与显式 `AgentLock` 调用者负责。Adapter 接入时应把锁生命周期放在会话层（1b/适配层处理）。
-4. 只读命令也串行化，属 1a 保守取舍；后续可细分"需要写索引"的命令。
-5. 破锁是显式管理操作，没有审计历史（只打印被破的锁信息）。
+3. **库调用者不自动加锁**：`MemoryService` 不隐式取锁；**直接调用 `MemoryService` 而未持有 `AgentLock` 的调用方不受单写者锁保护**。CLI 与显式 `AgentLock` 调用者负责；Adapter 应在会话生命周期取锁（1b/适配层处理）。
+4. 只读命令与 `policy` 也串行化，属 1a 保守取舍；后续可细分"需要写索引/策略"的命令。
+5. 破锁是显式管理操作，`--reason` 只表达意图并回显，**不构成持久审计记录**；没有审计历史。
 
 ## 六、请重点检查
 

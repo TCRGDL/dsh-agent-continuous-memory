@@ -42,29 +42,39 @@
 
 ```
 lock --root <dir> status
-lock --root <dir> break --force --reason "<why>"
+lock --root <dir> break --force --reason "<why>" [--expect-nonce <nonce>]
 ```
 
 - `lock status` 输出 JSON：`{held, path, info?, pidAlive?, problem?}`；
-- `pidAlive` 只是提示（`process.kill(pid, 0)`），**不影响任何自动行为**；
+- `pidAlive` 只是提示（`process.kill(pid, 0)`），**不影响任何自动行为**；`break` 时若为真，CLI 输出"该 PID 似乎仍存活"的警告；
+- `break --expect-nonce` 只允许破除操作者检查过的那把锁；nonce 不符时报 `LOCKED`，新锁保留；
 - `lock` 命令本身不加锁（否则无法观察/修复锁）。
 
-除 `lock` / `policy` / `pack` / 帮助外，所有 CLI 命令在派发前获取锁、`finally` 释放。这会把只读命令也串行化，属于 1a 阶段的保守选择；原因是 `list/search` 可能触发索引重建（写 `index.json`）。
+除 `lock` / `pack` / 帮助外，**所有**访问记忆根的 CLI 命令在派发前获取锁、`finally` 释放——包括 `read` / `list` / `search` / `reindex` 与 `policy`（查询与 `--set` 都加锁）。这是刻意的保守串行化：`list/search` 可能触发索引重建，`policy --set` 会写共享策略文件。共享读锁优化不属于本轮。
+
+释放失败（锁文件已变化）时，CLI 向 stderr 输出 `[LOCK]` 警告，**不会**尝试删除新出现的锁文件。
 
 ## 6. 失败与恢复
 
 - 进程崩溃 → 锁残留；下一次命令报 `LOCKED` 并给出持有者信息；
-- 人为确认后 `lock break --force --reason` 清除；
-- 破锁与释放都通过身份校验，避免误删别人刚拿到的锁。
+- 人为确认后 `lock break --force --reason` 清除；`--reason` 只表达意图并回显，不构成持久审计记录；
+- 破锁与释放都通过身份校验，避免误删别人刚拿到的锁；`breakLock` 先取身份快照再读内容，身份不匹配即保留当前锁并报错。
 
-## 7. 测试（9 条）
+## 7. 测试（14 条）
 
-`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`。
+`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`。
 
-## 8. 本轮不做
+## 8. 保证范围（必须如实表述）
+
+- CLI 命令受根级锁保护（`lock` / `pack` / 帮助除外）。
+- 显式使用 `AgentLock.acquire()` 的库调用方受锁保护；释放失败时应记录警告，不得删除新锁。
+- **直接调用 `MemoryService` 而未获取 `AgentLock` 的调用方不受单写者锁保护。** 本阶段不隐式加锁。
+- 未来 Adapter 应在会话生命周期获取一次锁，而不是每次服务调用。
+
+## 9. 本轮不做
 
 - 不做租约、心跳、超时自动过期；
 - 不做多进程并发写（拿到锁之后仍假设单写者）；
 - 不做跨机器锁（NFS/SMB 语义不保证，`O_EXCL` 在部分网络盘上不可靠——文档明确说明仅支持本机文件系统）；
-- 不把锁接入库调用者（`MemoryService` 不自动加锁；CLI 与显式 `AgentLock` 调用者负责）；
+- 不把锁接入库调用者（`MemoryService` 不自动加锁；CLI 与显式 `AgentLock` 调用者负责，未持锁的库调用方不受保护）；
 - 不做锁的审计历史。

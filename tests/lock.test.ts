@@ -150,6 +150,114 @@ describe('single-writer lock', () => {
     assert.equal(allowed.status, 0, String(allowed.stderr));
   });
 
+  test('lock_break_does_not_remove_replacement_lock', () => {
+    const root = tempRoot();
+    const first = AgentLock.acquire(root);
+
+    const replacement = {
+      version: 1,
+      pid: process.pid,
+      host: 'replacement-host',
+      nonce: 'ffffffffffffffff',
+      acquiredAt: new Date().toISOString(),
+    };
+    const parked = `${lockPath(root)}.parked`;
+    renameSync(lockPath(root), parked);
+    writeFileSync(lockPath(root), `${JSON.stringify(replacement)}\n`, 'utf8');
+
+    assert.throws(
+      () =>
+        breakLock(root, { force: true, reason: 'stale lock', expectedNonce: first.info.nonce }),
+      { name: 'LockError' },
+    );
+    assert.equal(existsSync(lockPath(root)), true, 'the replacement lock must survive');
+    assert.equal(lockStatus(root).info?.nonce, replacement.nonce);
+
+    first.release(); // stale identity: must not delete the replacement either
+    assert.equal(lockStatus(root).info?.nonce, replacement.nonce);
+  });
+
+  test('lock_break_reports_lock_changed_since_inspection', () => {
+    const root = tempRoot();
+    const first = AgentLock.acquire(root);
+
+    const parked = `${lockPath(root)}.parked`;
+    renameSync(lockPath(root), parked);
+    writeFileSync(
+      lockPath(root),
+      `${JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        host: 'other',
+        nonce: '0000000000000000',
+        acquiredAt: new Date().toISOString(),
+      })}\n`,
+      'utf8',
+    );
+
+    assert.throws(
+      () =>
+        breakLock(root, { force: true, reason: 'cleanup', expectedNonce: first.info.nonce }),
+      (error: Error) => {
+        assert.equal(error.name, 'LockError');
+        assert.match(error.message, /changed since it was inspected/);
+        return true;
+      },
+    );
+    first.release();
+  });
+
+  test('cli_policy_set_is_blocked_by_existing_root_lock', (t) => {
+    const root = tempRoot();
+    const lock = AgentLock.acquire(root);
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    try {
+      const blocked = spawnSync(
+        process.execPath,
+        [cli, 'policy', '--root', root, '--set', 'allowCloudContext=true'],
+        { encoding: 'utf8', env: { ...process.env, AGENT_MEMORY_ROOT: root } },
+      );
+      if (blocked.error) return t.skip(`cannot spawn node here: ${blocked.error.message}`);
+      assert.equal(blocked.status, 1);
+      assert.match(String(blocked.stderr), /LOCKED/);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('cli_policy_query_uses_root_lock', (t) => {
+    const root = tempRoot();
+    const lock = AgentLock.acquire(root);
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    try {
+      const blocked = spawnSync(process.execPath, [cli, 'policy', '--root', root], {
+        encoding: 'utf8',
+        env: { ...process.env, AGENT_MEMORY_ROOT: root },
+      });
+      if (blocked.error) return t.skip(`cannot spawn node here: ${blocked.error.message}`);
+      assert.equal(blocked.status, 1);
+      assert.match(String(blocked.stderr), /LOCKED/);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('cli_lock_break_warns_when_holder_alive', (t) => {
+    const root = tempRoot();
+    AgentLock.acquire(root);
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'lock', 'break', '--root', root, '--force', '--reason', 'operator confirmed'],
+      { encoding: 'utf8', env: { ...process.env, AGENT_MEMORY_ROOT: root } },
+    );
+    if (result.error) return t.skip(`cannot spawn node here: ${result.error.message}`);
+
+    assert.equal(result.status, 0, String(result.stderr));
+    assert.match(String(result.stdout), /reason: operator confirmed/);
+    assert.match(String(result.stderr), /appears to be alive/);
+  });
+
   test('cli_lock_break_requires_force_and_reason', (t) => {
     const root = tempRoot();
     AgentLock.acquire(root);

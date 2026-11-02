@@ -23,7 +23,7 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
 
 /** Commands that never take the single-writer lock. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'policy']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack']);
 
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
@@ -269,13 +269,28 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'break') {
+        const reason = optional(args, 'reason') ?? '';
         const status = breakLock(optional(args, 'root'), {
           force: args['force'] === true,
-          reason: optional(args, 'reason'),
+          reason,
+          ...(optional(args, 'expect-nonce') === undefined
+            ? {}
+            : { expectedNonce: optional(args, 'expect-nonce') }),
         });
+        if (!status.held) {
+          console.log('no lock file');
+          return 0;
+        }
         console.log(
-          status.held ? `broke lock held by pid ${status.info?.pid ?? 'unknown'}` : 'no lock file',
+          `broke lock held by pid ${status.info?.pid ?? 'unknown'} ` +
+            `(reason: ${reason.trim()}; not a persistent audit record)`,
         );
+        if (status.pidAlive === true) {
+          console.error(
+            `[LOCK] warning: pid ${status.info?.pid} still appears to be alive; ` +
+              'breaking its lock may allow concurrent writes',
+          );
+        }
         return 0;
       }
       throw new ValidationError('lock expects "status" or "break"');
@@ -303,7 +318,18 @@ function main(argv: readonly string[]): number {
       return command === '' || command === 'help' ? 0 : 2;
     }
   } finally {
-    lock?.release();
+    if (lock !== null) {
+      const released = lock.release();
+      if (!released) {
+        // The lock file changed under us: report it, never try to delete the
+        // replacement — that would be exactly the race the identity check exists
+        // to prevent.
+        console.error(
+          '[LOCK] warning: the lock file changed before release; ownership was not confirmed ' +
+            'and no file was removed',
+        );
+      }
+    }
   }
 }
 

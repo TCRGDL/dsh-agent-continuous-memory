@@ -85,26 +85,47 @@ function parseInfo(text: string): LockInfo | null {
   return candidate as LockInfo;
 }
 
-/** Current lock state, without changing anything. */
-export function lockStatus(root?: string): LockStatus {
-  const resolved = resolveMemoryRoot(root);
-  const path = lockPath(resolved);
+interface Inspection {
+  status: LockStatus;
+  /** Identity captured *before* the content was read; used for safe removal. */
+  identity: FileIdentity | null;
+}
+
+/**
+ * Read the lock once, keeping the identity that belongs to the content we saw.
+ *
+ * The identity is taken first: if the file is replaced between `lstat` and
+ * `readFileVerified`, the content may be the new lock's but the identity is the
+ * old one, so a later removal by identity cannot delete the new lock.
+ */
+function inspect(root: string): Inspection {
+  const path = lockPath(root);
   const identity = fileIdentity(path);
-  if (identity === null) return { held: false, path };
+  if (identity === null) return { status: { held: false, path }, identity: null };
 
   let text: string;
   try {
     text = readFileVerified(path, 'lock file').toString('utf8');
   } catch (error) {
-    if (error instanceof UntrustedFileError) return { held: true, path, problem: error.message };
+    if (error instanceof UntrustedFileError) {
+      return { status: { held: true, path, problem: error.message }, identity };
+    }
     throw error;
   }
 
   const info = parseInfo(text);
   if (!info) {
-    return { held: true, path, problem: 'lock file is empty or not a valid lock record' };
+    return {
+      status: { held: true, path, problem: 'lock file is empty or not a valid lock record' },
+      identity,
+    };
   }
-  return { held: true, path, info, pidAlive: isAlive(info.pid) };
+  return { status: { held: true, path, info, pidAlive: isAlive(info.pid) }, identity };
+}
+
+/** Current lock state, without changing anything. */
+export function lockStatus(root?: string): LockStatus {
+  return inspect(resolveMemoryRoot(root)).status;
 }
 
 export class AgentLock {
@@ -183,10 +204,14 @@ export class AgentLock {
  * Explicit, human-driven lock recovery. Requires `force` **and** a reason:
  * an unreasoned break is indistinguishable from a bug that silently deletes
  * someone else's lock.
+ *
+ * `expectedNonce` is the nonce the operator saw in `lock status`. When given,
+ * the break only applies to that exact lock: if the holder changed in between,
+ * the current lock is left alone and `LockError` reports the change.
  */
 export function breakLock(
   root: string | undefined,
-  options: { force?: boolean; reason?: string },
+  options: { force?: boolean; reason?: string; expectedNonce?: string },
 ): LockStatus {
   if (options.force !== true) {
     throw new ValidationError('breaking a lock requires --force');
@@ -196,8 +221,28 @@ export function breakLock(
     throw new ValidationError('breaking a lock requires --reason "<why>"');
   }
 
-  const status = lockStatus(root);
+  const { status, identity } = inspect(resolveMemoryRoot(root));
   if (!status.held) return status;
-  removeIfSameFile(status.path, fileIdentity(status.path));
+
+  if (options.expectedNonce !== undefined) {
+    const current = status.info?.nonce;
+    if (current !== options.expectedNonce) {
+      throw new LockError(
+        'lock changed since it was inspected; the current lock was left untouched',
+        [
+          `expected nonce: ${options.expectedNonce}`,
+          `current nonce:  ${current ?? '(unreadable lock file)'}`,
+          're-run "lock status" and decide again; a new holder may have acquired it',
+        ],
+      );
+    }
+  }
+
+  if (!removeIfSameFile(status.path, identity)) {
+    throw new LockError('lock changed since it was inspected; the current lock was left untouched', [
+      `lock file: ${status.path}`,
+      're-run "lock status" and decide again; a new holder may have acquired it',
+    ]);
+  }
   return status;
 }
