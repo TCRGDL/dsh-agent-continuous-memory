@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { AgentLock, breakLock, lockStatus } from '../src/core/lock.ts';
+import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 
 const dirs: string[] = [];
 
@@ -256,6 +257,55 @@ describe('single-writer lock', () => {
     assert.equal(result.status, 0, String(result.stderr));
     assert.match(String(result.stdout), /reason: operator confirmed/);
     assert.match(String(result.stderr), /appears to be alive/);
+  });
+
+  test('lock_acquire_fails_closed_when_identity_cannot_be_verified', () => {
+    const root = tempRoot();
+    const ops = createFaultFsOps(nodeFsOps, [
+      { op: 'fstat', at: 1, error: Object.assign(new Error('injected fstat failure'), { code: 'EIO' }) },
+    ]);
+
+    assert.throws(
+      () => AgentLock.acquire(root, { fsOps: ops }),
+      (error: Error) => {
+        assert.equal(error.name, 'LockError');
+        assert.match(error.message, /identity could not be verified/);
+        return true;
+      },
+    );
+
+    assert.equal(existsSync(lockPath(root)), true, 'the created file is kept for diagnosis');
+    rmSync(lockPath(root));
+    const recovered = AgentLock.acquire(root);
+    assert.equal(recovered.release(), true);
+  });
+
+  test('cli_lock_status_accepts_documented_flag_first_order', (t) => {
+    const root = tempRoot();
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    const result = spawnSync(process.execPath, [cli, 'lock', '--root', root, 'status'], {
+      encoding: 'utf8',
+      env: { ...process.env, AGENT_MEMORY_ROOT: root },
+    });
+    if (result.error) return t.skip(`cannot spawn node here: ${result.error.message}`);
+
+    assert.equal(result.status, 0, String(result.stderr));
+    assert.match(String(result.stdout), /"held"/);
+  });
+
+  test('cli_lock_break_accepts_documented_flag_first_order', (t) => {
+    const root = tempRoot();
+    AgentLock.acquire(root);
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    const result = spawnSync(
+      process.execPath,
+      [cli, 'lock', '--root', root, 'break', '--force', '--reason', 'documented order'],
+      { encoding: 'utf8', env: { ...process.env, AGENT_MEMORY_ROOT: root } },
+    );
+    if (result.error) return t.skip(`cannot spawn node here: ${result.error.message}`);
+
+    assert.equal(result.status, 0, String(result.stderr));
+    assert.equal(existsSync(lockPath(root)), false);
   });
 
   test('cli_lock_break_requires_force_and_reason', (t) => {

@@ -28,13 +28,21 @@ const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack']);
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
   const args: Args = {};
-  // `lock status` / `lock break` are the only positional subcommands.
-  if (command === 'lock' && rest[0] !== undefined && !rest[0].startsWith('--')) {
-    args['action'] = rest.shift();
-  }
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
-    if (!token.startsWith('--')) throw new ValidationError(`unexpected argument: ${token}`);
+    if (!token.startsWith('--')) {
+      // `lock status` and `lock break` are the only positional subcommands, and
+      // the usage text puts flags first — so accept the action anywhere.
+      if (
+        command === 'lock' &&
+        args['action'] === undefined &&
+        (token === 'status' || token === 'break')
+      ) {
+        args['action'] = token;
+        continue;
+      }
+      throw new ValidationError(`unexpected argument: ${token}`);
+    }
     const name = token.slice(2);
     if (BOOLEAN_FLAGS.has(name)) {
       args[name] = true;

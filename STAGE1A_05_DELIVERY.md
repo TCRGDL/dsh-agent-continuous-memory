@@ -45,21 +45,26 @@ breakLock(root, { force, reason }): LockStatus
 
 `pidAlive` 仅用于提示，不驱动任何自动行为。
 
-## 四、测试（新增 14 条，合计 183）
+## 四、测试（新增 17 条，合计 186）
 
-`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`。
+`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`、`lock_acquire_fails_closed_when_identity_cannot_be_verified`、`cli_lock_status_accepts_documented_flag_first_order`、`cli_lock_break_accepts_documented_flag_first_order`。
 
-既有 169 条在 CLI 接入锁后全部保持通过；补 5 条回归/CLI 测试后总计 183 条。
+既有 169 条在 CLI 接入锁后全部保持通过；本轮补 8 条回归/CLI/故障注入测试后总计 186 条。
 
 ### 实测（Windows 11 / Node 24.21.0，同一轮）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 183 / pass 180 / fail 0 / skipped 3
+pnpm test                        tests 186 / pass 183 / fail 0 / skipped 3
 ```
 
-> 早前的 178/175 是锁回归修正前的结果，仅作历史保留。
+> 早前的 178/175 与 183/180 是锁回归与参数解析修正前的结果，仅作历史保留。
+
+### 复审修正（v0.1）
+
+- **P1 参数顺序**：`status` / `break` 现在可以出现在 flags 之后，与 usage 一致；`lock --root <dir> status` 与 `lock status --root <dir>` 等价。新增两条按文档顺序调用的 CLI 测试。
+- **P2 身份获取失败**：`AgentLock.acquire()` 在 `writeExclusive` 返回 `null` 身份时抛 `LockError`，**不返回句柄、不执行业务命令、不删除文件**，并在消息中说明"文件可能已创建，需人工确认后清理"。新增故障注入测试 `lock_acquire_fails_closed_when_identity_cannot_be_verified`（`fstat` 首次调用失败），确认文件保留且后续仍可人工处理。
 
 ## 五、已知限制
 

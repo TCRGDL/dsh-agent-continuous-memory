@@ -17,6 +17,8 @@ import { join } from 'node:path';
 import { LockError, UntrustedFileError, ValidationError } from './errors.ts';
 import { fileIdentity, readFileVerified, removeIfSameFile, writeExclusive } from './fs-safe.ts';
 import type { FileIdentity } from './fs-safe.ts';
+import { nodeFsOps } from './fsops.ts';
+import type { FsOps } from './fsops.ts';
 import { DIR_MODE } from './fs-safe.ts';
 import { resolveMemoryRoot } from './paths.ts';
 
@@ -47,6 +49,8 @@ export interface AcquireOptions {
   /** How many times to re-check a lock file that is empty or unreadable. */
   attempts?: number;
   delayMs?: number;
+  /** Filesystem seam; tests inject an fstat failure to exercise fail-closed. */
+  fsOps?: FsOps;
 }
 
 function lockPath(root: string): string {
@@ -98,14 +102,14 @@ interface Inspection {
  * `readFileVerified`, the content may be the new lock's but the identity is the
  * old one, so a later removal by identity cannot delete the new lock.
  */
-function inspect(root: string): Inspection {
+function inspect(root: string, ops: FsOps = nodeFsOps): Inspection {
   const path = lockPath(root);
-  const identity = fileIdentity(path);
+  const identity = fileIdentity(path, ops);
   if (identity === null) return { status: { held: false, path }, identity: null };
 
   let text: string;
   try {
-    text = readFileVerified(path, 'lock file').toString('utf8');
+    text = readFileVerified(path, 'lock file', ops).toString('utf8');
   } catch (error) {
     if (error instanceof UntrustedFileError) {
       return { status: { held: true, path, problem: error.message }, identity };
@@ -124,8 +128,8 @@ function inspect(root: string): Inspection {
 }
 
 /** Current lock state, without changing anything. */
-export function lockStatus(root?: string): LockStatus {
-  return inspect(resolveMemoryRoot(root)).status;
+export function lockStatus(root?: string, ops: FsOps = nodeFsOps): LockStatus {
+  return inspect(resolveMemoryRoot(root), ops).status;
 }
 
 export class AgentLock {
@@ -133,13 +137,21 @@ export class AgentLock {
   readonly path: string;
   readonly info: LockInfo;
   private readonly identity: FileIdentity | null;
+  private readonly ops: FsOps;
   private released = false;
 
-  private constructor(root: string, path: string, info: LockInfo, identity: FileIdentity | null) {
+  private constructor(
+    root: string,
+    path: string,
+    info: LockInfo,
+    identity: FileIdentity | null,
+    ops: FsOps,
+  ) {
     this.root = root;
     this.path = path;
     this.info = info;
     this.identity = identity;
+    this.ops = ops;
   }
 
   static acquire(root?: string, options: AcquireOptions = {}): AgentLock {
@@ -148,6 +160,7 @@ export class AgentLock {
     const path = lockPath(resolved);
     const attempts = options.attempts ?? 5;
     const delayMs = options.delayMs ?? 20;
+    const ops = options.fsOps ?? nodeFsOps;
 
     const info: LockInfo = {
       version: 1,
@@ -161,12 +174,24 @@ export class AgentLock {
 
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
-        const identity = writeExclusive(path, text);
-        return new AgentLock(resolved, path, info, identity);
+        const identity = writeExclusive(path, text, ops);
+        if (identity === null) {
+          // The file may exist now, but we cannot prove we own it. Returning a
+          // handle whose release() is guaranteed to fail would let a command run
+          // under a lock nobody can confirm; fail closed and keep the file.
+          throw new LockError(
+            'the lock file was created but its identity could not be verified; refusing to continue',
+            [
+              `lock file: ${path}`,
+              'inspect it and remove it manually only after confirming no other writer is active',
+            ],
+          );
+        }
+        return new AgentLock(resolved, path, info, identity, ops);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 
-        const status = lockStatus(resolved);
+        const status = lockStatus(resolved, ops);
         if (status.info) {
           throw new LockError(
             `memory root is locked by pid ${status.info.pid} on ${status.info.host} ` +
@@ -196,7 +221,7 @@ export class AgentLock {
   release(): boolean {
     if (this.released) return false;
     this.released = true;
-    return removeIfSameFile(this.path, this.identity);
+    return removeIfSameFile(this.path, this.identity, this.ops);
   }
 }
 

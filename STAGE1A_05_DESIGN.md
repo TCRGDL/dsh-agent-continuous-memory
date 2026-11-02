@@ -28,13 +28,15 @@
 2. 成功 → 返回 `AgentLock` 句柄（含身份 `dev+ino`，用于安全释放）。
 3. 已存在且内容可解析 → 抛 `LockError`（code `LOCKED`），消息包含 pid/host/时间/命令。
 4. 已存在但**为空或不可解析** → 限次重试（默认 5 次 × 20ms）后抛 `LockError`，**绝不自动删除**。
-5. 任何其他文件系统错误 → 原样抛出。
+5. 锁文件已创建但 **fstat 无法取得可验证身份** → 抛 `LockError`，不返回句柄、不执行业务命令；文件保留供人工诊断，**不冒险删除**。
+6. 任何其他文件系统错误 → 原样抛出。
 
 ## 4. 释放与破锁
 
 - `lock.release()`：仅当锁文件仍是自己创建的那个文件（`dev+ino` 相同）时删除；返回是否删除。
-- `breakLock(root, { force, reason })`：
+- `breakLock(root, { force, reason, expectedNonce? })`：
   - 必须 `force === true` **且** `reason` 非空，否则 `ValidationError`；
+  - 状态读取与内容验证使用同一份身份快照；`expectedNonce` 不符时报 `LockError` 并保留当前锁；
   - 返回破锁前的状态；文件不存在时返回 `held: false`。
 - **不存在按年龄/心跳自动过期**：锁残留只能由人显式破。
 
@@ -44,6 +46,8 @@
 lock --root <dir> status
 lock --root <dir> break --force --reason "<why>" [--expect-nonce <nonce>]
 ```
+
+`status` / `break` 也接受出现在 flags 之后（与 usage 一致）；两种顺序等价，例如 `lock status --root <dir>` 同样可用。
 
 - `lock status` 输出 JSON：`{held, path, info?, pidAlive?, problem?}`；
 - `pidAlive` 只是提示（`process.kill(pid, 0)`），**不影响任何自动行为**；`break` 时若为真，CLI 输出"该 PID 似乎仍存活"的警告；
@@ -60,9 +64,9 @@ lock --root <dir> break --force --reason "<why>" [--expect-nonce <nonce>]
 - 人为确认后 `lock break --force --reason` 清除；`--reason` 只表达意图并回显，不构成持久审计记录；
 - 破锁与释放都通过身份校验，避免误删别人刚拿到的锁；`breakLock` 先取身份快照再读内容，身份不匹配即保留当前锁并报错。
 
-## 7. 测试（14 条）
+## 7. 测试（17 条）
 
-`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`。
+`lock_records_pid_and_nonce`、`second_writer_rejected`、`empty_lock_file_is_not_auto_deleted`、`stale_lock_is_not_removed_by_age`、`lock_status_reports_holder`、`release_does_not_remove_a_replaced_lock`、`lock_break_requires_confirmation`、`cli_second_instance_is_rejected`、`cli_lock_break_requires_force_and_reason`、`lock_break_does_not_remove_replacement_lock`、`lock_break_reports_lock_changed_since_inspection`、`cli_policy_set_is_blocked_by_existing_root_lock`、`cli_policy_query_uses_root_lock`、`cli_lock_break_warns_when_holder_alive`、`lock_acquire_fails_closed_when_identity_cannot_be_verified`、`cli_lock_status_accepts_documented_flag_first_order`、`cli_lock_break_accepts_documented_flag_first_order`。
 
 ## 8. 保证范围（必须如实表述）
 
