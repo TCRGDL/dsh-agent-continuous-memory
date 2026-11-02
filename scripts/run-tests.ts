@@ -23,3 +23,4 @@ import '../tests/v1-format.test.ts';
 import '../tests/archive.test.ts';
 import '../tests/fsops.test.ts';
 import '../tests/lock.test.ts';
+import '../tests/backup-archive.test.ts';
