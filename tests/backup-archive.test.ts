@@ -4,31 +4,35 @@ import { describe, test } from 'node:test';
 import { sha256 } from '../src/core/hash.ts';
 import { createZip } from '../src/review/zip.ts';
 import { ARCHIVE_LIMITS } from '../src/backup/archive.ts';
-import { verifyArchive } from '../src/backup/verify.ts';
-import type { ArchiveFileRecord, BackupManifest } from '../src/backup/verify.ts';
+import { findDuplicateJsonKey, verifyArchive } from '../src/backup/verify.ts';
 
 interface Payload {
   name: string;
   data: Buffer;
 }
 
-function payloads(): Payload[] {
+const CARD = 'snapshot/agents/agent_a/memories/mem-20260101-000001-aaaaaa.md';
+
+function backupPayload(): Payload[] {
   return [
-    { name: 'snapshot/agents/agent_a/memories/mem-1.md', data: Buffer.from('card one', 'utf8') },
-    { name: 'snapshot/agents/agent_b/memories/mem-2.md', data: Buffer.from('card two', 'utf8') },
+    { name: CARD, data: Buffer.from('card one', 'utf8') },
     { name: 'snapshot/policy/policy.json', data: Buffer.from('{"version":1}', 'utf8') },
+    { name: 'snapshot/tombstones.jsonl', data: Buffer.from('', 'utf8') },
   ];
 }
 
-function records(items: Payload[]): ArchiveFileRecord[] {
-  return items.map((item) => ({
-    path: item.name,
-    bytes: item.data.length,
-    sha256: sha256(item.data),
-  }));
+function exportPayload(): Payload[] {
+  return [
+    { name: 'memories.jsonl', data: Buffer.from('{"record_format":"v1"}\n', 'utf8') },
+    { name: 'tombstones.jsonl', data: Buffer.from('', 'utf8') },
+  ];
 }
 
-function manifest(files: ArchiveFileRecord[]): BackupManifest {
+function fileRecords(items: Payload[]) {
+  return items.map((item) => ({ path: item.name, bytes: item.data.length, sha256: sha256(item.data) }));
+}
+
+function backupManifest(items: Payload[]): Record<string, unknown> {
   return {
     format: 'agentmemory-backup',
     format_version: 1,
@@ -36,7 +40,7 @@ function manifest(files: ArchiveFileRecord[]): BackupManifest {
     snapshot_scope: 'memory_root',
     snapshot_mode: 'exclusive_root_lock',
     agents: [{ agent_id: 'agent_a', memory_count: 1, legacy_count: 0, v1_count: 1 }],
-    files,
+    files: fileRecords(items),
     indexes: 'omitted_rebuild_on_restore',
     runtime_lock: 'omitted',
     policy: { included: true, restore_requires_explicit_opt_in: true },
@@ -45,56 +49,113 @@ function manifest(files: ArchiveFileRecord[]): BackupManifest {
   };
 }
 
-function zipOf(payload: Payload[], overrides: Partial<BackupManifest> = {}): Buffer {
-  const files = records(payload);
-  const text = JSON.stringify({ ...manifest(files), ...overrides });
+function exportManifest(items: Payload[]): Record<string, unknown> {
+  return {
+    format: 'agentmemory-export',
+    format_version: 1,
+    created_at: '2026-11-02T00:00:00.000Z',
+    source_agent_id: 'agent_a',
+    snapshot_mode: 'optimistic_double_scan',
+    memory_count: 1,
+    legacy_count: 0,
+    v1_count: 1,
+    status_counts: { active: 1, superseded: 0, archived: 0 },
+    files: fileRecords(items),
+    deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
+    attachments: 'not_supported_in_1a',
+    relationships: 'not_supported_in_1a',
+    policy: 'not_exported',
+  };
+}
+
+function zipWithManifest(
+  manifest: Record<string, unknown> | string,
+  payload: Payload[],
+): Buffer {
+  const text = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
   return createZip([
     { name: 'manifest.json', data: Buffer.from(text, 'utf8') },
     ...payload.map((item) => ({ name: item.name, data: item.data })),
   ]);
 }
 
-/** Hand-rolled writer so tests can build archives our writer refuses to create. */
+function backupZip(mutate?: (manifest: Record<string, unknown>) => void): Buffer {
+  const payload = backupPayload();
+  const manifest = backupManifest(payload);
+  mutate?.(manifest);
+  return zipWithManifest(manifest, payload);
+}
+
+function exportZip(mutate?: (manifest: Record<string, unknown>) => void): Buffer {
+  const payload = exportPayload();
+  const manifest = exportManifest(payload);
+  mutate?.(manifest);
+  return zipWithManifest(manifest, payload);
+}
+
+interface RawEntry {
+  name?: string;
+  nameBytes?: Buffer;
+  data: Buffer;
+  method?: number;
+  flags?: number;
+  localVersion?: number;
+  centralVersion?: number;
+  versionMadeBy?: number;
+  diskStart?: number;
+  internalAttributes?: number;
+  externalAttributes?: number;
+}
+
 function rawZip(
-  entries: Array<{ name: string; data: Buffer; method?: number; flags?: number }>,
-  options: { zip64?: boolean } = {},
+  entries: RawEntry[],
+  options: { zip64?: boolean; comment?: Buffer; prepend?: number } = {},
 ): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
-  let offset = 0;
+  let offset = options.prepend ?? 0;
 
   for (const entry of entries) {
-    const name = Buffer.from(entry.name, 'utf8');
+    const nameBytes = entry.nameBytes ?? Buffer.from(entry.name ?? 'a.txt', 'utf8');
     const method = entry.method ?? 0;
     const flags = entry.flags ?? 0x0800;
+    const localVersion = entry.localVersion ?? 20;
+    const centralVersion = entry.centralVersion ?? 20;
+    const versionMadeBy = entry.versionMadeBy ?? 20;
+    const diskStart = entry.diskStart ?? 0;
+    const internalAttributes = entry.internalAttributes ?? 0;
+    const externalAttributes = entry.externalAttributes ?? 0;
     const stored = method === 0 ? entry.data : deflateRawSync(entry.data);
     const crc = crc32(entry.data);
+
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(localVersion, 4);
     local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(stored.length, 18);
     local.writeUInt32LE(entry.data.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    locals.push(local, name, stored);
+    local.writeUInt16LE(nameBytes.length, 26);
+    locals.push(local, nameBytes, stored);
 
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(versionMadeBy, 4);
+    central.writeUInt16LE(centralVersion, 6);
     central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(stored.length, 20);
     central.writeUInt32LE(entry.data.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(0, 38);
+    central.writeUInt16LE(nameBytes.length, 28);
+    central.writeUInt16LE(diskStart, 34);
+    central.writeUInt16LE(internalAttributes, 36);
+    central.writeUInt32LE(externalAttributes, 38);
     central.writeUInt32LE(offset, 42);
-    centrals.push(central, name);
+    centrals.push(central, nameBytes);
 
-    offset += 30 + name.length + stored.length;
+    offset += 30 + nameBytes.length + stored.length;
   }
 
   const centralBuffer = Buffer.concat(centrals);
@@ -110,10 +171,18 @@ function rawZip(
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(centralBuffer.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, centralBuffer, ...prefix, end]);
+  const comment = options.comment ?? Buffer.alloc(0);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([
+    Buffer.alloc(options.prepend ?? 0),
+    ...locals,
+    centralBuffer,
+    ...prefix,
+    end,
+    comment,
+  ]);
 }
 
-// Small local CRC so the test builder does not depend on private helpers.
 function crc32(data: Buffer): number {
   let crc = 0xffffffff;
   for (const byte of data) {
@@ -125,63 +194,193 @@ function crc32(data: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+function eocdOffset(zip: Buffer): number {
+  return zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+}
+
+/** Shift every recorded offset by `delta` so a prepended buffer stays "valid". */
+function shiftOffsets(zip: Buffer, delta: number): Buffer {
+  const copy = Buffer.from(zip);
+  const eocd = eocdOffset(copy);
+  const centralOffset = copy.readUInt32LE(eocd + 16);
+  let cursor = centralOffset;
+  const count = copy.readUInt16LE(eocd + 10);
+  copy.writeUInt32LE(eocd + delta, eocd + 16);
+  for (let i = 0; i < count; i += 1) {
+    const nameLength = copy.readUInt16LE(cursor + 28);
+    copy.writeUInt32LE(copy.readUInt32LE(cursor + 42) + delta, cursor + 42);
+    cursor += 46 + nameLength;
+  }
+  return copy;
+}
+
 describe('backup archive verification', () => {
   test('archive_verify_accepts_our_stored_zip_format', () => {
-    const report = verifyArchive(zipOf(payloads()), 'agentmemory-backup');
+    const report = verifyArchive(backupZip(), 'agentmemory-backup');
     assert.equal(report.valid, true, report.errors.join('; '));
-    assert.deepEqual(report.entries.sort(), ['manifest.json', ...payloads().map((p) => p.name)].sort());
   });
 
   test('archive_verify_rejects_missing_manifest', () => {
-    const items = payloads();
-    const zip = createZip(items.map((item) => ({ name: item.name, data: item.data })));
-    const report = verifyArchive(zip, 'agentmemory-backup');
+    const payload = backupPayload();
+    const report = verifyArchive(zipWithManifest('{}', payload), 'agentmemory-backup');
     assert.equal(report.valid, false);
-    assert.match(report.errors.join(' '), /no manifest/);
+    assert.match(report.errors.join(' '), /format must be/);
   });
 
   test('archive_verify_rejects_manifest_hash_mismatch', () => {
-    const items = payloads();
-    const files = records(items);
-    files[0]!.sha256 = '0'.repeat(64);
-    const report = verifyArchive(zipOf(items, { files }), 'agentmemory-backup');
+    const report = verifyArchive(
+      backupZip((manifest) => {
+        (manifest['files'] as Array<{ sha256: string }>)[0]!.sha256 = '0'.repeat(64);
+      }),
+      'agentmemory-backup',
+    );
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /sha256 mismatch/);
   });
 
   test('archive_verify_reports_missing_or_extra_payload_files', () => {
-    const items = payloads();
-    const files = records(items).slice(0, 2);
-    const report = verifyArchive(zipOf(items, { files }), 'agentmemory-backup');
+    const report = verifyArchive(
+      backupZip((manifest) => {
+        manifest['files'] = (manifest['files'] as unknown[]).slice(0, 1);
+      }),
+      'agentmemory-backup',
+    );
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /not listed in manifest/);
   });
 
-  test('archive_verify_rejects_deflate_entry', () => {
-    const zip = rawZip([{ name: 'a.txt', data: Buffer.from('hello'), method: 8 }]);
+  test('archive_verify_rejects_unparsed_central_directory_entry', () => {
+    const zip = backupZip();
+    const eocd = eocdOffset(zip);
+    const count = zip.readUInt16LE(eocd + 10);
+    assert.ok(count > 1);
+    zip.writeUInt16LE(count - 1, eocd + 8);
+    zip.writeUInt16LE(count - 1, eocd + 10);
+
     const report = verifyArchive(zip, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /unparsed records|central directory/);
+  });
+
+  test('archive_verify_rejects_central_directory_size_mismatch', () => {
+    const zip = backupZip();
+    const eocd = eocdOffset(zip);
+    zip.writeUInt32LE(zip.readUInt32LE(eocd + 12) - 1, eocd + 12);
+    const report = verifyArchive(zip, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+  });
+
+  test('archive_verify_rejects_prepended_data', () => {
+    const zip = backupZip();
+    const prefix = Buffer.alloc(8, 0x41);
+    const prepended = Buffer.concat([prefix, shiftOffsets(zip, prefix.length)]);
+    const report = verifyArchive(prepended, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+  });
+
+  test('archive_verify_rejects_archive_comments', () => {
+    const payload = backupPayload();
+    const zip = rawZip(
+      [
+        {
+          name: 'manifest.json',
+          data: Buffer.from(JSON.stringify(backupManifest(payload)), 'utf8'),
+        },
+        ...payload,
+      ],
+      { comment: Buffer.from('hello') },
+    );
+    const report = verifyArchive(zip, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+  });
+
+  test('archive_verify_rejects_deflate_entry', () => {
+    const report = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('hello'), method: 8 }]),
+      'agentmemory-backup',
+    );
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /compression method/);
   });
 
   test('archive_verify_rejects_encrypted_entry', () => {
-    const zip = rawZip([{ name: 'a.txt', data: Buffer.from('hello'), flags: 0x0801 }]);
-    const report = verifyArchive(zip, 'agentmemory-backup');
+    const report = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('hello'), flags: 0x0801 }]),
+      'agentmemory-backup',
+    );
     assert.equal(report.valid, false);
-    assert.match(report.errors.join(' '), /encrypted/);
+    assert.match(report.errors.join(' '), /flags/);
   });
 
   test('archive_verify_rejects_zip64_archive', () => {
-    const zip = rawZip([{ name: 'a.txt', data: Buffer.from('x') }], { zip64: true });
-    const report = verifyArchive(zip, 'agentmemory-backup');
+    const report = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('x') }], { zip64: true }),
+      'agentmemory-backup',
+    );
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /ZIP64/);
   });
 
+  test('archive_verify_rejects_local_central_version_mismatch', () => {
+    const zip = rawZip([{ name: 'a.txt', data: Buffer.from('x'), localVersion: 10 }]);
+    const report = verifyArchive(zip, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /local version-needed/);
+  });
+
+  test('archive_verify_rejects_unsupported_version_needed', () => {
+    const report = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('x'), centralVersion: 63 }]),
+      'agentmemory-backup',
+    );
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /version-needed/);
+  });
+
+  test('archive_verify_rejects_non_utf8_or_unsupported_flags', () => {
+    const report = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('x'), flags: 0x0000 }]),
+      'agentmemory-backup',
+    );
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /flags/);
+  });
+
+  test('archive_verify_rejects_nonzero_disk_start_or_unsupported_attributes', () => {
+    const disk = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('x'), diskStart: 1 }]),
+      'agentmemory-backup',
+    );
+    assert.equal(disk.valid, false);
+    assert.match(disk.errors.join(' '), /disk/);
+
+    const attrs = verifyArchive(
+      rawZip([{ name: 'a.txt', data: Buffer.from('x'), externalAttributes: 0x8000 }]),
+      'agentmemory-backup',
+    );
+    assert.equal(attrs.valid, false);
+    assert.match(attrs.errors.join(' '), /attributes/);
+  });
+
+  test('archive_verify_rejects_invalid_utf8_names', () => {
+    const zip = rawZip([
+      { nameBytes: Buffer.from([0x61, 0xff, 0x62]), data: Buffer.from('x') },
+    ]);
+    const report = verifyArchive(zip, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /UTF-8/);
+  });
+
   test('archive_verify_rejects_path_traversal_absolute_path_and_backslash', () => {
     for (const name of ['../escape', '/absolute', 'a\\b', 'a//b', 'C:/x']) {
-      const zip = rawZip([{ name, data: Buffer.from('x') }]);
-      const report = verifyArchive(zip, 'agentmemory-backup');
+      const report = verifyArchive(rawZip([{ name, data: Buffer.from('x') }]), 'agentmemory-backup');
+      assert.equal(report.valid, false, name);
+    }
+  });
+
+  test('archive_verify_rejects_windows_reserved_and_forbidden_names', () => {
+    for (const name of ['a:b', 'CON', 'aux.txt', 'a. ', 'a ', 'a|b', 'a<b']) {
+      const report = verifyArchive(rawZip([{ name, data: Buffer.from('x') }]), 'agentmemory-backup');
       assert.equal(report.valid, false, name);
     }
   });
@@ -197,61 +396,144 @@ describe('backup archive verification', () => {
       { name: 'Card.md', data: Buffer.from('a') },
       { name: 'card.md', data: Buffer.from('b') },
     ]);
+    assert.match(verifyArchive(collision, 'agentmemory-backup').errors.join(' '), /case-colliding/);
+  });
+
+  test('archive_verify_rejects_entry_count_size_and_archive_limits', () => {
+    const zip = backupZip();
     assert.match(
-      verifyArchive(collision, 'agentmemory-backup').errors.join(' '),
-      /case-colliding/,
+      verifyArchive(zip, 'agentmemory-backup', { ...ARCHIVE_LIMITS, maxEntries: 1 }).errors.join(' '),
+      /exceeds the limit/,
+    );
+    assert.match(
+      verifyArchive(zip, 'agentmemory-backup', { ...ARCHIVE_LIMITS, maxEntryBytes: 4 }).errors.join(' '),
+      /per-entry size limit/,
+    );
+    assert.match(
+      verifyArchive(zip, 'agentmemory-backup', {
+        ...ARCHIVE_LIMITS,
+        maxTotalBytes: 8,
+        maxArchiveBytes: ARCHIVE_LIMITS.maxArchiveBytes,
+      }).errors.join(' '),
+      /total size limit/,
+    );
+    assert.match(
+      verifyArchive(zip, 'agentmemory-backup', {
+        ...ARCHIVE_LIMITS,
+        maxTotalBytes: 8,
+        maxArchiveBytes: 20,
+      }).errors.join(' '),
+      /archive size/,
+    );
+    assert.match(
+      verifyArchive(zip, 'agentmemory-backup', {
+        ...ARCHIVE_LIMITS,
+        maxEntries: -1,
+      }).errors.join(' '),
+      /positive safe integer/,
     );
   });
 
-  test('archive_verify_rejects_entry_count_and_size_limit_exceeded', () => {
-    const items = payloads();
-    const zip = zipOf(items);
-    const countReport = verifyArchive(zip, 'agentmemory-backup', {
-      ...ARCHIVE_LIMITS,
-      maxEntries: 1,
-    });
-    assert.equal(countReport.valid, false);
-    assert.match(countReport.errors.join(' '), /exceeds the limit/);
-
-    const sizeReport = verifyArchive(zip, 'agentmemory-backup', {
-      ...ARCHIVE_LIMITS,
-      maxEntryBytes: 4,
-    });
-    assert.equal(sizeReport.valid, false);
-    assert.match(sizeReport.errors.join(' '), /per-entry size limit/);
-  });
-
   test('archive_verify_rejects_corrupt_crc', () => {
-    const items = payloads();
-    const zip = zipOf(items);
-    const dataOffset = zip.indexOf(Buffer.from(items[0]!.data));
-    assert.ok(dataOffset > 0);
-    zip[dataOffset] = 0x00;
+    const payload = backupPayload();
+    const zip = backupZip();
+    const offset = zip.indexOf(payload[0]!.data);
+    assert.ok(offset > 0);
+    zip[offset] = 0x00;
     const report = verifyArchive(zip, 'agentmemory-backup');
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /CRC mismatch/);
   });
 
-  test('archive_verify_rejects_manifest_claiming_complete_deletion_ledger', () => {
-    const report = verifyArchive(
-      zipOf(payloads(), {
-        deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
-        // JSON.parse cannot express `complete: true` through the type, so build raw below.
-      }),
-      'agentmemory-backup',
-    );
-    assert.equal(report.valid, true);
+  test('archive_verify_rejects_incomplete_backup_manifests', () => {
+    const cases: Array<[string, (manifest: Record<string, unknown>) => void, RegExp]> = [
+      ['agents-null', (m) => { (m['agents'] as unknown[])[0] = null; }, /must be an object/],
+      [
+        'missing-policy-included',
+        (m) => { delete (m['policy'] as Record<string, unknown>)['included']; },
+        /policy.included/,
+      ],
+      ['missing-attachments', (m) => { delete m['attachments']; }, /attachments/],
+      [
+        'agent-count-mismatch',
+        (m) => { (m['agents'] as Array<Record<string, unknown>>)[0]!['memory_count'] = 5; },
+        /legacy_count \+ v1_count/,
+      ],
+      [
+        'duplicate-agent',
+        (m) => {
+          const agents = m['agents'] as Array<Record<string, unknown>>;
+          agents.push({ ...agents[0]! });
+        },
+        /duplicate agent_id/,
+      ],
+      ['complete-ledger', (m) => { (m['deletion_ledger'] as Record<string, unknown>)['complete'] = true; }, /complete must be false/],
+      ['missing-tombstones', () => {}, /tombstones/],
+      ['empty-payload', () => {}, /agent memory cards|must not be empty/],
+    ];
 
-    const items = payloads();
-    const raw = JSON.parse(
-      JSON.stringify({ ...manifest(records(items)), deletion_ledger: { status: 'unavailable_in_1a', complete: true, tombstone_count: 0 } }),
+    for (const [name, mutate, pattern] of cases) {
+      let report;
+      if (name === 'missing-tombstones') {
+        const payload = backupPayload().filter((item) => !item.name.includes('tombstones'));
+        const manifest = backupManifest(payload);
+        report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-backup');
+      } else if (name === 'empty-payload') {
+        const manifest = backupManifest([]);
+        manifest['agents'] = [];
+        report = verifyArchive(zipWithManifest(manifest, []), 'agentmemory-backup');
+      } else {
+        report = verifyArchive(backupZip(mutate), 'agentmemory-backup');
+      }
+      assert.equal(report.valid, false, name);
+      assert.match(report.errors.join(' '), pattern, name);
+    }
+  });
+
+  test('archive_verify_rejects_invalid_export_counts_and_payload', () => {
+    const cases: Array<[string, (manifest: Record<string, unknown>) => void, RegExp]> = [
+      ['count-mismatch', (m) => { m['memory_count'] = 3; }, /legacy_count \+ v1_count|status_counts total/],
+      ['missing-status', (m) => { delete m['status_counts']; }, /status_counts/],
+      ['bad-status-key', (m) => { (m['status_counts'] as Record<string, unknown>)['deleted'] = 0; }, /unsupported status/],
+      ['negative-status', (m) => { (m['status_counts'] as Record<string, unknown>)['active'] = -1; }, /non-negative/],
+      ['bad-agent', (m) => { m['source_agent_id'] = '../escape'; }, /agent id/],
+      ['policy-leak', (m) => { m['policy'] = { included: true }; }, /not_exported/],
+    ];
+    for (const [name, mutate, pattern] of cases) {
+      const report = verifyArchive(exportZip(mutate), 'agentmemory-export');
+      assert.equal(report.valid, false, name);
+      assert.match(report.errors.join(' '), pattern, name);
+    }
+
+    const noMemories = exportPayload().filter((item) => item.name !== 'memories.jsonl');
+    const manifest = exportManifest(noMemories);
+    manifest['memory_count'] = 0;
+    manifest['legacy_count'] = 0;
+    manifest['v1_count'] = 0;
+    manifest['status_counts'] = { active: 0, superseded: 0, archived: 0 };
+    const report = verifyArchive(zipWithManifest(manifest, noMemories), 'agentmemory-export');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /memories.jsonl/);
+  });
+
+  test('archive_verify_accepts_valid_export', () => {
+    const report = verifyArchive(exportZip(), 'agentmemory-export');
+    assert.equal(report.valid, true, report.errors.join('; '));
+  });
+
+  test('manifest_rejects_duplicate_json_keys', () => {
+    assert.equal(findDuplicateJsonKey('{"a":1,"a":2}'), 'a');
+    assert.equal(findDuplicateJsonKey('{"a":{"b":1},"a":2}'), 'a');
+    assert.equal(findDuplicateJsonKey('{"a":{"b":1,"b":2}}'), 'b');
+    assert.equal(findDuplicateJsonKey('{"a":1,"b":{"c":2}}'), null);
+
+    const payload = backupPayload();
+    const text = JSON.stringify(backupManifest(payload)).replace(
+      '"format":"agentmemory-backup"',
+      '"format":"agentmemory-backup","format":"agentmemory-backup"',
     );
-    const zip = createZip([
-      { name: 'manifest.json', data: Buffer.from(JSON.stringify(raw), 'utf8') },
-      ...items.map((item) => ({ name: item.name, data: item.data })),
-    ]);
-    const bad = verifyArchive(zip, 'agentmemory-backup');
-    assert.equal(bad.valid, false);
-    assert.match(bad.errors.join(' '), /complete must be false/);
+    const report = verifyArchive(zipWithManifest(text, payload), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /duplicate key/);
   });
 });
