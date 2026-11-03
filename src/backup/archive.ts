@@ -273,6 +273,9 @@ export function readStoredZip(
       fail('zip: local entry ranges have a gap, overlap or unexpected order');
     }
   }
+  if (ranges[ranges.length - 1]!.end !== centralOffset) {
+    fail('zip: unparsed bytes between the last local entry and the central directory');
+  }
 
   return { entries, totalBytes };
 }

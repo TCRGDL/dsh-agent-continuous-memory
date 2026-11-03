@@ -82,21 +82,13 @@ function canonicalRoot(root?: string): string {
   return ensureRootDir(resolved);
 }
 
-export function loadPolicy(root?: string): Policy {
-  const resolved = resolveMemoryRoot(root);
-  if (!existsSync(resolved)) return defaultPolicy();
-
-  const rootReal = realPath(resolved);
-  // The policy directory is checked component-by-component like the memory
-  // layout: a `policy` junction would otherwise let an external file decide
-  // whether this agent may send data out.
-  const dir = ensureSafeSubdir(rootReal, ['policy'], false);
-  if (!dir) return defaultPolicy();
-
-  const file = join(dir, 'policy.json');
-  if (!existsSync(file)) return defaultPolicy();
-
-  const raw: unknown = JSON.parse(readFileVerified(file, 'policy file').toString('utf8'));
+export function parsePolicyText(text: string): Policy {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ValidationError('policy file is not valid JSON');
+  }
   if (typeof raw !== 'object' || raw === null) {
     throw new ValidationError('policy file is not a JSON object');
   }
@@ -113,6 +105,23 @@ export function loadPolicy(root?: string): Policy {
   }
   if (typeof record.updatedAt === 'string') policy.updatedAt = record.updatedAt;
   return policy;
+}
+
+export function loadPolicy(root?: string): Policy {
+  const resolved = resolveMemoryRoot(root);
+  if (!existsSync(resolved)) return defaultPolicy();
+
+  const rootReal = realPath(resolved);
+  // The policy directory is checked component-by-component like the memory
+  // layout: a `policy` junction would otherwise let an external file decide
+  // whether this agent may send data out.
+  const dir = ensureSafeSubdir(rootReal, ['policy'], false);
+  if (!dir) return defaultPolicy();
+
+  const file = join(dir, 'policy.json');
+  if (!existsSync(file)) return defaultPolicy();
+
+  return parsePolicyText(readFileVerified(file, 'policy file').toString('utf8'));
 }
 
 export function savePolicy(root: string | undefined, policy: Policy): Policy {

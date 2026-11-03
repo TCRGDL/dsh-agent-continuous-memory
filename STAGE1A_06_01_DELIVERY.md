@@ -48,7 +48,7 @@
 
 ---
 
-## 三、测试（新增 25 条，合计 211）
+## 三、测试（新增 33 条，合计 219）
 
 `archive_verify_accepts_our_stored_zip_format`、`archive_verify_accepts_valid_export`、`archive_verify_rejects_missing_manifest`、`archive_verify_rejects_manifest_hash_mismatch`、`archive_verify_reports_missing_or_extra_payload_files`、`archive_verify_rejects_unparsed_central_directory_entry`、`archive_verify_rejects_central_directory_size_mismatch`、`archive_verify_rejects_prepended_data`、`archive_verify_rejects_archive_comments`、`archive_verify_rejects_deflate_entry`、`archive_verify_rejects_encrypted_entry`、`archive_verify_rejects_zip64_archive`、`archive_verify_rejects_local_central_version_mismatch`、`archive_verify_rejects_unsupported_version_needed`、`archive_verify_rejects_non_utf8_or_unsupported_flags`、`archive_verify_rejects_nonzero_disk_start_or_unsupported_attributes`、`archive_verify_rejects_invalid_utf8_names`、`archive_verify_rejects_path_traversal_absolute_path_and_backslash`、`archive_verify_rejects_windows_reserved_and_forbidden_names`、`archive_verify_rejects_duplicate_and_case_collision_paths`、`archive_verify_rejects_entry_count_size_and_archive_limits`、`archive_verify_rejects_corrupt_crc`、`archive_verify_rejects_incomplete_backup_manifests`、`archive_verify_rejects_invalid_export_counts_and_payload`、`manifest_rejects_duplicate_json_keys`。
 
@@ -59,7 +59,7 @@
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 211 / pass 208 / fail 0 / skipped 3
+pnpm test                        tests 219 / pass 216 / fail 0 / skipped 3
 ```
 
 ---
@@ -112,3 +112,53 @@ pnpm test        tests 211 / pass 208 / fail 0 / skipped 3
 1. ZIP 子集限制是否足够严（是否还应拒绝 local header 与 central 的版本字段不一致）。
 2. `verifyArchive` 对 manifest 的必填字段是否遗漏（尤其 `agents[]` 的逐项校验目前只要求数组）。
 3. 限额常量是否需要按真实记忆库规模调整。
+
+---
+
+## 七、复审 v0.2 修正（1a-6.1 最后一轮）
+
+### P1-1 尾部未解析数据
+
+local entry 排序并检查相邻连续后，新增最后一段 `end === centralOffset` 的检查：
+最后一个 local entry 与中央目录之间不允许 padding、隐藏字节或间隙。
+测试：`archive_verify_rejects_gap_before_central_directory`。
+
+### P1-2 Backup payload 精确 allowlist
+
+Backup 只接受五类路径：
+
+- `snapshot/tombstones.jsonl`
+- `snapshot/policy/policy.json`（仅当 `policy.included=true`，且必须通过 `parsePolicyText()`）
+- `snapshot/agents/<agent_id>/identity.md`
+- `snapshot/agents/<agent_id>/current.md`
+- `snapshot/agents/<agent_id>/memories/<memory_id>.md`
+
+`agent_id` 走 `assertAgentId()`、`memory_id` 走 `assertMemoryId()`；payload 中每个 Agent 必须在 `manifest.agents` 中声明；
+每个 Agent 的实际卡片数必须等于 `memory_count`；未知文件名/目录一律拒绝。
+测试：`backup_payload_allowlist_and_agent_correspondence`、`backup_count_must_match_payload_cards`、`backup_rejects_policy_included_mismatch`。
+
+### P1-3 1a tombstones 必须为空
+
+Backup 与 Export 的 tombstone 占位文件必须存在且为 0 字节；非空即拒绝。
+测试：`backup_verify_rejects_nonempty_tombstones`、`export_verify_rejects_nonempty_tombstones`。
+
+### 冻结契约（P2）
+
+- 允许零记忆 Agent（可只含 identity/current，不需要伪造卡片）；
+- 允许空根 Backup（`agents: []` + 空 tombstone）；
+- Backup `memory_count` 与 payload 卡片数一致（legacy/v1 分项与文件内容的交叉核对留给 6.2 创建器）；
+- `created_at` 必须是规范 UTC `YYYY-MM-DDTHH:mm:ss.sssZ`（正则 + 严格解析 + `toISOString()` 回等）；
+  测试：`manifest_created_at_requires_canonical_utc`（日期-only、缺时区、非 UTC offset、缺毫秒、非法日历日期全部拒绝）。
+
+### 文档归档
+
+- `docs/ARCHIVE_FORMAT_v1.md`：备份/导出格式契约（含零记忆 Agent、空根、空 tombstone 语义）；
+- `docs/adr/ADR-AGENT-IDENTITY-001.md`：Agent 身份连续性 ADR；
+- `docs/STAGE1A_06_PLAN_ADDENDUM.md`：1a-6 计划补充。
+
+### 修正后实测
+
+```
+pnpm typecheck   exit=0
+pnpm test        tests 219 / pass 216 / fail 0 / skipped 3
+```

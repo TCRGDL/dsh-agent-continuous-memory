@@ -7,7 +7,7 @@
  */
 
 import { sha256 } from '../core/hash.ts';
-import { assertAgentId } from '../core/access-policy.ts';
+import { assertAgentId, assertMemoryId, parsePolicyText } from '../core/access-policy.ts';
 import { ARCHIVE_LIMITS, readStoredZip } from './archive.ts';
 import type { ArchiveLimits, ArchiveReadResult } from './archive.ts';
 
@@ -76,8 +76,12 @@ export interface VerifyReport {
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
 const STATUSES = ['active', 'superseded', 'archived'] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function isCanonicalUtc(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    return false;
+  }
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === value;
 }
 
 function nonNegativeInt(value: unknown, label: string, errors: string[]): number | null {
@@ -86,6 +90,10 @@ function nonNegativeInt(value: unknown, label: string, errors: string[]): number
     return null;
   }
   return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function validAgentId(value: unknown, label: string, errors: string[]): string | null {
@@ -170,8 +178,8 @@ export function parseArchiveManifest(
 
   if (raw['format'] !== kind) errors.push(`manifest.format must be "${kind}"`);
   if (raw['format_version'] !== 1) errors.push('manifest.format_version must be 1');
-  if (typeof raw['created_at'] !== 'string' || Number.isNaN(Date.parse(raw['created_at']))) {
-    errors.push('manifest.created_at must be an ISO timestamp');
+  if (!isCanonicalUtc(raw['created_at'])) {
+    errors.push('manifest.created_at must be a canonical UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)');
   }
   isLedger(raw['deletion_ledger'], errors);
   const files = parseFiles(raw['files'], errors);
@@ -272,7 +280,6 @@ function parseBackupAgents(value: unknown, errors: string[]): void {
     errors.push('manifest.agents must be an array');
     return;
   }
-  if (value.length === 0) errors.push('manifest.agents must list at least one agent');
 
   const seen = new Set<string>();
   value.forEach((entry, index) => {
@@ -331,7 +338,13 @@ interface PayloadCheck {
   errors: string[];
 }
 
-function checkRequiredPayload(kind: ArchiveKind, payload: PayloadCheck, manifest: ArchiveManifest): void {
+const AGENT_FILE = /^(identity|current)\.md$/;
+
+function checkRequiredPayload(
+  kind: ArchiveKind,
+  payload: PayloadCheck,
+  manifest: ArchiveManifest,
+): void {
   const names = new Set(payload.entries.map((entry) => entry.name));
   const require = (name: string): void => {
     if (!names.has(name)) payload.errors.push(`archive is missing required payload: ${name}`);
@@ -345,30 +358,88 @@ function checkRequiredPayload(kind: ArchiveKind, payload: PayloadCheck, manifest
         payload.errors.push(`unexpected payload entry in export: ${entry.name}`);
       }
     }
+    const tombstones = payload.entries.find((entry) => entry.name === 'tombstones.jsonl');
+    if (tombstones && tombstones.data.length !== 0) {
+      payload.errors.push('tombstones.jsonl must be empty in 1a; deletion history is unavailable');
+    }
     return;
   }
 
-  require('snapshot/tombstones.jsonl');
-  const card = payload.entries.some((entry) => entry.name.startsWith('snapshot/agents/'));
-  if (!card) payload.errors.push('backup contains no agent memory cards');
+  const backup = manifest as BackupManifest;
+  const declared = new Map(backup.agents.map((agent) => [agent.agent_id, agent]));
+  const cards = new Map<string, number>();
+  let policySeen = false;
 
-  const policy = manifest as BackupManifest;
-  const policyFile = names.has('snapshot/policy/policy.json');
-  if (policy.policy.included && !policyFile) {
-    payload.errors.push('manifest.policy.included is true but snapshot/policy/policy.json is missing');
-  }
-  if (!policy.policy.included && policyFile) {
-    payload.errors.push('snapshot/policy/policy.json exists but manifest.policy.included is false');
-  }
   for (const entry of payload.entries) {
-    if (!entry.name.startsWith('snapshot/')) {
-      payload.errors.push(`unexpected payload entry in backup: ${entry.name}`);
+    const name = entry.name;
+    if (name === 'snapshot/tombstones.jsonl') {
+      if (entry.data.length !== 0) {
+        payload.errors.push('snapshot/tombstones.jsonl must be empty in 1a; deletion history is unavailable');
+      }
+      continue;
+    }
+    if (name === 'snapshot/policy/policy.json') {
+      policySeen = true;
+      try {
+        parsePolicyText(entry.data.toString('utf8'));
+      } catch (error) {
+        payload.errors.push(
+          `snapshot/policy/policy.json is not a valid policy file: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      continue;
+    }
+
+    const match = /^snapshot\/agents\/([^/]+)\/(?:identity\.md|current\.md|memories\/([^/]+)\.md)$/.exec(
+      name,
+    );
+    if (!match) {
+      payload.errors.push(`backup payload path is not in the allowlist: ${name}`);
+      continue;
+    }
+    const agentId = match[1]!;
+    try {
+      assertAgentId(agentId);
+    } catch (error) {
+      payload.errors.push(
+        `backup payload has an invalid agent id ${JSON.stringify(agentId)}: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+      continue;
+    }
+    if (!declared.has(agentId)) {
+      payload.errors.push(`backup payload has an agent not declared in the manifest: ${agentId}`);
+    }
+    const memoryId = match[2];
+    if (memoryId !== undefined) {
+      try {
+        assertMemoryId(memoryId);
+      } catch (error) {
+        payload.errors.push(
+          `backup payload has an invalid memory id ${JSON.stringify(memoryId)}: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      cards.set(agentId, (cards.get(agentId) ?? 0) + 1);
     }
   }
-  for (const agent of policy.agents) {
-    const prefix = `snapshot/agents/${agent.agent_id}/memories/`;
-    if (!payload.entries.some((entry) => entry.name.startsWith(prefix))) {
-      payload.errors.push(`manifest lists agent ${agent.agent_id} but the archive has no cards for it`);
+
+  require('snapshot/tombstones.jsonl');
+  if (backup.policy.included && !policySeen) {
+    payload.errors.push('manifest.policy.included is true but snapshot/policy/policy.json is missing');
+  }
+  if (!backup.policy.included && policySeen) {
+    payload.errors.push('snapshot/policy/policy.json exists but manifest.policy.included is false');
+  }
+
+  for (const agent of backup.agents) {
+    const actual = cards.get(agent.agent_id) ?? 0;
+    if (actual !== agent.memory_count) {
+      payload.errors.push(
+        `manifest agent ${agent.agent_id} declares memory_count ${agent.memory_count} ` +
+          `but the archive contains ${actual} card(s)`,
+      );
     }
   }
 }

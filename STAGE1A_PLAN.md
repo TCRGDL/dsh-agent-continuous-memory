@@ -90,3 +90,20 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - 每个 1a 子任务：独立提交 → 完整测试 + typecheck → 一个审查包（REVIEW.md = 该轮交付说明）。
 - 不把多个子任务塞进一个包，除非它们共享同一组测试。
 - 每轮结束记录历史批次，不覆盖旧日志。
+
+---
+
+## 六、1a-6 子阶段与文档归档（2026-11-04）
+
+1a-6 按复审建议拆分为四段，按顺序交付：
+
+1. **1a-6.1**：容器格式、ZIP 严格验证器、Backup/Export manifest schema（当前进行中，契约见 `docs/ARCHIVE_FORMAT_v1.md`）
+2. **1a-6.2**：根级一致性 Backup 创建器（持有 `AgentLock`、每 Agent 恢复前置检查、policy 快照）
+3. **1a-6.3**：单 Agent 乐观 Export（不写盘、双扫描、JSONL）
+4. **1a-6.4**：CLI、verify 接入与文档收尾
+
+已归档的架构与计划文档：
+
+- `docs/adr/ADR-AGENT-IDENTITY-001.md`：Agent 身份连续性 ADR（身份与模型/终端/会话分离、零记忆 Agent、空根合法、分叉新 ID、身份不等于权限）
+- `docs/STAGE1A_06_PLAN_ADDENDUM.md`：1a-6 计划补充（零记忆 Agent、空根 Backup、tombstone 0 字节）
+- `docs/ARCHIVE_FORMAT_v1.md`：备份/导出 v1 格式契约

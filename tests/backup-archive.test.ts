@@ -536,4 +536,173 @@ describe('backup archive verification', () => {
     assert.equal(report.valid, false);
     assert.match(report.errors.join(' '), /duplicate key/);
   });
+
+  test('archive_verify_rejects_gap_before_central_directory', () => {
+    const payload = backupPayload();
+    const zip = zipWithManifest(backupManifest(payload), payload);
+    const eocd = eocdOffset(zip);
+    const centralOffset = zip.readUInt32LE(eocd + 16);
+
+    // Insert one unexplained byte right before the central directory and shift
+    // the recorded central offset so the EOCD stays self-consistent.
+    const injected = Buffer.concat([
+      zip.subarray(0, centralOffset),
+      Buffer.from([0x42]),
+      zip.subarray(centralOffset),
+    ]);
+    injected.writeUInt32LE(centralOffset + 1, eocd + 1 + 16);
+
+    const report = verifyArchive(injected, 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /unparsed bytes|central directory/);
+  });
+
+  test('backup_payload_allowlist_and_agent_correspondence', () => {
+    const cardA = 'snapshot/agents/agent_a/memories/mem-20260101-000001-aaaaaa.md';
+    const cases: Array<[string, Payload[], RegExp]> = [
+      [
+        'undeclared-agent',
+        [
+          { name: cardA, data: Buffer.from('a') },
+          { name: 'snapshot/agents/agent_b/memories/mem-20260101-000002-bbbbbb.md', data: Buffer.from('b') },
+          { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+        ],
+        /not declared in the manifest/,
+      ],
+      [
+        'invalid-agent-id',
+        [
+          { name: 'snapshot/agents/Bad_ID/identity.md', data: Buffer.from('x') },
+          { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+        ],
+        /invalid agent id/,
+      ],
+      [
+        'invalid-memory-id',
+        [
+          { name: 'snapshot/agents/agent_a/memories/not-a-memory.md', data: Buffer.from('x') },
+          { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+        ],
+        /invalid memory id/,
+      ],
+      [
+        'unknown-agent-file',
+        [
+          { name: 'snapshot/agents/agent_a/notes.md', data: Buffer.from('x') },
+          { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+        ],
+        /not in the allowlist/,
+      ],
+      [
+        'unknown-snapshot-path',
+        [
+          { name: 'snapshot/unknown/file.bin', data: Buffer.from('x') },
+          { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+        ],
+        /not in the allowlist/,
+      ],
+    ];
+
+    for (const [name, payload, pattern] of cases) {
+      const manifest = backupManifest(payload);
+      manifest['policy'] = { included: false, restore_requires_explicit_opt_in: true };
+      manifest['agents'] = [{ agent_id: 'agent_a', memory_count: 1, legacy_count: 0, v1_count: 1 }];
+      const report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-backup');
+      assert.equal(report.valid, false, name);
+      assert.match(report.errors.join(' '), pattern, name);
+    }
+  });
+
+  test('backup_count_must_match_payload_cards', () => {
+    const cardA = 'snapshot/agents/agent_a/memories/mem-20260101-000001-aaaaaa.md';
+    const cardB = 'snapshot/agents/agent_a/memories/mem-20260101-000002-bbbbbb.md';
+    const payload: Payload[] = [
+      { name: cardA, data: Buffer.from('a') },
+      { name: cardB, data: Buffer.from('b') },
+      { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+    ];
+    const manifest = backupManifest(payload);
+    manifest['policy'] = { included: false, restore_requires_explicit_opt_in: true };
+    manifest['agents'] = [{ agent_id: 'agent_a', memory_count: 1, legacy_count: 0, v1_count: 1 }];
+
+    const report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /declares memory_count 1/);
+  });
+
+  test('backup_allows_zero_memory_agent_and_empty_root', () => {
+    const zeroAgentPayload: Payload[] = [
+      { name: 'snapshot/agents/agent_a/identity.md', data: Buffer.from('identity') },
+      { name: 'snapshot/tombstones.jsonl', data: Buffer.from('') },
+    ];
+    const zeroManifest = backupManifest(zeroAgentPayload);
+    zeroManifest['policy'] = { included: false, restore_requires_explicit_opt_in: true };
+    zeroManifest['agents'] = [{ agent_id: 'agent_a', memory_count: 0, legacy_count: 0, v1_count: 0 }];
+    const zero = verifyArchive(zipWithManifest(zeroManifest, zeroAgentPayload), 'agentmemory-backup');
+    assert.equal(zero.valid, true, zero.errors.join('; '));
+
+    const emptyPayload: Payload[] = [{ name: 'snapshot/tombstones.jsonl', data: Buffer.from('') }];
+    const emptyManifest = backupManifest(emptyPayload);
+    emptyManifest['policy'] = { included: false, restore_requires_explicit_opt_in: true };
+    emptyManifest['agents'] = [];
+    const empty = verifyArchive(zipWithManifest(emptyManifest, emptyPayload), 'agentmemory-backup');
+    assert.equal(empty.valid, true, empty.errors.join('; '));
+  });
+
+  test('backup_verify_rejects_nonempty_tombstones', () => {
+    const payload = backupPayload().map((item) =>
+      item.name === 'snapshot/tombstones.jsonl'
+        ? { name: item.name, data: Buffer.from('{"deleted":"mem-x"}\n') }
+        : item,
+    );
+    const manifest = backupManifest(payload);
+    const report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /tombstones\.jsonl must be empty/);
+  });
+
+  test('export_verify_rejects_nonempty_tombstones', () => {
+    const payload = exportPayload().map((item) =>
+      item.name === 'tombstones.jsonl'
+        ? { name: item.name, data: Buffer.from('{"deleted":"mem-x"}\n') }
+        : item,
+    );
+    const manifest = exportManifest(payload);
+    const report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-export');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /tombstones\.jsonl must be empty/);
+  });
+
+  test('manifest_created_at_requires_canonical_utc', () => {
+    const rejects: Array<[string, string]> = [
+      ['date-only', '2026-11-04'],
+      ['missing-timezone', '2026-11-04T00:00:00.000'],
+      ['non-utc-offset', '2026-11-04T00:00:00.000+08:00'],
+      ['no-milliseconds', '2026-11-04T00:00:00Z'],
+      ['invalid-calendar', '2026-02-31T00:00:00.000Z'],
+    ];
+    for (const [name, created] of rejects) {
+      const report = verifyArchive(
+        backupZip((manifest) => { manifest['created_at'] = created; }),
+        'agentmemory-backup',
+      );
+      assert.equal(report.valid, false, name);
+      assert.match(report.errors.join(' '), /created_at/, name);
+    }
+
+    const ok = verifyArchive(
+      backupZip((manifest) => { manifest['created_at'] = '2026-11-04T12:34:56.789Z'; }),
+      'agentmemory-backup',
+    );
+    assert.equal(ok.valid, true, ok.errors.join('; '));
+  });
+
+  test('backup_rejects_policy_included_mismatch', () => {
+    const payload = backupPayload().filter((item) => item.name !== 'snapshot/policy/policy.json');
+    const manifest = backupManifest(payload);
+    manifest['policy'] = { included: true, restore_requires_explicit_opt_in: true };
+    const report = verifyArchive(zipWithManifest(manifest, payload), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join(' '), /policy\.included is true/);
+  });
 });
