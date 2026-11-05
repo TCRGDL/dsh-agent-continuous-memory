@@ -39,6 +39,10 @@ export { LEGACY_KIND_MAP, projectLegacyRecord, projectMemory } from './core/memo
 export { normalizeCreateInput } from './core/create-input.ts';
 export { createFaultFsOps, nodeFsOps } from './core/fsops.ts';
 export { AgentLock, breakLock, lockStatus } from './core/lock.ts';
+export { createRootBackup } from './backup/create.ts';
+export type { CreateBackupOptions } from './backup/create.ts';
+export { verifyArchive } from './backup/verify.ts';
+export type { ArchiveKind, BackupManifest, ExportManifest, VerifyReport } from './backup/verify.ts';
 export type { LockInfo, LockStatus } from './core/lock.ts';
 export type { FaultPlan, FaultingFsOps, FsOps } from './core/fsops.ts';
 export {

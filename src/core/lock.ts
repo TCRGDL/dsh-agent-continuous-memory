@@ -223,6 +223,42 @@ export class AgentLock {
     this.released = true;
     return removeIfSameFile(this.path, this.identity, this.ops);
   }
+
+  /**
+   * Prove at a call boundary that this handle still is the root lock.
+   *
+   * A library function that must run "under the lock" cannot trust a boolean or
+   * a bare object: the handle could belong to another root, could already be
+   * released, or the lock file could have been broken and re-acquired by
+   * someone else. All three are rejected here.
+   */
+  assertHeldFor(root: string): void {
+    const resolved = resolveMemoryRoot(root);
+    const same =
+      process.platform === 'win32'
+        ? this.root.toLowerCase() === resolved.toLowerCase()
+        : this.root === resolved;
+    if (!same) {
+      throw new LockError(
+        `the provided lock belongs to ${this.root}, not to the requested root ${resolved}`,
+      );
+    }
+    if (this.released) {
+      throw new LockError('the provided lock has already been released');
+    }
+    const current = fileIdentity(this.path, this.ops);
+    if (
+      current === null ||
+      this.identity === null ||
+      current.dev !== this.identity.dev ||
+      current.ino !== this.identity.ino
+    ) {
+      throw new LockError(
+        'the lock file changed since it was acquired; the caller no longer holds this root',
+        [`lock file: ${this.path}`],
+      );
+    }
+  }
 }
 
 /**
