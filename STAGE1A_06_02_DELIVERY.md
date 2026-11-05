@@ -45,9 +45,9 @@ createRootBackup({ root?, outputPath, lock }): BackupManifest
 - 不含 `index.json`、`.lock`、`backups/`、`review_outbox/`；
 - 不做增量、去重、加密或远端同步。
 
-## 五、测试（新增 16 条，合计 235）
+## 五、测试（新增 22 条，合计 241）
 
-`backup_includes_all_agents_in_root`、`backup_includes_active_superseded_and_archived_cards`、`backup_preserves_legacy_card_bytes`、`backup_preserves_v1_card_bytes`、`backup_includes_policy_snapshot_but_marks_restore_opt_in`、`backup_omits_indexes_and_runtime_lock`、`backup_requires_matching_active_root_lock`、`backup_rejects_pending_deletion`、`backup_rejects_unresolved_journal`、`backup_rejects_nonempty_quarantine`、`backup_rejects_data_scan_issues`、`backup_rejects_unknown_authoritative_root_entry`、`backup_refuses_existing_output`、`backup_refuses_output_inside_agents`、`backup_manifest_matches_all_payload_bytes_and_sha256`、`backup_supports_zero_memory_agent_and_empty_root`。
+`backup_includes_all_agents_in_root`、`backup_includes_active_superseded_and_archived_cards`、`backup_preserves_legacy_card_bytes`、`backup_preserves_v1_card_bytes`、`backup_includes_policy_snapshot_but_marks_restore_opt_in`、`backup_omits_indexes_and_runtime_lock`、`backup_requires_matching_active_root_lock`、`backup_rejects_pending_deletion`、`backup_rejects_unresolved_journal`、`backup_rejects_nonempty_quarantine`、`backup_rejects_data_scan_issues`、`backup_rejects_unknown_authoritative_root_entry`、`backup_refuses_existing_output`、`backup_refuses_output_inside_agents`、`backup_manifest_matches_all_payload_bytes_and_sha256`、`backup_supports_zero_memory_agent_and_empty_root`、`backup_rejects_symlinked_policy_directory`、`backup_rejects_unknown_policy_entry`、`backup_rejects_linked_policy_file`、`backup_rejects_unknown_memory_file`、`backup_rejects_unknown_memory_directory`、`backup_does_not_create_missing_memories_directory`。
 
 关键断言：legacy/v1 卡片字节与源文件逐字节相同；manifest 每项 size/sha256 与 ZIP 内条目一致；生成包必须通过 `verifyArchive()`。
 
@@ -56,7 +56,7 @@ createRootBackup({ root?, outputPath, lock }): BackupManifest
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 235 / pass 232 / fail 0 / skipped 3
+pnpm test                        tests 241 / pass 237 / fail 0 / skipped 4
 ```
 
 ## 六、剩余工作
@@ -70,3 +70,41 @@ pnpm test                        tests 235 / pass 232 / fail 0 / skipped 3
 1. 根目录 allowlist 是否过严/过松（`backups/`、`review_outbox/` 被排除但是否应拒绝其存在？当前允许存在但不打包）。
 2. `policy` 是否存在与 `included` 的判定是否符合预期（只认 `policy/policy.json`）。
 3. 发布前逐文件重读的开销是否可以接受（个人规模应在百 MB 以下）。
+
+---
+
+## 八、复审 v0.1 修正
+
+### P1-1 policy 目录边界
+
+- `policy/` 存在时用 `ensureSafeSubdir(rootReal, ["policy"], false)` 解析：拒绝符号链接、junction、路径别名与越界，且**不创建**目录；
+- `policy/` 只允许 `policy.json`，任何其他条目 fail-closed；
+- `policy.json` 仍经 `readFileVerified`（拒绝链接/硬链接）并过 `parsePolicyText()`；
+- `policy/` 不存在时 `policy.included=false`，不创建目录；
+- 测试：`backup_rejects_symlinked_policy_directory`、`backup_rejects_unknown_policy_entry`、`backup_rejects_linked_policy_file`。
+
+### P1-2 严格枚举，不再静默遗漏
+
+- Backup 专用 `listMemoryFiles()`：`memories/` 每个条目必须是 `{memory_id}.md` 普通文件；未知扩展名、子目录、链接、临时文件一律拒绝；
+- 严格枚举结果与 `scanMemories()` 记录数必须一致，否则中止（防止"文件在但读不出"被当成空）；
+- 日常搜索仍使用原 `scanMemories()` 语义，不受影响；
+- 测试：`backup_rejects_unknown_memory_file`、`backup_rejects_unknown_memory_directory`。
+
+### P2 只读检查，不修改源目录
+
+- 新增 `readDeletionJournalFile(path)`，保留原有严格验证逻辑；`readDeletionJournal(store)` 改为它的包装；
+- Backup 用 `agentPath/deletion-journal.json` 显式路径读取，不再经 `store.agentDirPath()`（后者会 `layout(true)` 创建 `memories/`）；
+- quarantine 与 memories 目录都用非创建式 `ensureSafeSubdir(..., false)`；
+- 测试：`backup_does_not_create_missing_memories_directory`（含 quarantine 断言）。
+
+### 附加加强
+
+- 生成 ZIP、完成源文件 SHA-256 复核之后、正式 publish 之前，再次调用 `lock.assertHeldFor(root)`；
+- 测试总数 241（237 通过、4 跳过；新增的目录链接用例在无权限环境跳过）。
+
+### 修正后实测
+
+```
+pnpm typecheck   exit=0
+pnpm test        tests 241 / pass 237 / fail 0 / skipped 4
+```

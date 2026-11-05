@@ -7,6 +7,11 @@
  * re-checks every source file's SHA-256 right before publishing, because a
  * same-privilege process is outside the lock's threat model.
  *
+ * The whole operation is read-only with respect to the source tree: directory
+ * checks use the non-creating resolver, and the deletion journal is read by
+ * explicit path so a zero-memory agent is not given a `memories/` directory as a
+ * side effect of being backed up.
+ *
  * 1a has no persistent tombstones. The archive always contains a 0-byte
  * `snapshot/tombstones.jsonl` and a manifest that says the deletion ledger is
  * unavailable; it must never be described as a complete deletion history.
@@ -17,9 +22,11 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { assertAgentId, assertMemoryId, parsePolicyText } from '../core/access-policy.ts';
 import { IntegrityError, ValidationError } from '../core/errors.ts';
 import {
+  ensureSafeSubdir,
   fileIdentity,
   lstatOrNull,
   readFileVerified,
+  realPath,
   removeIfSameFile,
   renameWithRetry,
   writeExclusive,
@@ -27,17 +34,8 @@ import {
 } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import type { AgentLock } from '../core/lock.ts';
-import {
-  agentCurrentPath,
-  agentDir,
-  agentIdentityPath,
-  agentMemoriesDir,
-  agentsRoot,
-  policyPath,
-  resolveMemoryRoot,
-} from '../core/paths.ts';
-import { readDeletionJournal } from '../storage/deletion.ts';
-import { LocalMemoryStore } from '../storage/local-store.ts';
+import { resolveMemoryRoot } from '../core/paths.ts';
+import { readDeletionJournalFile } from '../storage/deletion.ts';
 import { scanMemories } from '../storage/scan.ts';
 import { createZip } from '../review/zip.ts';
 import { verifyArchive } from './verify.ts';
@@ -53,7 +51,7 @@ export interface CreateBackupOptions {
 interface SourceFile {
   name: string;
   data: Buffer;
-  /** Absolute path re-checked before publishing. */
+  /** Absolute path re-checked before publishing; empty for synthesized bytes. */
   sourcePath: string;
   sha256: string;
 }
@@ -67,54 +65,59 @@ const ALLOWED_AGENT_ENTRIES = new Set([
   'identity.md',
   'current.md',
 ]);
-
-function assertDirectory(path: string, label: string): void {
-  const stat = lstatOrNull(path);
-  if (stat === null) throw new ValidationError(`${label} does not exist: ${path}`);
-  if (stat.isSymbolicLink()) throw new IntegrityError(`${label} is a symlink: ${path}`);
-  if (!stat.isDirectory()) throw new ValidationError(`${label} is not a directory: ${path}`);
-}
+const ALLOWED_POLICY_ENTRIES = new Set(['policy.json']);
 
 function readIfPresent(path: string): Buffer | null {
-  const stat = lstatOrNull(path);
-  if (stat === null) return null;
+  if (lstatOrNull(path) === null) return null;
   return readFileVerified(path, `backup source ${basename(path)}`);
 }
 
-function listAgents(root: string): string[] {
-  const dir = agentsRoot(root);
+/**
+ * Resolve a directory that must already exist and be a real directory inside
+ * the memory root. `ensureSafeSubdir` rejects symlinks, junctions, aliases and
+ * escapes, and with `create=false` it never creates anything.
+ */
+function existingDir(rootReal: string, parts: string[], label: string): string | null {
+  const dir = ensureSafeSubdir(rootReal, parts, false);
+  if (dir === null) return null;
   const stat = lstatOrNull(dir);
-  if (stat === null) return [];
-  assertDirectory(dir, 'agents directory');
+  if (stat === null || !stat.isDirectory()) {
+    throw new ValidationError(`${label} is not a directory: ${dir}`);
+  }
+  return dir;
+}
 
-  const agents: string[] = [];
+function listAgents(rootReal: string): Array<{ agentId: string; path: string }> {
+  const dir = existingDir(rootReal, ['agents'], 'agents directory');
+  if (dir === null) return [];
+
+  const agents: Array<{ agentId: string; path: string }> = [];
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name),
   )) {
-    const path = join(dir, entry.name);
-    const entryStat = lstatOrNull(path);
-    if (entryStat === null) throw new IntegrityError(`agent entry vanished: ${path}`);
-    if (entryStat.isSymbolicLink()) throw new IntegrityError(`agent entry is a symlink: ${path}`);
-    if (!entryStat.isDirectory()) {
-      throw new ValidationError(`unexpected file in agents directory: ${path}`);
-    }
-    agents.push(assertAgentId(entry.name));
+    const agentId = assertAgentId(entry.name);
+    const agentPath = existingDir(rootReal, ['agents', agentId], `agent ${agentId}`);
+    if (agentPath === null) throw new IntegrityError(`agent directory vanished: ${entry.name}`);
+    agents.push({ agentId, path: agentPath });
   }
   return agents;
 }
 
-function checkAgentEntries(root: string, agentId: string): void {
-  const dir = agentDir(root, agentId);
-  for (const entry of readdirSync(dir)) {
+function checkAgentEntries(agentPath: string, agentId: string): void {
+  for (const entry of readdirSync(agentPath)) {
     if (!ALLOWED_AGENT_ENTRIES.has(entry)) {
-      throw new ValidationError(`unknown authoritative file in agent ${agentId}: ${entry}`);
+      throw new ValidationError(`unknown authoritative entry in agent ${agentId}: ${entry}`);
     }
   }
 }
 
-function assertNoPendingDeletions(root: string, agentId: string): void {
-  const store = new LocalMemoryStore(root, agentId);
-  const records = readDeletionJournal(store);
+function assertNoPendingDeletions(
+  rootReal: string,
+  agentId: string,
+  agentPath: string,
+): void {
+  const journal = join(agentPath, 'deletion-journal.json');
+  const records = readDeletionJournalFile(journal);
   if (records.length > 0) {
     throw new IntegrityError(
       `agent ${agentId} has ${records.length} unresolved deletion record(s); refusing to back up ` +
@@ -122,7 +125,8 @@ function assertNoPendingDeletions(root: string, agentId: string): void {
       records.map((record) => `${record.memoryId} (${record.phase})`),
     );
   }
-  const quarantine = store.quarantineDirPath(false);
+
+  const quarantine = existingDir(rootReal, ['agents', agentId, 'quarantine'], `quarantine ${agentId}`);
   if (quarantine !== null) {
     const entries = readdirSync(quarantine);
     if (entries.length > 0) {
@@ -134,14 +138,47 @@ function assertNoPendingDeletions(root: string, agentId: string): void {
   }
 }
 
-function collectAgent(root: string, agentId: string, sources: SourceFile[]): BackupManifest['agents'][number] {
-  checkAgentEntries(root, agentId);
-  assertNoPendingDeletions(root, agentId);
+/**
+ * Backup-specific strict listing: every directory entry must be a plain
+ * `{memory_id}.md` file. `scanMemories` deliberately ignores non-markdown files
+ * for daily search; a backup must not silently omit them.
+ */
+function listMemoryFiles(memoriesDir: string, agentId: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(memoriesDir, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  )) {
+    const path = join(memoriesDir, entry.name);
+    if (!entry.name.endsWith('.md')) {
+      throw new ValidationError(
+        `unknown file in memories/ of agent ${agentId}: ${entry.name} (only <memory_id>.md is allowed)`,
+      );
+    }
+    assertMemoryId(entry.name.slice(0, -3));
+    const stat = lstatOrNull(path);
+    if (stat === null) throw new IntegrityError(`memory file vanished: ${path}`);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new IntegrityError(`memory entry is not a plain file: ${path}`);
+    }
+    files.push(path);
+  }
+  return files;
+}
+
+function collectAgent(
+  rootReal: string,
+  agent: { agentId: string; path: string },
+  sources: SourceFile[],
+): BackupManifest['agents'][number] {
+  const { agentId, path: agentPath } = agent;
+  checkAgentEntries(agentPath, agentId);
+  assertNoPendingDeletions(rootReal, agentId, agentPath);
 
   let legacy = 0;
   let v1 = 0;
-  const memoriesDir = agentMemoriesDir(root, agentId);
-  if (lstatOrNull(memoriesDir) !== null) {
+  const memoriesDir = existingDir(rootReal, ['agents', agentId, 'memories'], `memories ${agentId}`);
+  if (memoriesDir !== null) {
+    const files = listMemoryFiles(memoriesDir, agentId);
     const scan = scanMemories(memoriesDir, agentId);
     if (scan.issues.length > 0) {
       throw new IntegrityError(
@@ -150,9 +187,14 @@ function collectAgent(root: string, agentId: string, sources: SourceFile[]): Bac
         scan.issues.map((issue) => `${issue.file}: ${issue.reason} (${issue.severity})`),
       );
     }
+    if (scan.records.length !== files.length) {
+      throw new IntegrityError(
+        `agent ${agentId}: ${files.length} card file(s) on disk but only ${scan.records.length} ` +
+          'could be read; refusing to publish an incomplete backup',
+      );
+    }
     for (const record of scan.records) {
       const bytes = readFileVerified(record.filePath, `card ${record.meta.id}`);
-      assertMemoryId(record.meta.id);
       sources.push({
         name: `snapshot/agents/${agentId}/memories/${record.meta.id}.md`,
         data: bytes,
@@ -164,10 +206,8 @@ function collectAgent(root: string, agentId: string, sources: SourceFile[]): Bac
     }
   }
 
-  for (const [name, path] of [
-    ['identity.md', agentIdentityPath(root, agentId)],
-    ['current.md', agentCurrentPath(root, agentId)],
-  ] as const) {
+  for (const name of ['identity.md', 'current.md'] as const) {
+    const path = join(agentPath, name);
     const bytes = readIfPresent(path);
     if (bytes !== null) {
       sources.push({
@@ -184,6 +224,7 @@ function collectAgent(root: string, agentId: string, sources: SourceFile[]): Bac
 
 function recheckSources(sources: readonly SourceFile[]): void {
   for (const source of sources) {
+    if (source.sourcePath === '') continue;
     const current = readFileVerified(source.sourcePath, `backup source ${source.name}`);
     if (sha256(current) !== source.sha256) {
       throw new IntegrityError(
@@ -228,28 +269,40 @@ function publish(outputPath: string, buffer: Buffer): void {
 export function createRootBackup(options: CreateBackupOptions): BackupManifest {
   const root = resolveMemoryRoot(options.root);
   options.lock.assertHeldFor(root);
+  const rootReal = realPath(root);
 
-  for (const entry of readdirSync(root)) {
+  for (const entry of readdirSync(rootReal)) {
     if (!ALLOWED_ROOT_ENTRIES.has(entry)) {
       throw new ValidationError(`unknown authoritative entry in memory root: ${entry}`);
     }
   }
 
   const sources: SourceFile[] = [];
-  const agents = listAgents(root).map((agentId) => collectAgent(root, agentId, sources));
+  const agents = listAgents(rootReal).map((agent) => collectAgent(rootReal, agent, sources));
 
-  const policyFile = policyPath(root);
-  const policyBytes = readIfPresent(policyFile);
-  if (policyBytes !== null) {
-    // Validate before snapshotting: a backup must not preserve a policy the
-    // current build cannot read.
-    parsePolicyText(policyBytes.toString('utf8'));
-    sources.push({
-      name: 'snapshot/policy/policy.json',
-      data: policyBytes,
-      sourcePath: policyFile,
-      sha256: sha256(policyBytes),
-    });
+  // `policy/` must be a real directory inside the root, and its only permitted
+  // entry is policy.json. A linked directory would let the backup read files
+  // from outside the memory root.
+  let policyIncluded = false;
+  const policyDir = existingDir(rootReal, ['policy'], 'policy directory');
+  if (policyDir !== null) {
+    for (const entry of readdirSync(policyDir)) {
+      if (!ALLOWED_POLICY_ENTRIES.has(entry)) {
+        throw new ValidationError(`unknown file in policy directory: ${entry}`);
+      }
+    }
+    const file = join(policyDir, 'policy.json');
+    const policyBytes = readIfPresent(file);
+    if (policyBytes !== null) {
+      parsePolicyText(policyBytes.toString('utf8'));
+      policyIncluded = true;
+      sources.push({
+        name: 'snapshot/policy/policy.json',
+        data: policyBytes,
+        sourcePath: file,
+        sha256: sha256(policyBytes),
+      });
+    }
   }
 
   // 1a has no persistent tombstones: an empty placeholder, never a ledger.
@@ -260,7 +313,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     sha256: sha256(Buffer.alloc(0)),
   });
 
-  recheckSources(sources.filter((source) => source.sourcePath !== ''));
+  recheckSources(sources);
 
   const payload = sources
     .map((source) => ({
@@ -281,7 +334,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     files: payload.map((entry) => ({ path: entry.name, bytes: entry.bytes, sha256: entry.sha256 })),
     indexes: 'omitted_rebuild_on_restore',
     runtime_lock: 'omitted',
-    policy: { included: policyBytes !== null, restore_requires_explicit_opt_in: true },
+    policy: { included: policyIncluded, restore_requires_explicit_opt_in: true },
     deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
     attachments: 'not_supported_in_1a',
   };
@@ -299,10 +352,19 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     );
   }
 
+  // Narrow the window where the lock could have been broken after the source
+  // re-check: publishing an archive nobody holds the lock for would be a lie.
+  options.lock.assertHeldFor(root);
+
   const target = resolve(options.outputPath);
-  const rel = relative(root, target);
-  if (!rel.startsWith('..') && (rel === 'agents' || rel.startsWith(`agents${sep}`) ||
-      rel === 'policy' || rel.startsWith(`policy${sep}`))) {
+  const rel = relative(rootReal, target);
+  if (
+    !rel.startsWith('..') &&
+    (rel === 'agents' ||
+      rel.startsWith(`agents${sep}`) ||
+      rel === 'policy' ||
+      rel.startsWith(`policy${sep}`))
+  ) {
     throw new ValidationError('backup output must not be written inside agents/ or policy/');
   }
   mkdirSync(dirname(target), { recursive: true });

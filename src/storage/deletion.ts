@@ -70,9 +70,15 @@ function journalPath(store: LocalMemoryStore): string {
   return join(store.agentDirPath(), JOURNAL_NAME);
 }
 
-export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
-  const file = journalPath(store);
-
+/**
+ * Read a journal by explicit path.
+ *
+ * Backup needs this: resolving the path through `store.agentDirPath()` calls
+ * `layout(true)` and would create a missing `memories/` directory during what is
+ * supposed to be a read-only snapshot. The validation below is unchanged — this
+ * is only the path source.
+ */
+export function readDeletionJournalFile(file: string): DeletionRecord[] {
   // Only a definitive ENOENT may be read as "no pending transactions". Any
   // other failure (EACCES, EIO, ENOTDIR) means the filesystem could not answer,
   // and guessing "empty" would erase the evidence of an interrupted deletion.
@@ -140,6 +146,11 @@ export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
   }
 
   return records;
+}
+
+/** Convenience wrapper for recovery paths that already have a store. */
+export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
+  return readDeletionJournalFile(journalPath(store));
 }
 
 /** Device/inode numbers are unsigned 64-bit on every platform we support. */
