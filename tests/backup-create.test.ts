@@ -28,95 +28,17 @@ function tempDir(): string {
   return dir;
 }
 
+function tryLink(target: string, path: string, kind: 'dir' | 'file'): boolean {
+  try {
+    symlinkSync(target, path, kind === 'dir' ? 'junction' : 'file');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  function tryLink(target: string, path: string, kind: 'dir' | 'file'): boolean {
-    try {
-      symlinkSync(target, path, kind === 'dir' ? 'junction' : 'file');
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  test('backup_rejects_symlinked_policy_directory', (t) => {
-    const f = fixture();
-    const outside = tempDir();
-    writeFileSync(join(outside, 'policy.json'), '{"allowCloudContext":true}', 'utf8');
-    if (!tryLink(outside, join(f.root, 'policy'), 'dir')) return t.skip('cannot create directory links');
-
-    assert.throws(
-      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
-      { name: 'SecurityError' },
-    );
-  });
-
-  test('backup_rejects_unknown_policy_entry', () => {
-    const f = fixture();
-    mkdirSync(join(f.root, 'policy'), { recursive: true });
-    writeFileSync(join(f.root, 'policy', 'policy.json'), '{"allowCloudContext":true}', 'utf8');
-    writeFileSync(join(f.root, 'policy', 'unexpected.json'), '{}', 'utf8');
-
-    assert.throws(
-      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
-      { name: 'ValidationError' },
-    );
-  });
-
-  test('backup_rejects_linked_policy_file', (t) => {
-    const f = fixture();
-    mkdirSync(join(f.root, 'policy'), { recursive: true });
-    const outside = join(tempDir(), 'policy.json');
-    writeFileSync(outside, '{"allowCloudContext":true}', 'utf8');
-    if (!tryLink(outside, join(f.root, 'policy', 'policy.json'), 'file')) {
-      return t.skip('cannot create file links');
-    }
-
-    assert.throws(
-      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
-      { name: 'UntrustedFileError' },
-    );
-  });
-
-  test('backup_rejects_unknown_memory_file', () => {
-    const f = fixture();
-    f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
-    writeFileSync(join(f.service.store.memoriesDirPath(), 'notes.txt'), 'extra', 'utf8');
-
-    assert.throws(
-      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
-      { name: 'ValidationError' },
-    );
-  });
-
-  test('backup_rejects_unknown_memory_directory', () => {
-    const f = fixture();
-    f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
-    mkdirSync(join(f.service.store.memoriesDirPath(), 'attachments'), { recursive: true });
-
-    assert.throws(
-      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
-      { name: 'ValidationError' },
-    );
-  });
-
-  test('backup_does_not_create_missing_memories_directory', () => {
-    const root = tempDir();
-    const lock = AgentLock.acquire(root);
-    const agentPath = join(root, 'agents', 'agent_a');
-    mkdirSync(agentPath, { recursive: true });
-    writeFileSync(join(agentPath, 'identity.md'), 'identity', 'utf8');
-    const output = join(tempDir(), 'zero.zip');
-
-    assert.equal(existsSync(join(agentPath, 'memories')), false);
-    assert.equal(existsSync(join(agentPath, 'quarantine')), false);
-
-    const manifest = createRootBackup({ root, outputPath: output, lock });
-    assert.equal(manifest.agents[0]!.memory_count, 0);
-    assert.equal(existsSync(join(agentPath, 'memories')), false, 'backup must not create memories/');
-    assert.equal(existsSync(join(agentPath, 'quarantine')), false, 'backup must not create quarantine/');
-  });
-
 });
 
 interface Fixture {
@@ -386,4 +308,83 @@ describe('root backup creator', () => {
     assert.deepEqual(emptyManifest.agents, []);
     assert.equal(verifyArchive(readFileSync(emptyOutput), 'agentmemory-backup').valid, true);
   });
+
+  test('backup_rejects_symlinked_policy_directory', (t) => {
+    const f = fixture();
+    const outside = tempDir();
+    writeFileSync(join(outside, 'policy.json'), '{"allowCloudContext":true}', 'utf8');
+    if (!tryLink(outside, join(f.root, 'policy'), 'dir')) return t.skip('cannot create directory links');
+
+    assert.throws(
+      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
+      { name: 'SecurityError' },
+    );
+  });
+
+  test('backup_rejects_unknown_policy_entry', () => {
+    const f = fixture();
+    mkdirSync(join(f.root, 'policy'), { recursive: true });
+    writeFileSync(join(f.root, 'policy', 'policy.json'), '{"allowCloudContext":true}', 'utf8');
+    writeFileSync(join(f.root, 'policy', 'unexpected.json'), '{}', 'utf8');
+
+    assert.throws(
+      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
+      { name: 'ValidationError' },
+    );
+  });
+
+  test('backup_rejects_linked_policy_file', (t) => {
+    const f = fixture();
+    mkdirSync(join(f.root, 'policy'), { recursive: true });
+    const outside = join(tempDir(), 'policy.json');
+    writeFileSync(outside, '{"allowCloudContext":true}', 'utf8');
+    if (!tryLink(outside, join(f.root, 'policy', 'policy.json'), 'file')) {
+      return t.skip('cannot create file links');
+    }
+
+    assert.throws(
+      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
+      { name: 'UntrustedFileError' },
+    );
+  });
+
+  test('backup_rejects_unknown_memory_file', () => {
+    const f = fixture();
+    f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
+    writeFileSync(join(f.service.store.memoriesDirPath(), 'notes.txt'), 'extra', 'utf8');
+
+    assert.throws(
+      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
+      { name: 'ValidationError' },
+    );
+  });
+
+  test('backup_rejects_unknown_memory_directory', () => {
+    const f = fixture();
+    f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
+    mkdirSync(join(f.service.store.memoriesDirPath(), 'attachments'), { recursive: true });
+
+    assert.throws(
+      () => createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock }),
+      { name: 'ValidationError' },
+    );
+  });
+
+  test('backup_does_not_create_missing_memories_directory', () => {
+    const root = tempDir();
+    const lock = AgentLock.acquire(root);
+    const agentPath = join(root, 'agents', 'agent_a');
+    mkdirSync(agentPath, { recursive: true });
+    writeFileSync(join(agentPath, 'identity.md'), 'identity', 'utf8');
+    const output = join(tempDir(), 'zero.zip');
+
+    assert.equal(existsSync(join(agentPath, 'memories')), false);
+    assert.equal(existsSync(join(agentPath, 'quarantine')), false);
+
+    const manifest = createRootBackup({ root, outputPath: output, lock });
+    assert.equal(manifest.agents[0]!.memory_count, 0);
+    assert.equal(existsSync(join(agentPath, 'memories')), false, 'backup must not create memories/');
+    assert.equal(existsSync(join(agentPath, 'quarantine')), false, 'backup must not create quarantine/');
+  });
+
 });

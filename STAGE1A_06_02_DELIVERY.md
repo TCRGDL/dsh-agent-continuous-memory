@@ -108,3 +108,29 @@ pnpm test                        tests 241 / pass 237 / fail 0 / skipped 4
 pnpm typecheck   exit=0
 pnpm test        tests 241 / pass 237 / fail 0 / skipped 4
 ```
+---
+
+## 九、测试注册修正（复审 v0.2）
+
+复审发现六个回归测试被错误地声明在 `after()` 清理钩子内部，虽然数字上计入过总数，但没有在测试定义阶段注册。
+
+修正内容（**只改测试文件，不改业务代码**）：
+
+- `tryLink()` 移到模块级辅助函数区域；
+- 六个 `test()` 声明移入 `describe("root backup creator")` 内；
+- `after()` 只保留 `dirs` 清理。
+
+目标 Windows 环境 `node --test tests/backup-create.test.ts` 的 TAP 输出已逐项出现：
+
+```
+✔ backup_rejects_symlinked_policy_directory
+✔ backup_rejects_unknown_policy_entry
+﹣ backup_rejects_linked_policy_file  # cannot create file links
+✔ backup_rejects_unknown_memory_file
+✔ backup_rejects_unknown_memory_directory
+✔ backup_does_not_create_missing_memories_directory
+
+ℹ tests 22 / pass 21 / fail 0 / skipped 1
+```
+
+全套结果：`241 tests / 237 pass / 0 fail / 4 skipped`（4 个跳过均为平台能力：POSIX mode ×2、文件符号链接、目录链接创建受环境限制）。
