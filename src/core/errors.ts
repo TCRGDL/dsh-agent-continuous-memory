@@ -22,6 +22,16 @@ export class ValidationError extends AppError {
   }
 }
 
+/**
+ * Command-line usage error: unknown flag, missing flag, duplicate flag,
+ * unknown subcommand. Maps to exit code 2, unlike ValidationError (exit 1).
+ */
+export class UsageError extends AppError {
+  constructor(message: string) {
+    super('USAGE', message);
+  }
+}
+
 /** A containment / isolation / tamper rule was violated. */
 export class SecurityError extends AppError {
   constructor(message: string) {

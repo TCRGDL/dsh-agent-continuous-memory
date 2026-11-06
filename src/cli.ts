@@ -10,8 +10,13 @@ import { MemoryService } from './core/memory-service.ts';
 import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
-import { ValidationError } from './core/errors.ts';
+import { UsageError, ValidationError } from './core/errors.ts';
 import { AgentLock, breakLock, lockStatus } from './core/lock.ts';
+import { createRootBackup } from './backup/create.ts';
+import { createAgentExport } from './backup/export.ts';
+import { verifyArchive } from './backup/verify.ts';
+import { readArchiveBounded } from './backup/read-archive.ts';
+import type { VerifyReport } from './backup/verify.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
 import type { PolicyKey } from './core/memory-types.ts';
@@ -23,27 +28,55 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
 
 /** Commands that never take the single-writer lock. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export']);
+
+/** Commands with strict subcommand parsing (1a-6.4). */
+const STRICT_COMMANDS = new Set(['backup', 'export']);
+
+const STRICT_ACTIONS: Record<string, readonly string[]> = {
+  backup: ['create', 'verify'],
+  export: ['create', 'verify'],
+};
+
+const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
+  backup: {
+    create: ['action', 'root', 'out'],
+    verify: ['action', 'file'],
+  },
+  export: {
+    create: ['action', 'root', 'agent', 'out'],
+    verify: ['action', 'file'],
+  },
+};
 
 function parseArgs(argv: readonly string[]): { command: string; args: Args } {
   const [command = '', ...rest] = argv;
   const args: Args = {};
+  const seen = new Set<string>();
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
     if (!token.startsWith('--')) {
-      // `lock status` and `lock break` are the only positional subcommands, and
-      // the usage text puts flags first — so accept the action anywhere.
-      if (
-        command === 'lock' &&
-        args['action'] === undefined &&
-        (token === 'status' || token === 'break')
-      ) {
+      // `lock status|break` and `backup|export create|verify` are the only
+      // positional subcommands; accept the action anywhere.
+      const actions = command === 'lock' ? ['status', 'break'] : STRICT_ACTIONS[command];
+      if (actions !== undefined && args['action'] === undefined && actions.includes(token)) {
         args['action'] = token;
         continue;
+      }
+      if (STRICT_COMMANDS.has(command)) {
+        throw new UsageError(
+          args['action'] === undefined
+            ? `${command} expects "create" or "verify"; got ${JSON.stringify(token)}`
+            : `unexpected extra argument for ${command} ${String(args['action'])}: ${JSON.stringify(token)}`,
+        );
       }
       throw new ValidationError(`unexpected argument: ${token}`);
     }
     const name = token.slice(2);
+    if (STRICT_COMMANDS.has(command) && seen.has(name)) {
+      throw new UsageError(`flag --${name} was specified more than once`);
+    }
+    seen.add(name);
     if (BOOLEAN_FLAGS.has(name)) {
       args[name] = true;
       continue;
@@ -73,6 +106,55 @@ function optional(args: Args, name: string): string | undefined {
 
 function serviceFrom(args: Args): MemoryService {
   return new MemoryService({ root: optional(args, 'root'), agentId: required(args, 'agent') });
+}
+
+function requiredUsage(args: Args, name: string): string {
+  const value = args[name];
+  if (typeof value !== 'string' || value === '') {
+    throw new UsageError(`missing required flag --${name}`);
+  }
+  return value;
+}
+
+/** Validate a strict (backup/export) subcommand and its flag allowlist. */
+function strictAction(command: string, args: Args): 'create' | 'verify' {
+  const action = optional(args, 'action');
+  if (action !== 'create' && action !== 'verify') {
+    throw new UsageError(`${command} expects "create" or "verify"`);
+  }
+  const allowed = new Set(STRICT_ALLOWED[command]?.[action] ?? []);
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) {
+      throw new UsageError(`--${key} is not supported by ${command} ${action}`);
+    }
+  }
+  return action;
+}
+
+function printVerifyReport(file: string, report: VerifyReport): number {
+  if (!report.valid) {
+    console.error(`[VERIFY] ${file} is not a valid ${report.kind} archive`);
+    for (const error of report.errors) console.error(`  - ${error}`);
+    return 3;
+  }
+  const manifest = report.manifest;
+  if (manifest === undefined) {
+    console.error('[VERIFY] archive has no manifest after verification');
+    return 3;
+  }
+  const payloadBytes = manifest.files.reduce((sum, entry) => sum + entry.bytes, 0);
+  const tombstones = manifest.files.find((entry) => entry.path.endsWith('tombstones.jsonl'));
+  console.log(`archive: ${file}`);
+  console.log(`format: ${manifest.format}  version: ${manifest.format_version}`);
+  console.log(`archive entries: ${report.entries.length}`);
+  console.log(`payload files: ${manifest.files.length}`);
+  console.log(`payload bytes: ${payloadBytes}`);
+  console.log(`tombstone payload: ${tombstones?.bytes ?? 0} bytes; deletion history: unavailable_in_1a`);
+  console.log('valid: true');
+  console.log(
+    'note: structure/hash verification only; restore/import is not implemented and this does not imply a safe restore',
+  );
+  return 0;
 }
 
 function main(argv: readonly string[]): number {
@@ -270,6 +352,78 @@ function main(argv: readonly string[]): number {
       return 0;
     }
 
+    case 'backup': {
+      const action = strictAction('backup', args);
+      if (action === 'create') {
+        const out = requiredUsage(args, 'out');
+        const root = optional(args, 'root');
+        // Backup needs the live root lock; the handle is passed to the API so it
+        // can assert ownership at entry and again before publishing.
+        const lock = AgentLock.acquire(root, { command: 'backup create' });
+        let code = 0;
+        try {
+          const manifest = createRootBackup({ root, outputPath: out, lock });
+          const memories = manifest.agents.reduce((sum, agent) => sum + agent.memory_count, 0);
+          const legacy = manifest.agents.reduce((sum, agent) => sum + agent.legacy_count, 0);
+          const v1 = manifest.agents.reduce((sum, agent) => sum + agent.v1_count, 0);
+          console.log(`backup written: ${out}`);
+          console.log(
+            `agents: ${manifest.agents.length}  memories: ${memories} (legacy ${legacy}, v1 ${v1})`,
+          );
+          console.log(
+            `policy: ${
+              manifest.policy.included
+                ? 'included (restore requires explicit opt-in)'
+                : 'not included'
+            }`,
+          );
+          console.log('deletion ledger: unavailable_in_1a (no deletion history)');
+          console.log('plaintext archive: contains memory text; store it safely');
+        } finally {
+          if (!lock.release()) {
+            console.error(
+              '[LOCK] warning: the lock file changed before release; ownership was not confirmed ' +
+                'and no file was removed',
+            );
+            code = 1;
+          }
+        }
+        return code;
+      }
+
+      const file = requiredUsage(args, 'file');
+      return printVerifyReport(file, verifyArchive(readArchiveBounded(file), 'agentmemory-backup'));
+    }
+
+    case 'export': {
+      const action = strictAction('export', args);
+      if (action === 'create') {
+        const out = requiredUsage(args, 'out');
+        const agent = requiredUsage(args, 'agent');
+        const root = optional(args, 'root');
+        // Export is intentionally NOT wrapped in the root lock: the API performs
+        // its own optimistic lock checks around two full scans.
+        const manifest = createAgentExport({ root, agentId: agent, outputPath: out });
+        const status = manifest.status_counts;
+        console.log(`export written: ${out}`);
+        console.log(
+          `agent: ${manifest.source_agent_id}  memories: ${manifest.memory_count} ` +
+            `(legacy ${manifest.legacy_count}, v1 ${manifest.v1_count}; ` +
+            `active ${status['active'] ?? 0}, superseded ${status['superseded'] ?? 0}, ` +
+            `archived ${status['archived'] ?? 0})`,
+        );
+        console.log(
+          'note: optimistic double-scan, NOT an atomic snapshot; external writers bypassing ' +
+            'AgentLock are not covered',
+        );
+        console.log('deletion ledger: unavailable_in_1a (no deletion history)');
+        return 0;
+      }
+
+      const file = requiredUsage(args, 'file');
+      return printVerifyReport(file, verifyArchive(readArchiveBounded(file), 'agentmemory-export'));
+    }
+
     case 'lock': {
       const action = optional(args, 'action') ?? 'status';
       if (action === 'status') {
@@ -319,6 +473,13 @@ function main(argv: readonly string[]): number {
           '  reindex  --root <dir> --agent <id>',
           '  search   --root <dir> --agent <id> --query <text> [--include-archived]',
           '  lock     --root <dir> status | lock --root <dir> break --force --reason <why>',
+          '  backup   create --root <dir> --out <file.zip>',
+          '  backup   verify --file <file.zip>',
+          '  export   create --root <dir> --agent <id> --out <file.zip>',
+          '  export   verify --file <file.zip>',
+          '',
+          'export is an optimistic double-scan, not an atomic snapshot; verify only checks',
+          'structure and hashes — restore/import is not implemented in this stage.',
           '  policy   --root <dir> [--set key=true|false]',
           '  pack     --project <dir> --out <dir> --include a,b --review <md> [--test-results <txt>] [--allow-flagged <paths> --allow-reason <text>]',
         ].join('\n'),
@@ -355,5 +516,7 @@ try {
   if (Array.isArray(details)) {
     for (const line of details) console.error(`  - ${String(line)}`);
   }
-  process.exitCode = 1;
+  // Usage errors are exit 2; every other failure stays exit 1 (existing
+  // commands keep their current behaviour).
+  process.exitCode = code === 'USAGE' ? 2 : 1;
 }

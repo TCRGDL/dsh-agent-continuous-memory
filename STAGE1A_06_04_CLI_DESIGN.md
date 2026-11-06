@@ -357,3 +357,24 @@ CLI 必须原样传递这些语义，不额外"帮忙"移动/覆盖/删除文件
 - 完整 Agent 工作空间导出（identity/current/policy/attachments）；
 - 共享读锁或读写锁优化；
 - 改动 Backup/Export/Verify 的业务逻辑。
+
+---
+
+## 十二、复审 v0.1 补充约束（实现前并入）
+
+1. **Verify 有界读取**：不得 `readFileSync(--file)` 后再检查 Buffer。使用 `ARCHIVE_LIMITS.maxArchiveBytes`（不要复制常量），在同一打开句柄上 `fstat` 检查普通文件/非链接/大小后，按大小精确分配读取；读完多读 1 字节检测增长。超限直接报错、不调用 `verifyArchive()`。
+2. **命令级参数 allowlist 与重复检查**：
+
+   | 命令 | 允许参数 |
+   | --- | --- |
+   | `backup create` | `--root`、`--out` |
+   | `backup verify` | `--file` |
+   | `export create` | `--root`、`--agent`、`--out` |
+   | `export verify` | `--file` |
+
+   拒绝未知参数、重复参数、重复或未知子命令、额外位置参数 → `USAGE` / exit 2，且不创建锁、不产出归档。`--json` 本轮不实现（避免半稳定 schema）。
+3. **摘要动态化**：Backup 的 policy 状态必须依据 `manifest.policy.included` 输出 included/not included；Verify 必须分别输出 `archive entries`（ZIP 条目数）、`payload files`（manifest.files 数量）、`payload bytes`（payload 字节合计），并保留 `tombstone payload: 0 bytes; deletion history: unavailable_in_1a`。
+
+退出码（已确认）：0 成功；2 参数/子命令错误；3 归档验证失败；1 锁冲突、I/O、完整性、发布失败。锁释放失败：成功命令不得返回 0；已失败命令保留原退出码并附加 `[LOCK]` 警告。
+
+锁矩阵（已确认）：`backup create` CLI 显式持锁并传句柄；`export create` 不持锁；两个 `verify` 不访问记忆根、不取锁。

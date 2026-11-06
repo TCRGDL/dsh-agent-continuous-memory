@@ -65,7 +65,7 @@ pnpm test                        tests 257 / pass 253 / fail 0 / skipped 4
 
 ## 六、已知限制
 
-1. **最终锁检查没有独立测试**：实现里在第二次扫描后与发布前各查一次 `lockStatus`，但没有可在两次扫描之间注入写者的测试钩子；`export_aborts_when_root_lock_is_held_at_start` 覆盖了初检。
+1. ~~最终锁检查没有独立测试。~~ 已由 `export_rechecks_lock_before_publishing` 覆盖（内部 seam 驱动第三次检查），不再列为已知缺口。
 2. 导出不阻止写入，只发现可观测的竞争（设计 §4.2 明确如此表述）。
 3. 1a-6.1 的 verifier 只核对容器/manifest/字节数/SHA-256，不解析 JSONL 行级语义；行级 schema 与计数交叉核对由本创建器保证，`verifyArchive()` 不重复验证。
 4. 不含 policy、index、lock；tombstone 为空占位，不提供删除历史或防复活保证。
