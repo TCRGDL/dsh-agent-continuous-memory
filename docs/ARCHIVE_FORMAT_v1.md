@@ -59,6 +59,13 @@ tombstones.jsonl        # 必须存在，且 0 字节
 - `memory_count = legacy_count + v1_count`，`status_counts` 只允许 `active/superseded/archived`、非负、三项齐全且合计等于 `memory_count`；
 - 行级 JSONL schema 与 `record_format` 语义核对留给 1a-6.3；当前验证器只核对容器、manifest schema、条目字节数与 SHA-256。
 
+## 3.1 Export 的一致性边界
+
+- Export 不获取根级独占锁，采用乐观协议：初始/发布前 `lockStatus` 检查 + 两次完整扫描；
+- 它**不是原子快照**，不阻止写入；只检测遵守 `AgentLock` 协议的写者与双扫描可观察到的竞争（新增/删除/替换/字节或格式变化/`dev+ino` 变化）；
+- 绕过 `AgentLock` 的任意外部写入不在保证范围内；
+- 行内 `source_record_sha256` 是源 `.md` 文件字节指纹，**不是**该 JSONL 行的完整性摘要；JSONL 完整性由 `manifest.files[].sha256` 负责，且前者不能从解析后的 `meta`/`body` 重新计算。
+
 ## 4. 删除历史（1a 限制）
 
 - Backup 与 Export 的 `tombstones.jsonl` **必须严格 0 字节**；非空即拒绝，即使 JSONL 合法、SHA-256 正确。

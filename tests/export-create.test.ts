@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
-import { createAgentExport } from '../src/backup/export.ts';
+import { __setExportLockProbeForTests, createAgentExport } from '../src/backup/export.ts';
 import { readStoredZip } from '../src/backup/archive.ts';
 import { verifyArchive } from '../src/backup/verify.ts';
 import { stageDeletion } from '../src/storage/deletion.ts';
+import { sha256 } from '../src/core/hash.ts';
+import type { LockStatus } from '../src/core/lock.ts';
 
 const dirs: string[] = [];
 
@@ -79,6 +90,16 @@ function writeLegacyCard(f: Fixture, id: string, kind = 'experience'): void {
     ].join('\n'),
     'utf8',
   );
+}
+
+function readdirSnapshot(dir: string): Array<[string, string]> {
+  return readdirSync(dir)
+    .sort()
+    .map((name) => {
+      const path = join(dir, name);
+      const stat = lstatSync(path);
+      return [name, stat.isFile() ? sha256(readFileSync(path)) : 'dir'] as [string, string];
+    });
 }
 
 describe('agent export creator', () => {
@@ -326,5 +347,48 @@ describe('agent export creator', () => {
       ids.add(String(record['id']));
     }
     assert.equal(ids.size, manifest.memory_count);
+  });
+
+  test('export_rechecks_lock_before_publishing', () => {
+    const f = fixture();
+    f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
+    const memoriesDir = f.service.store.memoriesDirPath();
+    const before = readdirSnapshot(memoriesDir);
+    const rootBefore = readdirSnapshot(f.root);
+
+    let calls = 0;
+    __setExportLockProbeForTests((root) => {
+      calls += 1;
+      if (calls >= 3) {
+        const held: LockStatus = {
+          held: true,
+          path: join(root, '.lock'),
+          info: {
+            version: 1,
+            pid: process.pid,
+            host: 'test-host',
+            nonce: '0'.repeat(16),
+            acquiredAt: '2026-11-06T00:00:00.000Z',
+          },
+          pidAlive: true,
+        };
+        return held;
+      }
+      return { held: false, path: join(root, '.lock') };
+    });
+
+    try {
+      assert.throws(
+        () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+        { name: 'LockError' },
+      );
+    } finally {
+      __setExportLockProbeForTests(null);
+    }
+
+    assert.equal(calls, 3, 'initial, post-scan and pre-publish checks all ran');
+    assert.equal(existsSync(f.output), false, 'no archive may be published');
+    assert.deepEqual(readdirSnapshot(memoriesDir), before, 'source cards must not change');
+    assert.deepEqual(readdirSnapshot(f.root), rootBefore, 'source root must not change');
   });
 });

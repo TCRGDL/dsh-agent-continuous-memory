@@ -30,6 +30,7 @@ import {
 } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import { lockStatus } from '../core/lock.ts';
+import type { LockStatus } from '../core/lock.ts';
 import { statusOf } from '../core/meta.ts';
 import type { StoredMeta } from '../core/memory-types.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
@@ -56,8 +57,20 @@ interface SnapshotRecord {
   ino: bigint;
 }
 
+type LockProbe = (root: string) => LockStatus;
+let probeLockStatus: LockProbe = lockStatus;
+
+/**
+ * Test-only dependency seam. Deliberately **not** re-exported from
+ * `src/index.ts`: the public API stays `CreateExportOptions`-only, while tests
+ * can drive the late lock checks deterministically.
+ */
+export function __setExportLockProbeForTests(probe: LockProbe | null): void {
+  probeLockStatus = probe ?? lockStatus;
+}
+
 function assertUnlocked(root: string): void {
-  const status = lockStatus(root);
+  const status = probeLockStatus(root);
   if (!status.held) return;
   const holder = status.info
     ? `pid ${status.info.pid} since ${status.info.acquiredAt}`
