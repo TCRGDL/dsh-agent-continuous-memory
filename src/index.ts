@@ -40,6 +40,8 @@ export { normalizeCreateInput } from './core/create-input.ts';
 export { createFaultFsOps, nodeFsOps } from './core/fsops.ts';
 export { AgentLock, breakLock, lockStatus } from './core/lock.ts';
 export { createRootBackup } from './backup/create.ts';
+export { createAgentExport } from './backup/export.ts';
+export type { CreateExportOptions } from './backup/export.ts';
 export type { CreateBackupOptions } from './backup/create.ts';
 export { verifyArchive } from './backup/verify.ts';
 export type { ArchiveKind, BackupManifest, ExportManifest, VerifyReport } from './backup/verify.ts';

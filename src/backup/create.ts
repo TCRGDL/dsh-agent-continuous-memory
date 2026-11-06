@@ -38,6 +38,7 @@ import { resolveMemoryRoot } from '../core/paths.ts';
 import { readDeletionJournalFile } from '../storage/deletion.ts';
 import { scanMemories } from '../storage/scan.ts';
 import { createZip } from '../review/zip.ts';
+import { publishArchive } from './publish.ts';
 import { verifyArchive } from './verify.ts';
 import type { BackupManifest } from './verify.ts';
 
@@ -234,37 +235,6 @@ function recheckSources(sources: readonly SourceFile[]): void {
   }
 }
 
-function publish(outputPath: string, buffer: Buffer): void {
-  const target = resolve(outputPath);
-  const parent = dirname(target);
-  const parentStat = lstatOrNull(parent);
-  if (parentStat === null || !parentStat.isDirectory()) {
-    throw new ValidationError(`backup output directory does not exist: ${parent}`);
-  }
-  if (lstatOrNull(target) !== null) {
-    throw new ValidationError(`backup output already exists, refusing to overwrite: ${target}`);
-  }
-
-  const temp = join(parent, `.${basename(target)}.${process.pid}.tmp`);
-  const identity: FileIdentity | null = writeExclusive(temp, buffer);
-  try {
-    renameWithRetry(temp, target);
-  } catch (error) {
-    removeIfSameFile(temp, identity);
-    throw error;
-  }
-
-  // The archive was verified in memory before publishing; re-read the published
-  // bytes to catch a write that did not land as intended. Never delete a file
-  // here: it already has the final name.
-  const written = readFileVerified(target, 'published backup');
-  if (sha256(written) !== sha256(buffer)) {
-    throw new IntegrityError(
-      `backup ${target} was published but its bytes do not match what was verified; ` +
-        'inspect the file before deleting it',
-    );
-  }
-}
 
 export function createRootBackup(options: CreateBackupOptions): BackupManifest {
   const root = resolveMemoryRoot(options.root);
@@ -368,6 +338,6 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     throw new ValidationError('backup output must not be written inside agents/ or policy/');
   }
   mkdirSync(dirname(target), { recursive: true });
-  publish(target, buffer);
+  publishArchive(target, buffer);
   return manifest;
 }
