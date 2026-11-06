@@ -699,7 +699,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1a-6.3: optimistic export (256 tests)
+## HISTORICAL — stage 1a-6.3: optimistic export (256 tests)
 
 recorded_at: 2026-11-06T18:56:43.0672696+08:00
 source_sha256: 90234b38010171983e0b4c2f282338e433cb2b6cb09baddf629a7cb787abafbd  (tracked files except this log)
@@ -728,3 +728,35 @@ skipped:
   ﹣ memory directories and files are owner-only on POSIX (0.327ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
   ﹣ the policy file is owner-only on POSIX (0.119ms) # POSIX mode bits are not meaningful on Windows
   ﹣ refuses a file link to a memory file (9.393ms) # cannot create file links here
+
+---
+
+## CURRENT — stage 1a-6.3 rev 2: late lock check covered (257 tests)
+
+recorded_at: 2026-11-06T19:53:28.0726957+08:00
+source_sha256: e0a28b6bf7acdb93ca55999b5214e95fedff0f090b030a3207bc7d925d219512  (tracked files except this log)
+commit:        7630fac6e4829be88760f1e24a061a995f75aaef
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 257
+  ℹ suites 20
+  ℹ pass 253
+  ℹ fail 0
+  ℹ skipped 4
+  exit=0
+
+skipped:
+  ﹣ backup_rejects_linked_policy_file (14.4409ms) # cannot create file links
+  ﹣ memory directories and files are owner-only on POSIX (0.7537ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2141ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (35.7656ms) # cannot create file links here
