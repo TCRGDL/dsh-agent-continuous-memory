@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,39 @@ function tempDir(): string {
 
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  test('cli_strict_command_missing_flag_value_exits_two', () => {
+    const f = fixture();
+    const result = run(['backup', 'create', '--root', f.root, '--out']);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /USAGE/);
+    assert.equal(existsSync(f.out), false);
+    assert.equal(existsSync(join(f.root, '.lock')), false);
+  });
+
+  test('cli_strict_command_flag_value_cannot_be_another_flag', () => {
+    const f = fixture();
+    const result = run(['backup', 'create', '--root', '--out', f.out]);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /USAGE/);
+    assert.equal(existsSync(f.out), false);
+    assert.equal(existsSync(join(f.root, '.lock')), false);
+  });
+
+  test('cli_verify_rejects_symlinked_archive', (t) => {
+    const f = fixture();
+    assert.equal(run(['backup', 'create', '--root', f.root, '--out', f.out]).status, 0);
+    const link = join(tempDir(), 'linked.zip');
+    try {
+      symlinkSync(f.out, link);
+    } catch {
+      return t.skip('cannot create file links in this environment');
+    }
+
+    const result = run(['backup', 'verify', '--file', link]);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /INTEGRITY/);
+  });
+
 });
 
 interface RunResult {

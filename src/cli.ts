@@ -27,7 +27,7 @@ interface Args {
 
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
 
-/** Commands that never take the single-writer lock. */
+/** Commands that bypass the generic lock wrapper and manage locking themselves. */
 const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export']);
 
 /** Commands with strict subcommand parsing (1a-6.4). */
@@ -83,6 +83,11 @@ function parseArgs(argv: readonly string[]): { command: string; args: Args } {
     }
     const value = rest[i + 1];
     if (value === undefined || value.startsWith('--')) {
+      // Missing values are usage errors for the strict commands (exit 2);
+      // existing commands keep their historical ValidationError behaviour.
+      if (STRICT_COMMANDS.has(command)) {
+        throw new UsageError(`flag --${name} needs a value`);
+      }
       throw new ValidationError(`flag --${name} needs a value`);
     }
     args[name] = value;
@@ -382,8 +387,8 @@ function main(argv: readonly string[]): number {
         } finally {
           if (!lock.release()) {
             console.error(
-              '[LOCK] warning: the lock file changed before release; ownership was not confirmed ' +
-                'and no file was removed',
+              '[LOCK] warning: the archive may already exist, but the lock file changed before release; ' +
+                'ownership was not confirmed and no file was removed',
             );
             code = 1;
           }

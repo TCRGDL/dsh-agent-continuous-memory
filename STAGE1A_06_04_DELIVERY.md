@@ -54,9 +54,9 @@
 
 ---
 
-## 二、测试（新增 13 条，合计 270）
+## 二、测试（新增 16 条，合计 273）
 
-`cli_backup_create_writes_archive`、`cli_backup_create_rejects_existing_output`、`cli_backup_create_lock_conflict`、`cli_backup_policy_summary_is_dynamic`、`cli_backup_verify_accepts_valid_archive`、`cli_verify_rejects_corrupted_archive`、`cli_verify_does_not_require_root_or_agent`、`cli_verify_rejects_oversized_archive_before_reading`、`cli_export_create_writes_outside_root`、`cli_export_create_aborts_when_locked`、`cli_export_create_rejects_output_inside_root`、`cli_usage_errors_exit_two_without_side_effects`、`cli_help_lists_backup_and_export`。
+`cli_backup_create_writes_archive`、`cli_backup_create_rejects_existing_output`、`cli_backup_create_lock_conflict`、`cli_backup_policy_summary_is_dynamic`、`cli_backup_verify_accepts_valid_archive`、`cli_verify_rejects_corrupted_archive`、`cli_verify_does_not_require_root_or_agent`、`cli_verify_rejects_oversized_archive_before_reading`、`cli_export_create_writes_outside_root`、`cli_export_create_aborts_when_locked`、`cli_export_create_rejects_output_inside_root`、`cli_usage_errors_exit_two_without_side_effects`、`cli_help_lists_backup_and_export`、`cli_strict_command_missing_flag_value_exits_two`、`cli_strict_command_flag_value_cannot_be_another_flag`、`cli_verify_rejects_symlinked_archive`。
 
 关键断言：
 
@@ -71,7 +71,7 @@
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 270 / pass 266 / fail 0 / skipped 4
+pnpm test                        tests 273 / pass 268 / fail 0 / skipped 5
 ```
 
 ---
@@ -101,3 +101,36 @@ pnpm test                        tests 270 / pass 266 / fail 0 / skipped 4
 1. `LOCK_EXEMPT` 同时豁免 `backup`/`export` 是否足够清晰，还是应改为显式白名单字段。
 2. Verify 的 `archive entries` 是否应排除目录条目（当前 writer 不生成目录条目，因此等于文件数）。
 3. Backup 释放失败返回 1 的策略是否合适（成功但锁状态不确定）。
+
+---
+
+## 六、复审 v0.1 修正
+
+### P1：strict 命令缺少 flag 值 → `USAGE` / exit 2
+
+`parseArgs()` 在 `STRICT_COMMANDS`（`backup`/`export`）下，遇到 `--flag` 缺少值或下一个 token 仍是 `--flag` 时抛 `UsageError`；既有命令保持 `ValidationError` 行为不变。
+
+测试：`cli_strict_command_missing_flag_value_exits_two`、`cli_strict_command_flag_value_cannot_be_another_flag`（均断言 exit 2、`[USAGE]`、无 `.lock`、无归档）。
+
+### P2：Windows 上的符号链接拒绝
+
+`readArchiveBounded()` 改为跨平台身份复核：
+
+1. 先 `lstat(path, {bigint:true})`：拒绝符号链接、非普通文件、`nlink > 1`；
+2. `openSync`（平台支持时仍带 `O_NOFOLLOW`）；
+3. `fstatSync(fd, {bigint:true})` 后比较 `dev`/`ino` 与 lstat 快照，不一致即拒绝（防止检查与打开之间被替换）；
+4. 保留大小上限、同一 fd 有界读取、读后多读 1 字节检测增长。
+
+测试：`cli_verify_rejects_symlinked_archive`。当前 Windows 环境无法创建文件链接，测试在 `symlinkSync` 失败时 `t.skip` 并写明原因；在可创建链接的环境（Linux 审查容器）会实际执行并断言 `INTEGRITY` / exit 1。
+
+### 其它
+
+- `LOCK_EXEMPT` 注释改为“跳过通用锁包装器、由子命令自行管理”，不表示 backup 永远不加锁；
+- Backup 释放失败警告补充“归档可能已经存在”，避免用户误以为需要立即重试覆盖。
+
+### 修正后实测
+
+```
+pnpm typecheck   exit=0
+pnpm test        tests 273 / pass 268 / fail 0 / skipped 5
+```
