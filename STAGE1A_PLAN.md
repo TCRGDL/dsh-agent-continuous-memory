@@ -109,14 +109,16 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - `docs/ARCHIVE_FORMAT_v1.md`：备份/导出 v1 格式契约
 ---
 
-## 七、拟议下一阶段：1a-7 Identity & Workspace（未批准）
+## 七、下一阶段：1a-7 Identity & Workspace（已采纳，设计待复审）
 
-讨论稿提出在 1a-6 之后插入 **1a-7：Agent Identity & Workspace**，随后才是 1b（删除与恢复）、1c（Restore/Import）。
+依据 2026-11-07 复审决议，阶段顺序正式调整为 **1a-7 → 1b → 1c**；v0.9 计划书保留为历史基线，变更记录见 `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`。
 
-本轮只提交设计：
+1a-7 范围：`workspace.json`、legacy 兼容、显式初始化/迁移、派生 registry、三方确认的身份分化事务、Backup v2；Export 保持 v1 memory-only。
 
-- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：三层模型、冲突清单、分化协议、最小实现路径；
-- `docs/adr/ADR-AGENT-IDENTITY-002.md`：运行分支、记忆归属、显式分化（提议中）；
-- `STAGE1A_07_DISCUSSION_RESPONSE.md`：对讨论稿的独立评价与修正建议。
+设计文档：
 
-**该阶段顺序尚未批准**；在复审确认前不修改代码、不改 Backup/Export 格式。
+- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：Workspace 格式、分化协议、Backup v2 契约、最小实现路径；
+- `docs/adr/ADR-AGENT-IDENTITY-002.md`：运行分支、记忆归属、显式分化（v0.2，设计采纳）；
+- `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`：阶段顺序与迁移说明。
+
+**设计复审通过前不修改业务代码、不启用 Backup v2。**

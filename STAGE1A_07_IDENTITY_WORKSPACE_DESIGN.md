@@ -1,187 +1,52 @@
-# Stage 1a-7 设计草案：Agent Identity & Workspace（分支与分化）
+# Stage 1a-7 设计：Agent Identity & Workspace（分支、Workspace 与显式分化）
 
-- **版本**：v0.1（2026-11-07）
-- **状态**：设计评审用，**不修改业务代码**
-- **依据**：`AgentMemory 身份连续性补充讨论稿`、`ADR-AGENT-IDENTITY-001`、`ADR-AGENT-IDENTITY-002`、已验收的 1a-6 代码
-- **结论先行**：三层模型（Agent / Branch / Run）方向正确，但必须做三处收窄——**分支不落成 Agent 目录、`run_id` 不写进记忆、`parent_agent_id` 改为 `shared_origin`**。1a-7 只冻结身份与 Workspace 模型，不实现分支运行时和自动分化。
-
----
-
-## 一、独立评价
-
-### 赞成
-
-1. **把"分支"和"新 Agent"分开**：多线程调度不应触发身份注册，这是全文最重要的一条。
-2. **区分 Agent / Branch / Run 三层**：符合已有 ADR 的身份与运行载体分离原则。
-3. **分化需要显式事件**：复制 Workspace ≠ 建立新个体；分化应是可审计、可追溯、不可静默发生的操作。
-4. **共同起源而非主从**："亲生姐妹"的类比比 `parent_agent_id` 更准确。
-5. **记忆保留来源**：主 Agent 未亲历的事情不得写成主 Agent 亲历，与现有 `origin` 字段的语义一致。
-
-### 需要收窄或纠正
-
-| 讨论稿表述 | 问题 | 建议 |
-| --- | --- | --- |
-| `branch_id` 作为可选持久标识 | 如果允许"分支记忆独立存储"，最自然的实现是 `agents/<branch_id>/`，而这会破坏 Backup/Export 的"一个 Agent = 一个目录"契约 | 1a-7 中 `branch_id` **只是记忆来源标签**，不产生新目录；分支记忆独立存储留给后续阶段重新设计 |
-| `run_id` 出现在记忆模型表 | 每次运行写进长期记忆会把执行细节污染成身份数据 | `run_id` 仅用于日志/审计，**不进入 `meta`** |
-| `memory_scope`（Agent/Branch/Run 三层记忆） | 与现有根级策略、单写者锁、Backup 枚举冲突；当前没有任何机制承载 Run 级记忆 | 先用"Agent 级记忆 + 可选 `origin_branch_id` 标签"表达；**不引入独立记忆库** |
-| `parent_agent_id` | 暗示永久主从、所有权、可写共享 | 改用 `fork_event_id` / `shared_origin`，两边对称记录同一事件 |
-| 分支可以有不同的"性格表现" | 性格配置容易被误读为身份差异 | 人格/风格属于运行配置（`persona_ref`），不写入身份元数据，也不参与身份判定 |
-| 分化由谁发起未定 | 模型自触发会变成权限漏洞 | 必须由可信宿主/用户确认；模型只能**提议**，不能执行 |
+- **版本**：v0.2（2026-11-07，依据复审决议 v0.1 修订）
+- **状态**：设计待复审；**不修改业务代码**
+- **配套**：`ADR-AGENT-IDENTITY-002`（v0.2）、`docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`
+- **一句话**：分支可以成长为姐妹，但不能因为复制了记忆就被系统误判为另一个人；也不能因为她们有共同过去，就永远被绑在同一份记忆里。
 
 ---
 
-## 二、与当前代码/格式/ADR 的冲突清单（源码证据）
+## 一、冻结的决策
 
-### C1：分支不能存成 Agent 目录
-
-- 当前布局：`<root>/agents/<agent_id>/{memories,identity.md,current.md,index.json,deletion-journal.json,quarantine}`（`src/core/paths.ts:36-60`）；
-- Backup 枚举根下 `agents/` 的每个子目录并 `assertAgentId()`，再按 Agent 逐一打包（`src/backup/create.ts:239` 起；根 allowlist `:60`）；
-- Export 以 `source_agent_id` 为边界（`src/backup/verify.ts:53`）；
-- 如果分支落成 `agents/<branch_id>/`，Backup 会把它当独立 Agent，Export 会把它当另一个 Agent，直接破坏 1a-6 契约。
-- **结论**：分支必须是 Agent 内部的概念，不得成为 `agents/` 的兄弟目录。
-
-### C2：任何新的 Agent 级文件都会触发 Backup 格式升级
-
-- Agent 目录 allowlist 目前固定为 `memories/quarantine/deletion-journal.json/index.json/identity.md/current.md`（`src/backup/create.ts:61-68`），未知条目 fail-closed；
-- 新增 `workspace.json`、`forks/<event>.json` 等文件 → Backup v1 会拒绝整个根；
-- 根级新增 registry 目录同样会被根 allowlist 拒绝（`:60`）。
-- **结论**：1a-7 实现时必须把 Backup/Export 升到 **format_version 2**，显式 allowlist 新文件并更新 verifier；不能靠"忽略未知文件"兼容。
-
-### C3：分支级权限与当前策略模型冲突
-
-- 策略是根级单文件 `policy/policy.json`（`src/core/paths.ts:57`），没有 per-agent / per-branch 授权；
-- 不同分支不同权限在 1a-7 不可实现；
-- **结论**：分支继承 Agent 权限，不能提升；per-branch ACL 留到策略模型升级阶段。
-
-### C4：并发分支与单写者锁冲突
-
-- 根级 `AgentLock` 是单写者锁（`src/core/lock.ts`；CLI 对普通命令统一加锁）；
-- 多个分支同时写同一根仍会互相阻塞/覆盖；
-- **结论**：分支可以是并发计算单元，但写记忆必须串行；1a-7 不实现分支运行时与协调层。
-
-### C5：`origin` 字段不是"谁经历的"
-
-- 现有 `V1Meta.origin` 取值为 `experienced / learned / inferred`（`src/core/memory-types.ts:96`），描述认识论来源；
-- 讨论稿的 "主 Agent 亲历 / 分支亲历 / 外部 / 推断" 是**两层信息**：谁 + 如何得知；
-- **结论**：保留 `origin` 语义；新增可选的 `origin_branch_id` 表达"哪个分支产生"，不要复用 `origin` 表达归属。
-
-### C6：Export 的 JSONL 对新增 meta 字段是宽松的
-
-- Export 验证器只校验容器、manifest、字节数与 SHA-256，不解析行级 meta 语义（1a-6.3 文档已声明）；
-- 因此卡片新增 `origin_branch_id` 不会破坏现有 Export v1；
-- 但**workspace/fork 文件**属于新 payload，仍需要格式 v2（见 C2）。
-
-### C7：ADR-001 与新模型不冲突，但需要一个扩展 ADR
-
-- ADR-001 已确定"分叉产生新 `agent_id`、继承记忆保留来源、身份不等于权限"；
-- 本讨论补充"分支默认不分化、共同起源对称表达、run 不持久化"；
-- **结论**：新增 `ADR-AGENT-IDENTITY-002` 扩展，不重写 001。
-
-### C8：阶段编号需要调整
-
-- v0.9 计划只有 1a / 1b，没有 1a-7；
-- 讨论稿提议 1a-7（Identity & Workspace）→ 1b（Deletion）→ 1c（Restore）；
-- **结论**：这是**计划变更**，需要在 `STAGE1A_PLAN.md` 与 v0.9 计划中显式记录，不能只写在讨论稿里。
+| # | 决策 |
+| --- | --- |
+| 1 | 分化采用**物理复制**；复制范围是分化时刻通过完整性检查的 active/superseded/archived 卡片；不复制 quarantine；有未解决删除事务或扫描问题时禁止分化 |
+| 2 | 复制**保留 memory ID**，逻辑主键为 `(agent_id, memory_id)`；`agentId` 必须改写为目标 Agent；来源由权威 fork 事件记录 |
+| 3 | `workspace.json` 放在 `agents/<agent_id>/`；**Backup 升级 v2**；**Export 保持 v1**（memory-only） |
+| 4 | Registry **由扫描派生**，不建根级权威 registry |
+| 5 | 分化采用**三方确认 + 宿主执行**；确认绑定同一 `fork_event_id`、双方 `agent_id`、共同记忆清单摘要 |
+| 6 | 阶段顺序正式采用 **1a-7 → 1b → 1c**；v0.9 保留为历史基线，通过 addendum 记录 |
 
 ---
 
-## 三、建议的概念与字段
+## 二、现有代码与格式的约束（源码证据）
+
+| # | 约束 | 证据 | 设计含义 |
+| --- | --- | --- | --- |
+| C1 | `agents/` 下每个目录都被当作独立 Agent | `src/core/paths.ts:36-60`；`src/backup/create.ts:239` 起；Export `source_agent_id`（`src/backup/verify.ts:53`） | 分支不得写成 `agents/<branch_id>/` |
+| C2 | Agent 目录严格 allowlist，未知文件 fail-closed | `src/backup/create.ts:61-68` | `workspace.json` 必须走 Backup v2 |
+| C3 | 根 allowlist 固定 | `src/backup/create.ts:60` | `forks/`、`staging/` 需在 v2 显式加入 |
+| C4 | 读取时校验卡片 `agentId` 与 Store 一致 | `LocalMemoryStore` / scan | 副本必须重写 `agentId`，不能声明逐字节相同 |
+| C5 | `origin` 是 `experienced/learned/inferred` | `src/core/memory-types.ts:96` | 不得复用为归属字段 |
+| C6 | 根级单份 policy | `src/core/paths.ts:57` | 无 per-Agent/per-Branch ACL，只能承诺"不扩大授权" |
+| C7 | 根级单写者锁 | `src/core/lock.ts` | 分支可并发计算，写记忆必须串行 |
+| C8 | v0.9 无 1a-7 | 主计划书 | 通过版本化 addendum 变更顺序 |
+
+---
+
+## 三、概念与字段（最终）
 
 ### 3.1 身份层
 
 | 字段 | 位置 | 规则 |
 | --- | --- | --- |
-| `agent_id` | 目录名 + 卡片 `agentId` | 沿用 `/^[a-z0-9][a-z0-9_-]{1,31}$/`（`access-policy.ts:26`） |
-| `workspace.template_version` | `agents/<id>/workspace.json` | 标准模板版本，可识别；模板升级不覆盖已有记忆 |
-| `agent.created_at` / `display_name` | 同上 | 仅元数据，不参与身份判定 |
+| `agent_id` | 目录名 + 卡片 `agentId` | 沿用 `/^[a-z0-9][a-z0-9_-]{1,31}$/` |
+| `workspace.json` | `agents/<id>/workspace.json` | 机器可验证元数据；可信宿主管理 |
+| `identity.md` | `agents/<id>/identity.md` | 叙述性自我描述；与 workspace 分离 |
+| `current.md` | `agents/<id>/current.md` | 当前状态；不参与身份判定 |
 
-### 3.2 分支与运行
-
-| 字段 | 位置 | 规则 |
-| --- | --- | --- |
-| `origin_branch_id` | 卡片 meta（可选） | 分支来源标签；`[a-z0-9][a-z0-9_-]{0,31}`；不代表新 Agent |
-| `branch.persona_ref` | 运行配置（宿主侧） | 性格/风格配置，不进入身份元数据 |
-| `run_id` | 日志/审计 | 不写卡片 |
-
-### 3.3 分化
-
-| 字段 | 位置 | 规则 |
-| --- | --- | --- |
-| `fork_event_id` | 双方 `workspace.json` | 同一事件 ID；即 `shared_origin` |
-| `forked_from_agent_id` | 新 Agent workspace | 仅记录来源，不构成主从 |
-| `forked_at` | 双方 workspace | UTC ISO |
-| `common_memory_cutoff` | 双方 workspace | 共同记忆截面的描述（时间 + 记忆清单摘要） |
-| `common_memory_digest` | 双方 workspace | 复制清单的 SHA-256，用于验证共同过去一致 |
-
-**不使用** `parent_agent_id`；姐妹关系由 `fork_event_id` 推导。
-
----
-
-## 四、分化协议（设计，不实现）
-
-### 4.1 前置条件
-
-1. 调用方持有根级 `AgentLock`（分化是写操作）；
-2. 源 Agent 无未解决删除事务、`quarantine/` 为空、扫描无 issue；
-3. 新 `agent_id` 可用且通过正则；
-4. 用户/可信宿主显式确认（模型只能提议）；
-5. `fork_event_id` 全局唯一，重复请求幂等返回已有事件。
-
-### 4.2 步骤（建议）
-
-1. 生成 `fork_event_id`；
-2. 在临时目录创建新 Agent 骨架（`memories/` + `workspace.json`）；
-3. 复制源 Agent 共同记忆（原始字节），并写入共同截面摘要；源目录**只读**；
-4. 写入双方 workspace 的分化元数据（源 Agent 侧只追加 `forks/<event>.json` 或 workspace 事件列表，不改记忆）；
-5. fsync 文件内容（目录 fsync 留 1b/持久化阶段）；
-6. 原子 rename 到 `agents/<new_id>/`；
-7. 发布 fork 事件记录；
-8. 释放锁。
-
-### 4.3 复制策略（需拍板）
-
-| 方案 | 优点 | 缺点 |
-| --- | --- | --- |
-| A. 物理复制记忆卡 | 简单、可离线、与现有 Backup/Export 一致 | 空间翻倍；memory id 跨 Agent 重复 |
-| B. 只读引用（内容寻址） | 省空间、天然一致 | 需要新的内容存储层，超出 1a 范围 |
-
-**建议 1a-7 采用 A**，并明确：memory id 仅在 Agent 内唯一；未来 Import 必须处理跨 Agent 重复 ID。复制后的卡片保留 `fork_event_id` 来源标记。
-
-### 4.4 中断与幂等
-
-- 临时目录 + `fork_event_id` 命名，失败清理；
-- 重试同一事件：若目标已存在且事件匹配 → 幂等成功；不匹配 → 拒绝；
-- 源 Agent 永远不被修改（除追加 fork 事件记录）；
-- 不删除、不覆盖已存在的目标 Agent 目录。
-
----
-
-## 五、记忆分层与整合（建议）
-
-| 层 | 存储 | 说明 |
-| --- | --- | --- |
-| Agent 级长期记忆 | `agents/<id>/memories/` | 所有已整合/待整合卡片；`status` 控制可见性 |
-| 分支局部经验 | 同一目录，卡片带 `origin_branch_id` | 不单独建目录；默认参与 Agent 检索，可按 branch 过滤 |
-| Run 级上下文 | 不落盘 | 由宿主/Adapter 管理，任务结束清理 |
-
-**整合规则**：主 Agent 把分支经验写成新卡片时，`origin` 不得为 `experienced`（除非亲历），`sourceRefs` 指向分支来源卡片，`certainty` 按证据设置；不得把分支经历直接改写为主 Agent 亲历。
-
----
-
-## 六、Registry / Workspace 的最小模型
-
-### 6.1 建议文件
-
-```text
-<root>/agents/<agent_id>/workspace.json     # 权威：身份元数据、模板版本、分化事件
-<root>/agents/<agent_id>/memories/*.md      # 不变
-```
-
-- `workspace.json` 成为 Agent 级唯一新增权威文件；
-- registry（列表/姐妹查询）**由扫描 workspace.json 派生**，不建根级权威索引；
-- 这样根 allowlist 不变，只有 Agent 目录 allowlist 增加一个文件 → Backup v2。
-
-### 6.2 workspace.json 草案
+`workspace.json`（文件格式 v1，**不是** Backup 格式版本）：
 
 ```json
 {
@@ -191,98 +56,192 @@
   "display_name": "Fenix",
   "created_at": "2026-11-07T00:00:00.000Z",
   "template_version": 1,
-  "fork": {
-    "shared_origin": "fork-20261107-aaaaaa",
-    "forked_from_agent_id": "fenix",
-    "forked_at": "2026-11-07T00:00:00.000Z",
-    "common_memory_cutoff": "2026-11-07T00:00:00.000Z",
-    "common_memory_count": 42,
-    "common_memory_digest": "…"
-  }
+  "fork_event_id": "fork-20261107-aaaaaa"
 }
 ```
 
-非分化 Agent 的 `fork` 为 `null`；`forked_from_agent_id` 只是来源记录，不是所有权。
+- 非分化 Agent：`fork_event_id: null`；
+- 无该文件 = legacy，不虚构历史；
+- 模板版本只描述 Workspace 结构，不覆盖已有身份/记忆。
+
+### 3.2 分支与运行
+
+| 字段 | 位置 | 规则 |
+| --- | --- | --- |
+| `origin_branch_id` | 卡片 meta（可选） | 来源标签；不改变所有者；阶段内也可用 `branch:<id>` 标签 |
+| `persona_ref` | 宿主运行配置 | 性格/风格；不进入 `workspace.json` |
+| `run_id` | 日志/诊断 | **不写卡片** |
+
+### 3.3 分化
+
+| 字段 | 位置 | 规则 |
+| --- | --- | --- |
+| `fork_event_id` | `forks/<id>.json` + 双方 workspace 引用 | 唯一权威事件；workspace 中只是引用/缓存 |
+| `source_agent_id` / `target_agent_id` | fork 事件 | 分化双方 |
+| `confirmed_by` | fork 事件 | user / source_agent / branch 三条确认记录（时间、方式、主体） |
+| `common_memory_*` | fork 事件 | 规范化清单 + 摘要 + 数量 + 截断时间 |
+| `status` | fork 事件 | `committed` / `aborted`（发布后不可原地改写） |
+
+**不使用 `parent_agent_id`**；姐妹关系由共同 `fork_event_id` 推导。
 
 ---
 
-## 七、对讨论稿 A–E 问题的直接回答
+## 四、分化协议
 
-### A. 身份与分支模型
+### 4.1 三方确认（宿主执行）
 
-1. **赞成三层**，但 `run_id` 只做日志，不进记忆；
-2. **分支可持久也可不持久**：1a-7 只要求 `branch_id` 是稳定标签；分支生命周期由宿主管理，不在存储层强制；
-3. 区分标准：**是否被宿主明确指派 `branch_id` 并允许写入记忆**。工具调用/后台任务默认不是分支；
-4. 性格差异放 `persona_ref`（运行配置），不进入 `agent_id`/`workspace.json` 的身份字段。
+1. **原 Agent** 确认该分支不再只是任务延展，并认可分化后双方独立；
+2. **拟分化分支**确认愿意以独立身份继续；
+3. **用户**作最终授权；
+4. **可信宿主**验证身份绑定、确认记录、权限、源状态，并实际执行创建。
 
-### B. 记忆归属与整合
+- 三方确认绑定：`fork_event_id`、`source_agent_id`、`target_agent_id`、共同记忆清单摘要、操作预览；
+- 任一方未确认、授权过期、目标冲突、源状态变化 → 取消或重新确认；
+- 模型只能提议，不能执行或伪造确认；
+- 确认记录是审计性交互声明，不宣称能证明模型的主观意愿。
 
-1. **不建独立分支存储**（1a-7）；用卡片标签；
-2. 分支提交经验 = 写卡片（带 `origin_branch_id`）+ 可选"提议"清单，由主 Agent 整合；
-3. **需要**区分：`origin`（如何得知）+ `origin_branch_id`（谁产生）+ `sourceRefs`（引用）；
-4. 整合后保留原始来源：新卡片 `sourceRefs` 指向分支卡片 ID，不覆盖原卡片；
-5. 并发写冲突：当前用单写者锁串行；不做乐观合并；
-6. 分支临时信息默认不进入 Agent 长期记忆，除非显式整合（写卡）。
+### 4.2 前置检查
 
-### C. 分化与共同起源
+- 持根级 `AgentLock`；
+- 源 Agent 无 `deletion-journal.json` 未解决记录、`quarantine/` 为空、扫描无 issue；
+- 目标 `agent_id` 合法且不存在；
+- `fork_event_id` 不存在（幂等重试除外）；
+- 磁盘空间检查（至少源记忆总字节 × 2）。
 
-1. 必要信息：`fork_event_id`、双方 `agent_id`、`forked_at`、共同截面（时间/数量/摘要）、授权记录；
-2. **发起**：用户/可信宿主确认；主 Agent 可提议；分支不能自执行；
-3. 截面 = 复制清单（记忆 ID + 摘要），不是模糊时间点；
-4. 复制策略建议 A（物理复制）；
-5. 源 Agent 只读 + 追加事件记录；绝不改写已有记忆；
-6. 中断：临时目录 + 幂等事件；重复执行返回已有结果；冲突拒绝；
-7. 共同起源用对称的 `shared_origin`，不用 `parent_agent_id`。
+### 4.3 提交序列（单一权威事件 + 可恢复）
 
-### D. 安全与权限
+```text
+1. 写 staging/fork-<event>/（目标骨架：memories/ + workspace.json）
+2. 逐卡复制：读取源字节 → 解析 → 改写 agentId → 写目标卡 → 记录源/目标摘要
+3. 生成规范化共同记忆清单与 common_memory_digest
+4. 写 forks/<event>.json（status=prepared，含清单、三方确认、目标摘要）
+5. 原子 rename staging/fork-<event>/ → agents/<target>/
+6. 更新 forks/<event>.json 为 committed（rename 替换，保持唯一权威）
+7. 清理 staging 残留
+```
 
-1. 分支默认继承 Agent 全部记忆权限；按任务裁剪留到策略升级；
-2. 1a-7 **不做** per-branch 权限；
-3. 分支能否派生分支：宿主策略决定；1a-7 不实现运行时，文档禁止模型自行派生；
-4. 分化**必须**由可信宿主执行身份注册，模型不得执行；
-5. `agent_id`/`branch_id` 来自宿主配置，工具参数不得覆盖；Adapter 必须白名单。
+- **单一提交点**是第 5 步 rename；第 4 步的 prepared 事件可恢复；
+- 崩溃恢复：
+  - 有 prepared 事件、无目标目录 → 重新执行复制（校验摘要）或标记 aborted；
+  - 有目标目录、事件 prepared → 校验目标摘要，匹配则提交 committed，不匹配则隔离并报告；
+  - 有 committed 事件、无目标目录 → 报告损坏，不静默重建；
+- 重复请求同一 `fork_event_id`：committed 且目标匹配 → 幂等成功；目标不匹配或事件冲突 → 拒绝，绝不覆盖；
+- 源 Agent 只读：不修改记忆、不修改 `identity.md` / `current.md`；源 workspace 只写 `fork_event_id` 引用（或事件列表缓存），不构成第二份权威。
 
-### E. 兼容
+### 4.4 复制细节
 
-1. Backup/Export **先维持 v1**；实现 workspace 文件时升级 v2；
-2. 新设计可容纳分支标签与分化事件，但**不实现分支存储**；
-3. 旧 Agent 通过"无 workspace.json = 旧格式"读取兼容；
-4. Restore/Import 时：只有存在 workspace.json 且 `fork` 元数据匹配，才视为同一身份；否则必须显式确认，不得把分支目录当 Agent 恢复；
-5. 预留：`fork_event_id`、`shared_origin`、`origin_branch_id`、workspace.json 格式；**不预留**运行时调度器、分支 ACL。
+- 复制 active / superseded / archived；
+- 不复制：`quarantine/`、`index.json`、`deletion-journal.json`、`policy`；
+- **不盲目复制 `identity.md`**：目标生成自己的身份元数据与 `identity.md`；源 `identity.md` 不进入目标；
+- `current.md`：不复制为持续状态；如需继承，只能作为一次性只读快照并在 fork 事件中注明来源，不得与源同步；
+- 每张副本：保留 memory ID、正文、经历时间、状态、tags、sourceRefs；仅改写 `agentId`；可选加 `fork:<event_id>` 标签；
+- 复制清单每条记录：`memory_id`、`source_sha256`、`bytes`、`status`、`target_path`、`target_sha256`；
+- `common_memory_digest` = 对规范化清单（按 memory_id 排序后逐行）计算 SHA-256；
+- 时间戳只描述分化时刻，不作为截面证明。
 
----
+### 4.5 memory ID 与引用
 
-## 八、推荐的最小实现路径
-
-| 步骤 | 内容 | 产出 | 风险 |
-| --- | --- | --- | --- |
-| 1a-7.1 | 冻结本设计与 ADR-002；更新 STAGE1A_PLAN 阶段编号 | 文档 | 无 |
-| 1a-7.2 | `workspace.json` 读写 + 旧 Agent 兼容（无文件 = legacy）+ Backup/Export **v2** allowlist 与 manifest | 代码 + 格式契约 | 需要 verifier 同步升级，不能静默忽略 |
-| 1a-7.3 | 只读 registry 扫描（列出 Agent、workspace 元数据） | CLI `agent list/status` | 无 |
-| 1a-7.4 | 分化：CLI/库 API + 临时目录 + 幂等事件 + 复制 + 共同截面 | 代码 + 测试 | 必须持锁、源只读 |
-| 1a-7.5 | 分支标签：`origin_branch_id` 可选字段 + 创建时透传 + 过滤 | 代码 + 测试 | 不建独立存储 |
-
-不进入 1a-7：分支运行时、并发分支协调、per-branch 权限、跨设备同步、自动分化、Restore/Import。
-
----
-
-## 九、开放问题（需要用户/复审拍板）
-
-1. **复制 vs 引用**：是否接受物理复制（空间换简单）？
-2. **memory id**：复制后保留原 ID（Agent 内唯一）还是重新分配？保留会降低 Import 复杂度，但跨 Agent 重复。
-3. **workspace.json 位置**：`agents/<id>/workspace.json` 是否可接受？它触发 Backup v2。
-4. **registry**：派生扫描足够，还是需要根级权威 registry（会再次触发根 allowlist 变更）？
-5. **分化授权**：用户单方确认是否足够？是否需要主 Agent 与分支双方的显式确认记录？
-6. **分支记忆默认可见性**：分支产生的卡片是否默认进入 Agent 召回，还是需要 `includeBranch` 过滤？
-7. **阶段编号**：1a-7 → 1b → 1c 是否正式替换 v0.9 的 1a/1b 顺序？
+- `(agent_id, memory_id)` 是逻辑主键；跨 Agent 重复合法；
+- 所有 `sourceRefs` / `supersedes` 解析限定在当前 Agent 命名空间；
+- 未来 Import 遇到同 Agent 同 ID 必须显式冲突处理，不得静默覆盖。
 
 ---
 
-## 十、明确不做的
+## 五、Workspace 初始化与 legacy 迁移
 
-- 不修改现有 Backup/Export v1 格式；
+- 新 Agent：宿主创建 `agents/<id>/{workspace.json, identity.md, current.md, memories/}`；
+- 既有 Agent（无 workspace.json）：识别为 legacy；**不自动生成**身份历史；
+- 迁移命令（1a-7.2，显式执行）：创建 workspace.json，`template_version` 记录当前；不覆盖 `identity.md` / `current.md` / 记忆；
+- 迁移可重复执行：已存在且 `agent_id` 一致 → no-op；不一致 → 报错；
+- `workspace.json` 只由宿主/管理命令写入；模型工具不得修改 `agent_id`、`fork_event_id`、模板版本。
+
+---
+
+## 六、派生 Registry
+
+扫描 `agents/`：
+
+1. 目录名必须通过 `agent_id` 校验；
+2. 有 `workspace.json` → 解析并校验 `agent_id` 与目录一致；
+3. 无 → legacy；
+4. 链接目录、格式错误、身份不匹配 → **报告异常**，不静默跳过；
+5. 姐妹关系由 `fork_event_id` 分组；
+6. 允许可重建缓存（memory/磁盘），不建立根级权威 registry。
+
+---
+
+## 七、Backup v2 契约（设计）
+
+### 7.1 allowlist 变化
+
+- 根：`agents`、`policy`、`backups`、`review_outbox`、`.lock`、**`forks`**、**`staging`**；
+- Agent：现有条目 + **`workspace.json`**；
+- `staging/` 在备份前必须为空；非空视为未完成分化，中止并提示恢复。
+
+### 7.2 manifest
+
+- `format_version: 2`；`format: agentmemory-backup` 不变；
+- `agents[]` 每项增加：
+  ```json
+  "workspace": { "present": true, "format_version": 1, "template_version": 1, "fork_event_id": "..." }
+  ```
+- `files[]` 增加 `snapshot/agents/<id>/workspace.json` 与 `snapshot/forks/<event>.json`；
+- `snapshot_mode` / `created_at` / `deletion_ledger` 语义不变。
+
+### 7.3 verifier
+
+- `verifyArchive` 按 `format_version` 分支：1 → 现有严格规则；2 → 新规则 + 引用完整性（workspace 引用的 fork 事件必须存在）；
+- v1 归档继续可验证，不得因为升级而拒绝旧包；
+- v2 对未知 Agent 条目/根条目仍 fail-closed；
+- 非空 `staging/`、workspace 与目录名不一致、fork 引用缺失 → invalid。
+
+### 7.4 Export
+
+- **保持 v1**：单 Agent memory-only；不含 workspace/fork 元数据、policy、attachments；
+- 分化副本的 `agentId` 已改写，因此导出的是目标 Agent 自己的卡片；
+- 未来需要携带身份元数据时，另立 Export v2，不捆绑升级。
+
+---
+
+## 八、权限与并发（如实描述）
+
+- 当前 policy 为根级全局，无 per-Agent/per-Branch ACL；
+- 只能保证：分化与分支**不扩大**授权；分支不得超过 Agent 权限；宿主可按任务进一步收窄；
+- 新 Agent 不会自动获得"独立默认拒绝策略"——该能力尚不存在；
+- 根级单写者锁：分支可并发计算，写记忆必须串行；不做多写者协调。
+
+---
+
+## 九、最小实现路径
+
+| 步骤 | 内容 | 测试要点 |
+| --- | --- | --- |
+| 1a-7.1 | 冻结本设计 + ADR-002 + 计划 addendum（本轮，无代码） | 文档一致性 |
+| 1a-7.2 | `workspace.json` 读写、legacy 识别、显式迁移、派生 registry | 无文件=legacy；不覆盖 identity/current；重复迁移幂等；链接/不一致报错 |
+| 1a-7.3 | Backup **v2**：allowlist、manifest、creator、verifier 分支；v1 兼容 | v1 旧包仍 valid；v2 新包 valid；缺 fork 事件 invalid；staging 非空中止 |
+| 1a-7.4 | CLI `agent list/status`（只读） | legacy 显示、异常报告、不创建文件 |
+| 1a-7.5 | 分化事务：确认记录、staging、复制改写、权威事件、恢复 | 三方缺一拒绝；agentId 改写；ID 保留；摘要匹配；重试幂等；崩溃点恢复；源只读 |
+| 1a-7.6 | 分支来源标签 `origin_branch_id`（可选字段） | 旧卡默认 null；导出保留；不改变所有者 |
+
+不进入 1a-7：分支运行时、调度器、并发协调、per-branch ACL、跨设备同步、自动分化、Restore/Import、tombstone。
+
+---
+
+## 十、待复审确认的实现细节
+
+1. `workspace.json` 中 `fork_event_id` 之外是否还需要 `shared_origin` 别名（建议不要，单一字段）。
+2. 目标 `identity.md` 的首版内容由谁生成（宿主模板 vs 用户输入）；本轮只要求不复制源文件。
+3. `current.md` 是否允许"只读初始快照"继承；建议 1a-7 不继承，保持简单。
+4. 三方确认在 CLI 的交互形式（交互式确认/TTY vs 宿主 API）；确认记录如何防伪。
+5. fork 事件文件命名与 ID 格式：建议 `fork-YYYYMMDD-<6位随机>`，与 memory ID 风格一致。
+6. Backup v2 是否保留 `agents[].legacy_count/v1_count` 字段（建议保留，统计含义不变）。
+
+---
+
+## 十一、明确不做
+
+- 不修改 1a-6 的 Backup/Export **v1** 行为；
 - 不实现分支运行时、调度器、消息总线；
-- 不实现 per-branch 权限、跨设备同步、Agent 联邦；
-- 不实现 Restore/Import、tombstone、防复活；
-- 不实现自动身份分化；
-- 不在本轮写任何业务代码。
+- 不实现 per-branch / per-Agent ACL；
+- 不实现自动分化、Restore/Import、tombstone、防复活；
+- 本轮不写任何业务代码。
