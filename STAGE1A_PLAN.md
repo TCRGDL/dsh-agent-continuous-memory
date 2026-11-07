@@ -107,3 +107,16 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - `docs/adr/ADR-AGENT-IDENTITY-001.md`：Agent 身份连续性 ADR（身份与模型/终端/会话分离、零记忆 Agent、空根合法、分叉新 ID、身份不等于权限）
 - `docs/STAGE1A_06_PLAN_ADDENDUM.md`：1a-6 计划补充（零记忆 Agent、空根 Backup、tombstone 0 字节）
 - `docs/ARCHIVE_FORMAT_v1.md`：备份/导出 v1 格式契约
+---
+
+## 七、拟议下一阶段：1a-7 Identity & Workspace（未批准）
+
+讨论稿提出在 1a-6 之后插入 **1a-7：Agent Identity & Workspace**，随后才是 1b（删除与恢复）、1c（Restore/Import）。
+
+本轮只提交设计：
+
+- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：三层模型、冲突清单、分化协议、最小实现路径；
+- `docs/adr/ADR-AGENT-IDENTITY-002.md`：运行分支、记忆归属、显式分化（提议中）；
+- `STAGE1A_07_DISCUSSION_RESPONSE.md`：对讨论稿的独立评价与修正建议。
+
+**该阶段顺序尚未批准**；在复审确认前不修改代码、不改 Backup/Export 格式。
