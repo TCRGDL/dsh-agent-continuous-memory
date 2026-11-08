@@ -113,12 +113,14 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 
 依据 2026-11-07 复审决议，阶段顺序正式调整为 **1a-7 → 1b → 1c**；v0.9 计划书保留为历史基线，变更记录见 `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`。
 
-1a-7 范围：`workspace.json`、legacy 兼容、显式初始化/迁移、派生 registry、三方确认的身份分化事务、Backup v2；Export 保持 v1 memory-only。
+1a-7 范围：**一个 Agent、一个主人格、多个子人格**；`workspace.json`（身份 + 人格注册表）、legacy 兼容、显式初始化/迁移、只读 registry、`personaId` 记忆来源、Backup v2；身份分化整体延期，Export 保持 v1 memory-only。
 
 设计文档：
 
-- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：Workspace 格式、分化协议、Backup v2 契约、最小实现路径；
-- `docs/adr/ADR-AGENT-IDENTITY-002.md`：运行分支、记忆归属、显式分化（v0.2，设计采纳）；
+- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：Workspace、人格注册表、Session 绑定、并发、legacy、边界；
+- `STAGE1A_07_BACKUP_V2_COMPAT.md`：Backup v2 兼容设计；
+- `STAGE1A_07_TEST_PLAN.md`：测试矩阵；
+- `docs/adr/ADR-AGENT-IDENTITY-002.md`：Agent Persona Model（v1.0，取代旧分支/分化设计）；
 - `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`：阶段顺序与迁移说明。
 
 **设计复审通过前不修改业务代码、不启用 Backup v2。**
