@@ -1,8 +1,8 @@
-# Stage 1a-7 设计 v1.0：Agent Identity & Persona Workspace
+# Stage 1a-7 设计 v1.1：Agent Identity & Persona Workspace
 
-- **版本**：v1.0（2026-11-09，依据《架构重审与设计修订任务书 v0.1》重写）
+- **版本**：v1.1（2026-11-09，复审修订：卡片 schema v2、Workspace 丢失判定、可信来源、实施顺序）
 - **状态**：设计待复审；**不修改业务代码**
-- **替代**：v0.3 的"分支 / 分化"设计（被整体延期，见 ADR-002 附录 A）
+- **替代**：v0.3 的"分支 / 分化"设计（整体延期，见 ADR-002 附录 A）
 - **一句话**：一个 Agent、一个主人格、多个子人格；人格只是同一身份的行为面向，不是新 Agent。
 
 ---
@@ -22,38 +22,22 @@
 
 ---
 
-## 二、身份创建与识别
-
-### 2.1 新 Agent
-
-- 由可信宿主/用户显式创建；`agent_id` 满足现有 `/^[a-z0-9][a-z0-9_-]{1,31}$/`；
-- 生成工作空间骨架：`memories/`、中性 `identity.md`、空白 `current.md`、`workspace.json`；
-- 主人格固定为 `main`，`main_persona_id: "main"`；
-- 不预设人格行为文本，不伪造经历、关系、承诺或偏好；
-- 零记忆 Agent 合法（`memory_count = 0`）。
-
-### 2.2 身份识别
-
-- 读取路径以目录名 + `workspace.json.agent_id` 双重校验；
-- 模型、客户端、设备、模型版本、会话、人格均不参与 `agent_id` 推导；
-- 没有可信绑定的会话不得自行声明或继承 `agent_id`。
-
----
-
-## 三、Workspace 结构
+## 二、Workspace 结构
 
 ```text
-<root>/agents/<agent_id>/
-  workspace.json        # 身份 + 人格注册表（机器可验证）
-  identity.md           # Agent 的叙述性自我描述（宿主中性骨架起步）
-  current.md            # 当前状态（空白起步）
-  memories/             # Agent 级长期记忆
-  quarantine/           # 删除事务隔离（1b）
-  deletion-journal.json # 删除事务日志（1b）
-  index.json            # 派生索引，可重建
+<root>/
+  workspace-registry.json         # 根级：已初始化 Agent 与 workspace 摘要
+  agents/<agent_id>/
+    workspace.json                # 身份 + 人格注册表
+    identity.md
+    current.md
+    memories/
+    quarantine/
+    deletion-journal.json
+    index.json
 ```
 
-### 3.1 `workspace.json`（格式 v1）
+### 2.1 `workspace.json` 格式（v1）
 
 ```json
 {
@@ -76,148 +60,234 @@
 }
 ```
 
-规则：
+| 字段 | 类型 | 必填 | 约束 |
+| --- | --- | --- | --- |
+| `format` | string | 是 | 固定 `"agentmemory-workspace"` |
+| `format_version` | integer | 是 | 必须为 `1`；未知版本拒绝 |
+| `agent_id` | string | 是 | 现有 `AGENT_ID_RE`；与目录名一致 |
+| `display_name` | string | 是 | 1–128 个 Unicode 码点；禁止控制字符 |
+| `created_at` | string | 是 | 规范 UTC，`YYYY-MM-DDTHH:MM:SS.sssZ` |
+| `template_version` | integer | 是 | 1–1,000,000 |
+| `main_persona_id` | string | 是 | 必须存在于 `personas[]` |
+| `personas` | array | 是 | 1–64 项；`persona_id` 唯一 |
+| `personas[].persona_id` | string | 是 | `/^[a-z0-9][a-z0-9_-]{0,31}$/`；`main` 仅用于主人格 |
+| `personas[].display_name` | string | 是 | 1–64 码点；禁止控制字符 |
+| `personas[].status` | enum | 是 | `active` / `disabled` |
+| `personas[].created_at` | string | 是 | 规范 UTC |
+| `personas[].config_ref` | string | 否 | `^host:[A-Za-z0-9._/-]{1,120}$`；禁止 `..`、绝对路径、反斜杠、NUL；核心只作不透明字符串，不读取 |
 
-- `personas[]` 必须包含 `main_persona_id`；
-- `persona_id` 唯一，格式 `/^[a-z0-9][a-z0-9_-]{0,31}$/`，`main` 保留；
-- `status` ∈ `active | disabled`；停用不删除记录；
-- `config_ref` 指向宿主配置，可为空；**人格行为文本不写入 workspace**；
-- 文件由可信宿主/管理命令写入；模型工具不得修改身份字段；
-- `template_version` 只描述结构版本，升级不覆盖身份内容或记忆。
+文件级约束：
 
-### 3.2 叙述文件
+- 普通文件、非符号链接、`nlink === 1`；
+- UTF-8（非法字节拒绝），无 BOM；JSON 解析拒绝重复 key、尾随内容；
+- 未列出的字段一律拒绝（v2 版本，fail-closed）；
+- 文件 ≤ 64 KiB；
+- 写入由管理命令/宿主在根锁下完成，临时文件 + rename。
 
-- `identity.md`：宿主生成中性骨架（用途、维护边界、"尚未形成自我描述"），Agent 在可信运行时逐步形成叙述；不预填人格/关系/目标/经历/承诺；
-- `current.md`：新 Agent 空白；人格切换或会话结束不得把临时上下文自动写入；
-- 二者都不参与身份判定。
+### 2.2 `workspace-registry.json`（根级）
+
+```json
+{
+  "format": "agentmemory-workspace-registry",
+  "format_version": 1,
+  "updated_at": "2026-11-09T00:00:00.000Z",
+  "agents": {
+    "fenix": {
+      "workspace_sha256": "…64 hex…",
+      "initialized_at": "2026-11-09T00:00:00.000Z",
+      "template_version": 1
+    }
+  }
+}
+```
+
+- 用途：区分"从未初始化"与"workspace 丢失/被替换"；
+- ≤ 256 KiB；重复 key、未知字段、非法 agent id、非法 hash 一律拒绝；
+- 与 `workspace.json` 在同一个根锁下更新；顺序：先写 workspace，再更新 registry；任何中间态在判定表中 fail-closed；
+- 迁移/初始化可重复执行：已登记且 hash 一致 → no-op；hash 不一致 → 报错，不覆盖。
+
+### 2.3 叙述文件
+
+- `identity.md`：宿主生成中性骨架；不预填人格/关系/经历/承诺；Agent 后续自述；
+- `current.md`：空白起步；会话上下文不自动写入；
+- 二者不参与身份判定。
 
 ---
 
-## 四、主人格与子人格
+## 三、身份创建与识别
+
+### 3.1 新 Agent
+
+- 仅由可信宿主/用户的显式管理操作创建；
+- 生成 `memories/`、中性 `identity.md`、空白 `current.md`、`workspace.json`（`main` 主人格）、registry 条目；
+- 不预设人格行为文本，不伪造经历/关系/承诺；
+- 零记忆 Agent 合法。
+
+### 3.2 身份识别
+
+- 目录名 + `workspace.json.agent_id` + registry 三重校验；
+- 模型、客户端、设备、模型版本、会话、人格均不参与 `agent_id` 推导；
+- 不经可信绑定的会话不得声明或继承身份。
+
+### 3.3 Legacy / 异常判定（不能只看文件缺失）
+
+| registry | workspace | 状态 | 行为 |
+| --- | --- | --- | --- |
+| 无条目 | 无文件 | `uninitialized` | 视为从未初始化；可读记忆，人格相关操作拒绝；Backup v2 可标记 |
+| 无条目 | 有文件 | `unregistered_workspace` | 异常；fail-closed；需显式 adopt |
+| 有条目 | 无文件 | `missing_workspace` | 异常；**不得当 Legacy**；Backup 中止 |
+| 有条目 | hash 不符 | `corrupt_workspace` | 异常；Backup 中止 |
+| registry 缺失 | 任一 Agent 有 workspace | `registry_absent_with_workspace` | 异常；fail-closed |
+| registry 缺失 | 所有 Agent 无 workspace | `pre_workspace_root` | 合法过渡态；按未初始化处理 |
+
+任何异常状态都不得自动重建 workspace、改写 registry 或静默降级为 Legacy。
+
+---
+
+## 四、主人格、子人格与可信来源
 
 ### 4.1 主人格
 
-- 每个新 Agent 必须有且仅有一个主人格，`main_persona_id: "main"`；
+- 新 Agent 必须有且仅有一个主人格 `main`；
 - 主人格代表基础人格、核心原则与默认行为；
-- 主人格配置可以调整风格，但不能改写 Agent 身份资料、历史事实或既有记忆来源。
+- 配置可调风格，不能改写身份资料、历史事实或既有记忆来源。
 
 ### 4.2 子人格
 
-- 子人格由用户/Agent 提议、可信宿主创建；
-- 创建只做一件事：向 `workspace.json.personas[]` 追加记录 + 分配 `persona_id`；
-- 不创建 `agents/<persona_id>/`，不创建独立 Workspace，不复制长期记忆，不执行分化；
-- 子人格可以读取权限允许的 Agent 级记忆，并以自己的 `personaId` 写入新记忆；
-- 子人格停用（`status: "disabled"`）不删除其历史记忆，只阻止新会话绑定。
+- 由用户/Agent 提议，可信宿主或本地管理命令创建；
+- 创建只向 `personas[]` 追加记录 + 分配 `persona_id`；
+- 不建目录、不建 Workspace、不复制记忆、不执行分化；
+- 停用（`status: disabled`）不删除历史记忆，只阻止新会话绑定。
 
-### 4.3 人格配置的职责
+### 4.3 可信 Persona 来源
 
-允许影响：表达风格、行为偏好、工作习惯、专业侧重点、交流方式、任务策略。
+| 来源 | 能做什么 | 不能做什么 |
+| --- | --- | --- |
+| 可信宿主 Session | 注入 `{agent_id, persona_id, session_id}`；写 v2 卡 | 不能伪造用户授权；不能超出绑定 |
+| 本地管理命令（TTY + 根锁） | `agent init/migrate`、`persona create/disable` | 不能替模型伪造会话绑定 |
+| 模型请求 | 只能提议 | 不得携带/覆盖 `agent_id`、`persona_id` |
 
-禁止影响：`agent_id`、`main_persona_id`、核心身份资料、真实经历、关系连续性、重要承诺、历史事实、既有记忆的 `personaId`。
+- 写卡 API 从执行上下文取 `persona_id`；无可信上下文时只能写 v1 卡或不写；
+- `agent_id` 始终由宿主绑定或管理命令给出，不从请求体推断。
 
----
+### 4.4 `persona_id` 的语义
 
-## 五、会话绑定
-
-- 宿主维护 `session_id -> { agent_id, persona_id }`，绑定发生在会话创建时，由可信上下文提供；
-- 绑定是运行时状态，**不写入记忆根**，不进入 Backup/Export；
-- 未绑定会话不得读写任何 Agent 记忆；
-- 模型不能通过提示词、工具参数或自我声明指定/覆盖 `agent_id`、`persona_id`；
-- 会话结束时绑定失效，不自动持久化为长期记忆。
-
-### 5.1 人格切换
-
-- 1a-7 只冻结约束：切换不改变 `agent_id`；不改变既有记忆来源；不把旧人格临时上下文伪装成新人格经历；
-- 是否允许同会话内切换由宿主决定；若允许，宿主必须显式记录切换点或新建会话；
-- 切换不得改写历史卡片的 `personaId`；
-- 运行时不实现"人格切换器"，只保留接口边界。
+- **记录者/产生者**：该卡由哪个人格产生或提交；
+- **不是亲历者**：亲历/学习/推断由 `origin` 表达；
+- **不是确认者**：确认关系由 `sourceRefs`、`classifiedBy` 等表达；
+- **写入后不可变**：纠错必须新建卡片 + `supersedes`，不得编辑历史归属；
+- 不同人格不能把对方经历伪装成自己的亲历。
 
 ---
 
-## 六、记忆归属与人格来源
+## 五、记忆卡 schema v2
 
-### 6.1 归属
+### 5.1 为什么必须升版本
+
+现有 v1 parser 只认识固定字段，未知 front matter 会被忽略；serializer 只写已知字段。把 `persona_id` 塞进 v1 会在任何重写（archive/update）时被删除，**不能安全往返**。因此人格来源必须走显式 schema 版本。
+
+### 5.2 v2 定义
+
+- `schema_version: "2"`；
+- 字段 = v1 全部字段 + `persona_id`（snake_case，必填，格式同 persona 正则）；
+- parser：
+  - 无 `schema_version` → legacy（不变）；
+  - `"1"` → v1（不变）；
+  - `"2"` → v2；缺 `persona_id`、未知字段、重复 key → 拒绝；
+  - 其他版本 → 拒绝；
+- serializer：v2 写 `persona_id`；v1 永远不写；v1 更新保持 v1，不静默加字段；
+- 更新规则：v2 卡的 `persona_id` 不可修改；修改请求必须拒绝；
+- 创建规则：有可信 persona 上下文 → 写 v2；否则写 v1（legacy/未绑定）；
+- Export JSONL：v2 卡 `record_format: "v2"`，`meta` 含 `personaId`；v1 卡仍为 `"v1"`；legacy 仍为 `"legacy"`。
+
+### 5.3 计数
+
+| 字段 | 含义 |
+| --- | --- |
+| `legacy_count` | 无 `schema_version` 的卡 |
+| `v1_count` | `schema_version: "1"` |
+| `v2_count` | `schema_version: "2"` |
+| `memory_count` | `legacy_count + v1_count + v2_count` |
+
+- Backup v2 / Export v2 manifest 增加 `v2_count`；
+- 零记忆 Agent 三项均为 0；
+- v1 Creator 遇到未知 `schema_version` 必须 fail-closed，不得计入 legacy。
+
+---
+
+## 六、会话绑定
+
+- 宿主维护 `session_id -> {agent_id, persona_id}`；
+- 绑定是运行时状态，不写入记忆根，不进入 Backup/Export；
+- 未绑定会话不得读写 Agent 记忆；
+- 模型不能通过提示词、工具参数或自我声明指定/覆盖绑定；
+- 会话结束绑定失效，不自动长期化。
+
+### 6.1 人格切换
+
+- 是否允许同会话切换由宿主决定；1a-7 只冻结约束；
+- 切换不改变 `agent_id`；不改变既有卡片 `persona_id`；不把旧上下文伪装成新人格经历；
+- 若允许切换，宿主必须显式记录切换点或新建会话。
+
+---
+
+## 七、记忆归属与来源
 
 - 记忆所有者始终是 `agent_id`；
-- 子人格不拥有独立记忆库，只作为来源标签；
-- 记忆共享、记忆学习与身份合并是不同概念。
-
-### 6.2 `personaId` 字段
-
-- 新记忆卡在 front matter 增加可选 `personaId`（v1 卡片的附加字段，不提升 `schema_version`）；
-- 写入时由宿主绑定决定；未经绑定的写入（旧 CLI/库调用）可为 `null`；
-- 旧卡没有该字段 → 来源未知，读取时显示 `personaId: null`，**不得**自动归属给 `main`；
-- 读取/搜索/导出必须保留该字段；导出 JSONL 的 `meta` 携带它；
-- 不同人格不能把对方的经历伪装成自己的亲历；引用/整合时保留 `sourceRefs`。
-
-### 6.3 旧卡与迁移
-
-- legacy Agent（无 `workspace.json`）的人格未知；迁移不自动补造主人格；
-- 显式迁移可创建 `workspace.json`，`main_persona_id` 由用户确认后写入；不覆盖既有记忆；
-- 迁移不修改旧卡的 `personaId`（保持 `null`）；
-- 迁移可重复执行：已存在且一致 → no-op；不一致 → 报错。
+- v2 卡记录 `persona_id`（记录者）；
+- 无 `persona_id` 的旧卡来源未知，不自动归 main；
+- 读取/搜索/导出保留 `persona_id`；
+- 不同人格共享记忆，但不得伪装亲历；
+- 会话临时上下文不自动成为长期记忆。
 
 ---
 
-## 七、并发写入约束
+## 八、并发写入约束
 
-- 根级单写者锁继续有效：多会话/多人格的写操作必须串行；
-- 宿主可以为同一 Agent 的多个会话排队写入，但不得并发写同一记忆卡；
-- 读取可以并行；读到写入中的状态必须由现有 index/journal 规则处理；
-- 1a-7 不实现多写者合并、broker 或冲突自动解决；
-- 并发冲突不得静默覆盖：写入前校验目标卡存在性与身份，冲突报错。
+- 根级单写者锁继续有效；多会话写串行；
+- 读取可并行；写入前校验目标卡存在性与身份，冲突报错；
+- 不实现多写者合并、broker 或自动冲突解决；
+- 并发冲突不得静默覆盖。
 
 ---
 
-## 八、旧数据与备份兼容
+## 九、旧数据与备份兼容
 
-### 8.1 legacy 识别
-
-- 无 `workspace.json` → legacy Agent；`main_persona_id` 未知，`personas: []`；
-- 有 `workspace.json` 但 `agent_id` 与目录不一致 → 异常，拒绝当正常 Agent；
-- 有文件但 JSON/schema 非法 → 异常，不静默降级。
-
-### 8.2 Backup v2
-
-- Backup v2 增加 `workspace.json` 与 manifest 摘要字段；
+- 无 workspace 且 registry 无条目 → `uninitialized`，不推断主人格；
+- 迁移显式执行；不覆盖 identity/current/memories；不修改旧卡；
+- Backup v2 增加 `workspace.json`、`workspace-registry.json`、`v2_count`；
 - Backup v1 归档继续可验证；
+- Export v2 增加 v2 记录与 counts；Export v1 继续可验证；
 - 详细契约见 `STAGE1A_07_BACKUP_V2_COMPAT.md`。
 
-### 8.3 Export
+---
 
-- Export 保持 v1 memory-only；
-- 卡片 `personaId` 随 `meta` 导出；workspace、人格注册表、session 绑定**不导出**；
-- Restore/Import 不在本阶段；1c 需要显式处理人格元数据缺失。
+## 十、实施顺序（复审要求）
+
+1. **1a-7.2 Backup v2 先交付**：Creator/Verifier 支持 `workspace.json`、registry、v2 counts；v1 归档仍 valid；此时**不写** workspace；
+2. **1a-7.3 Workspace 初始化/迁移 + registry**：写 workspace、registry；旧 Creator 已能识别并 fail-closed；
+3. **1a-7.4 卡片 schema v2 + persona_id**：Backup/Export 已能计数与校验；
+4. **1a-7.5 CLI 只读**：`agent list/status`、`persona list`；
+5. **1a-7.6 回归与过渡测试**。
+
+不允许先写 workspace/卡片、后补 Backup v2；否则中间版本无法创建备份。
 
 ---
 
-## 九、当前实现 / 预留 / 不做
+## 十一、当前实现 / 预留 / 不做
 
 | 类别 | 内容 |
 | --- | --- |
-| **1a-7 实现** | `workspace.json` 读写；新 Agent 初始化；legacy 识别；显式迁移；`personaId` 卡片字段；Backup v2；只读 registry/CLI 查询 |
-| **只预留** | 人格创建/停用命令；Session 绑定接口；人格切换约束；Host Adapter 的绑定注入 |
-| **明确不做** | 身份分化、fork 事件、物理复制、三方确认、崩溃恢复、跨 Agent 同步、persona 运行时调度、per-persona 权限、多设备同步 |
+| 实现 | workspace/registry 读写、初始化/迁移、persona 注册表、卡片 v2、Backup v2、Export v2、只读 CLI |
+| 预留 | persona 创建/停用命令、Session 绑定接口、宿主注入 |
+| 不做 | 身份分化、fork、物理复制、三方确认、崩溃恢复、跨 Agent 同步、persona 调度器、per-persona 权限、多设备同步 |
 
 ---
 
-## 十、实现步骤（设计通过后）
+## 十二、待复审确认
 
-1. **1a-7.1**：冻结本设计与 ADR；更新计划；
-2. **1a-7.2**：`workspace.json` 读写、legacy 识别、显式迁移、只读 registry；
-3. **1a-7.3**：`personaId` 卡片字段与解析/导出；
-4. **1a-7.4**：Backup v2（allowlist、manifest、verifier 双版本）；
-5. **1a-7.5**：CLI `agent list/status`、`persona list`（只读）；
-6. **1a-7.6**：测试计划与回归。
-
-不进入 1a-7：fork/分化、跨设备、多人格调度器。
-
----
-
-## 十一、待复审确认
-
-1. 人格行为文本放宿主配置（`config_ref`）是否足够，还是需要 Workspace 内 Persona 文件？
-2. 旧卡 `personaId: null` 是否允许长期存在，还是迁移时必须显式确认归属？
-3. `workspace.json` 放在 Agent 目录并触发 Backup v2 是否接受？
-4. 同会话人格切换是否允许，还是强制新会话？
-5. 子人格停用后历史记忆是否仍参与默认召回？
+1. 根级 `workspace-registry.json` 是否接受（这是区分 workspace 丢失的必要代价）；
+2. v2 卡片是否要求 `persona_id` 必填（建议是），以及 v1 卡是否允许长期存在；
+3. Export v2 是否随本次升级，还是继续 v1（建议 v2，因 counts 与 record_format 需一致）；
+4. `config_ref` 仅允许 `host:` 前缀是否足够；
+5. 同会话人格切换是否允许。

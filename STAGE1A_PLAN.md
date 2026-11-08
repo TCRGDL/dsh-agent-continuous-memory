@@ -113,7 +113,7 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 
 依据 2026-11-07 复审决议，阶段顺序正式调整为 **1a-7 → 1b → 1c**；v0.9 计划书保留为历史基线，变更记录见 `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`。
 
-1a-7 范围：**一个 Agent、一个主人格、多个子人格**；`workspace.json`（身份 + 人格注册表）、legacy 兼容、显式初始化/迁移、只读 registry、`personaId` 记忆来源、Backup v2；身份分化整体延期，Export 保持 v1 memory-only。
+1a-7 范围：**一个 Agent、一个主人格、多个子人格**；`workspace.json`（身份 + 人格注册表）、根级 `workspace-registry.json`、legacy 六态判定、显式初始化/迁移、卡片 schema v2（`persona_id`）、Backup v2 / Export v2；身份分化整体延期。**实施顺序：Backup v2 先行，workspace/卡片 v2 后启用。**
 
 设计文档：
 

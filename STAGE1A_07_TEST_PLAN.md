@@ -1,6 +1,6 @@
 # Stage 1a-7 测试计划（Agent Persona Workspace）
 
-- **版本**：v1.0（2026-11-09）
+- **版本**：v1.1（2026-11-09，复审补充：schema v2、Workspace 丢失、过渡窗口）
 - **状态**：设计待复审；未实现代码
 - **原则**：基于现有 `node --test` 与临时根目录，不新建测试平台；每个测试都必须能在无真实宿主时运行（绑定/回执类用显式 fake）
 
@@ -103,3 +103,63 @@
 | Backup v1/v2 兼容 | B1–B12 |
 | 旧数据处理 | L1–L5 |
 | 无过度设计 | 人工检查字段/命令清单 |
+
+## 十、复审补充用例（v1.1）
+
+### 10.1 卡片 schema v2 往返
+
+| # | 测试 | 断言 |
+| --- | --- | --- |
+| R1 | 创建 v2 卡 | `schema_version: "2"`、`persona_id` 必填且合法 |
+| R2 | 读取 v2 卡 | `personaId` 保留；不降级为 v1 |
+| R3 | 重写 v2 卡（status/archive） | `persona_id` 不丢失；字节可重解析 |
+| R4 | 更新 v1 卡 | 仍为 v1；不静默添加 `persona_id` |
+| R5 | 修改 v2 卡 persona_id | 拒绝；不得改写历史归属 |
+| R6 | v2 卡缺 persona_id | 拒绝 |
+| R7 | v2 卡未知 front matter 字段 | 拒绝（v2 严格） |
+| R8 | 未知 schema_version（如 "3"） | 拒绝；不得计入 legacy |
+| R9 | Export v2 | `record_format: "v2"`、`meta.personaId`、`v2_count` 正确 |
+| R10 | Backup v2 计数 | legacy/v1/v2 求和等于 memory_count |
+
+### 10.2 Workspace 丢失与 Legacy 判定
+
+| # | 测试 | 断言 |
+| --- | --- | --- |
+| W1 | registry 无条目 + 无 workspace | `uninitialized`；可备份；人格操作拒绝 |
+| W2 | registry 无条目 + 有 workspace | `unregistered_workspace`；备份中止；不自动 adopt |
+| W3 | registry 有条目 + workspace 缺失 | `missing_workspace`；备份中止；不得当 Legacy |
+| W4 | registry 有条目 + hash 不符 | `corrupt_workspace`；备份中止 |
+| W5 | registry 缺失 + 全根无 workspace | `pre_workspace_root`；备份 valid |
+| W6 | registry 缺失 + 任一 workspace | 备份中止 |
+| W7 | 人为删除 workspace 后运行 list/status | 报告异常；不写文件、不重建 |
+
+### 10.3 迁移、初始化与中断
+
+| # | 测试 | 断言 |
+| --- | --- | --- |
+| T1 | 迁移成功 | workspace + registry 同时存在且 hash 一致 |
+| T2 | 迁移重复执行 | 幂等；不覆盖 identity/current/memories |
+| T3 | 迁移在写 workspace 后、写 registry 前中断 | 下次运行报 `unregistered_workspace`；不自动提交 |
+| T4 | 迁移在写 registry 前中断后重试 | 显式 adopt/rollback；不覆盖已有 workspace |
+| T5 | 初始化目标已存在 | 拒绝；不覆盖已有 Agent |
+| T6 | 初始化/迁移与备份并发 | 根锁串行；备份看到一致状态或中止 |
+
+### 10.4 Backup / Export 过渡窗口
+
+| # | 测试 | 断言 |
+| --- | --- | --- |
+| V1 | 先部署 Backup v2、尚无 workspace | v2 备份 valid；标记 pre_workspace_root |
+| V2 | 旧 v1 Creator 遇 workspace.json | 中止（不静默漏备） |
+| V3 | v2 卡片出现前备份 | v2_count = 0；v1 归档仍 valid |
+| V4 | 先写 workspace 再升级 Backup（错误顺序模拟） | 文档明确禁止；测试断言旧 Creator fail-closed |
+| V5 | Export v1 旧包 / Export v2 新包 | 各自 valid；互不误判 |
+| V6 | v2 包被旧 verifier 读取 | 因 format_version 拒绝（fail-closed） |
+
+### 10.5 可信来源
+
+| # | 测试 | 断言 |
+| --- | --- | --- |
+| P1 | 模型请求带 persona_id/agent_id | 被忽略或拒绝；不得生效 |
+| P2 | 无宿主绑定写 v2 卡 | 拒绝 |
+| P3 | 本地管理命令创建 persona | 只写 workspace；不产生 Agent/记忆 |
+| P4 | 会话切换人格 | 既有卡片 persona_id 不变 |

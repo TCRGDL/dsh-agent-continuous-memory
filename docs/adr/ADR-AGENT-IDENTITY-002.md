@@ -1,7 +1,7 @@
 # ADR-AGENT-IDENTITY-002：Agent Persona Model（主人格、子人格与会话）
 
 - **编号**：ADR-AGENT-IDENTITY-002
-- **版本**：v1.0（2026-11-09，依据 Stage 1a-7 架构重审任务书重写）
+- **版本**：v1.1（2026-11-09，复审修订：卡片 schema v2、Legacy 判定、可信来源与实施顺序）
 - **状态**：Accepted（设计层面；实现待 1a-7 分段编码）
 - **关系**：取代 2026-11-07 的旧版 ADR-002（运行分支 / 显式身份分化）；被替代内容见附录 A
 - **适用范围**：主人格、子人格、persona_id、session_id 绑定、人格级记忆来源；不涉及身份分化实现
@@ -64,11 +64,13 @@
 - 没有可信绑定的新会话不得擅自继承已有 Agent 的身份与记忆；
 - 绑定关系是运行时状态，**不写入记忆根**，也不进入 Backup/Export 的本阶段格式。
 
-### P6：记忆归 Agent，来源记人格
+### P6：记忆归 Agent，来源记人格（卡片 schema v2）
 
 - 记忆的所有者是 `agent_id`；
-- 新记忆卡可以带可选 `personaId`，记录由哪个人格产生或确认；
-- 没有 `personaId` 的旧卡视为**来源未知**，不得自动归属给主人格；
+- 新记忆卡使用 **schema v2**（`schema_version: "2"`），必须包含 `persona_id`；v1 卡不含该字段，不通过“未知字段”承载人格信息；
+- `persona_id` 的语义是**记录者/产生者**：哪个人格产生或提交了这张卡。它不表示“亲历者”（由 `origin` 表达），也不表示“确认者”（由 `sourceRefs` 等表达）；
+- `persona_id` 写入后不可修改；纠错必须新建卡片并通过 `supersedes` / 未来 `reconfirmed_at` 表达，不得改写历史归属；
+- 没有 v2 卡片的旧 Agent 视为**人格来源未知**，不得自动归属给主人格；
 - 不同人格共享 Agent 级记忆，但不得把对方的经历伪装成自己的亲历；
 - 会话临时上下文不自动成为长期记忆。
 
@@ -107,10 +109,53 @@ Stage 1a-7 **不实现**：
 ### P11：最小数据与格式兼容
 
 - Agent 级身份与人格注册表放在 `agents/<agent_id>/workspace.json`；
+- 根级 `workspace-registry.json` 记录已初始化 Agent 及其 workspace 摘要，用于区分“从未初始化”和“workspace 丢失”；
 - 人格行为文本由宿主配置或后续 Persona 文件承载，不塞进 `workspace.json` 的注册表；
-- `workspace.json` 的引入触发 **Backup v2**；Backup v1 归档继续可验证；
-- 记忆卡的 `personaId` 是 v1 卡片 front matter 的可选附加字段，不提升 `schema_version`；旧卡缺省为来源未知；
-- Export 保持 v1 memory-only；卡片 meta 中的 `personaId` 随行导出，workspace/vault 不进入 Export。
+- `workspace.json` / registry 的引入触发 **Backup v2**；Backup v1 归档继续可验证；
+- 记忆卡人格来源使用 **schema v2**；v1 卡保持不变，绝不用未知字段承载；
+- Backend/Verifier **先支持 v2 格式，再允许写入 workspace 或 v2 卡片**，避免中间版本无法备份；
+- Export 升级为 **v2**（JSONL 增加 `v2` 记录与 counts）；v1 Export 继续可验证；
+- 人格注册表不进入 Export；Restore/Import 必须显式处理其缺失。
+
+### P12：可信 Persona 来源
+
+Persona 只能来自两类可信上下文，二者都不是模型请求参数：
+
+1. **可信宿主 Session**：Adapter/宿主在会话创建时从本地绑定表得到 `{ agent_id, persona_id, session_id }`，注入执行上下文；模型提示词、工具参数、普通请求体不得携带或覆盖 `agent_id`/`persona_id`。
+2. **本地管理操作**：用户在真实 TTY、持根级 `AgentLock` 的环境执行 `agent init/migrate`、`persona create/disable`。这些命令只能创建/迁移 Workspace 与人格注册表，不能替模型伪造 Session 绑定。
+
+边界：
+
+- 模型只能“提议”人格创建或切换；执行需要用户/宿主确认；
+- 写卡 API 从执行上下文取得 `persona_id`；没有可信上下文时不得写 v2 卡（只能写 v1 卡或不写）；
+- `agent_id` 始终由宿主绑定或本地管理命令给出，不从请求体推断；
+- Persona 配置（`config_ref`）不得指向可执行代码或任意本地文件；核心只把它当不透明字符串。
+
+### P13：Legacy 判定不能只看文件缺失
+
+- “没有 `workspace.json`”只表示**未初始化候选**，不等于 Legacy；
+- 明确初始化过的 Agent 必须登记在根级 `workspace-registry.json`，记录 workspace 的 SHA-256；
+- 判定表：
+  - registry 无该 Agent、无 workspace → `uninitialized`（从未初始化；读取记忆可以，人格相关操作拒绝）；
+  - registry 无该 Agent、有 workspace → `unregistered_workspace`（异常；fail-closed，需人工 adopt）；
+  - registry 有该 Agent、workspace 缺失 → `missing_workspace`（异常；fail-closed，禁止当 Legacy）；
+  - registry 有该 Agent、workspace 哈希不匹配 → `corrupt_workspace`（异常；fail-closed）；
+  - registry 缺失、根内任何 Agent 有 workspace → `registry_absent_with_workspace`（异常；fail-closed）；
+  - registry 缺失、所有 Agent 均无 workspace → `pre_workspace_root`（合法过渡态，Backup v2 如实标记）。
+- 任何异常状态都不得静默降级为 Legacy，也不得自动重建 workspace。
+
+### P14：实施顺序与格式过渡
+
+1. **先**实现 Backup v2 Creator/Verifier（接受 `workspace.json` 与 registry，v1 归档继续 valid；v2 卡片可被计数）；
+2. **再**实现 workspace 初始化/迁移与 registry 写入；
+3. **再**允许 v2 卡片写入（`persona_id` 必填）；
+4. **最后**实现 Export v2 与 CLI 只读接口。
+
+过渡窗口约束：
+
+- 旧 v1 Creator 遇到 `workspace.json` 会 fail-closed（好），因此 Workspace 写入不得早于 Backup v2 部署；
+- 任何 v1 Creator 都不得把 v2 卡片计数为 legacy；升级后的 Creator 显式拒绝未知 `schema_version`；
+- v1 归档与 v1 Export 永久可验证；新归档按版本选择分支。
 
 ## 3. 后果
 

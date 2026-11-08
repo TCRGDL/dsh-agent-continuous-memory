@@ -1,45 +1,43 @@
-# Stage 1a-7 Backup v2 兼容设计（Agent Persona Workspace）
+# Stage 1a-7 Backup / Export v2 兼容设计（复审修订版）
 
-- **版本**：v1.0（2026-11-09）
+- **版本**：v1.1（2026-11-09，复审修订：registry、卡片 v2、实施顺序、Export v2）
 - **状态**：设计待复审；不实现代码
-- **依据**：`ADR-AGENT-IDENTITY-002` v1.0、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.0
-- **范围**：在 Backup v1 基础上增加 `workspace.json`（身份 + 人格注册表）；**不引入 fork/ 或 staging/**
+- **依据**：`ADR-AGENT-IDENTITY-002` v1.1、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.1
+- **范围**：Backup v2（workspace + registry + v2 counts）与 Export v2（JSONL v2 + counts）；v1 永久可验证
 
-## 一、目标与不变量
+## 一、不变量
 
-1. Backup v1 归档继续可验证、可读取；v1 字段语义不变；
-2. v2 只增加一项 Agent 级权威文件：`agents/<agent_id>/workspace.json`；
-3. 记忆卡字节不变（`personaId` 是卡片内可选字段，不改变 Backup 的卡片处理方式）；
-4. 零记忆 Agent、空根、legacy Agent 仍然合法；
-5. 不允许"忽略未知文件"伪兼容；未知条目 fail-closed；
-6. Export 保持 v1 memory-only，不随 Backup 升级。
+1. Backup v1 / Export v1 归档永久可验证；v1 字段语义不变；
+2. 新归档按版本分支，不重写旧包；
+3. 不允许"忽略未知文件/字段"伪兼容；
+4. 零记忆 Agent、空根、未初始化 Agent 仍合法；
+5. 新格式必须**先部署 Creator/Verifier，再允许写入新数据**。
 
 ## 二、格式版本
 
-| 版本 | 何时产生 | 内容 |
+| 格式 | v1 | v2 |
 | --- | --- | --- |
-| v1 | 1a-6 及更早 | 不含 `workspace.json`；现有 verifier 规则 |
-| v2 | 1a-7.4 起新建备份 | 含 `workspace.json` 与 manifest 摘要 |
+| Backup | 无 workspace/registry；legacy+v1 计数 | 含 workspace/registry；legacy+v1+v2 计数 |
+| Export | JSONL legacy/v1；两计数 | JSONL 增加 v2；三计数 |
 
-- Creator 在实现 v2 后，新建备份统一写 `format_version: 2`（即使根内全是 legacy Agent），保证行为确定；
-- Verifier 按 `format_version` 分支：1 → 现有规则；2 → v2 规则；其他值 → invalid；
-- 旧 v1 包不得被强制升级或重写。
+- 升级后新建备份/导出统一写 v2；
+- Verifier 按 `format_version` 分支：1 → 旧规则；2 → 新规则；其他 → invalid。
 
 ## 三、Allowlist
 
-### 3.1 根目录
+### 3.1 根目录 v2
 
-保持不变：`agents`、`policy`、`backups`、`review_outbox`、`.lock`。
+`agents`、`policy`、`backups`、`review_outbox`、`.lock`、**`workspace-registry.json`**。
 
-**不新增** `forks/`、`staging/`（身份分化已延期）。
+不新增 `forks/`、`staging/`（分化延期）。
 
-### 3.2 Agent 目录
+### 3.2 Agent 目录 v2
 
-现有条目 + `workspace.json`：
+现有条目 + **`workspace.json`**：
 
 ```text
 agents/<agent_id>/
-  workspace.json          # 新增
+  workspace.json     # 新增
   identity.md
   current.md
   memories/
@@ -48,9 +46,8 @@ agents/<agent_id>/
   index.json
 ```
 
-- `workspace.json` 必须是普通文件、非符号链接、`nlink === 1`；
-- 缺失 = legacy，合法；
-- 出现其他未知条目 → 中止并指名。
+- `workspace.json` / `workspace-registry.json` 必须是普通文件、非链接、`nlink === 1`；
+- 未知条目 → 中止并指名。
 
 ## 四、Manifest v2
 
@@ -68,22 +65,26 @@ agents/<agent_id>/
   "runtime_lock": "omitted",
   "policy": { "included": true, "restore_requires_explicit_opt_in": true },
   "deletion_ledger": { "status": "unavailable_in_1a", "complete": false, "tombstone_count": 0 },
-  "attachments": "not_supported_in_1a"
+  "attachments": "not_supported_in_1a",
+  "workspace_registry": "present | absent"
 }
 ```
 
-### 4.2 `agents[]`
+- `workspace_registry`：根级 registry 是否进入本次快照；
+- 旧 v1 manifest 无该字段，不受影响。
 
-新增 `workspace` 对象：
+### 4.2 `agents[]`
 
 ```json
 {
   "agent_id": "fenix",
-  "memory_count": 3,
+  "memory_count": 4,
   "legacy_count": 1,
   "v1_count": 2,
-  "status_counts": { "active": 2, "superseded": 1, "archived": 0 },
+  "v2_count": 1,
+  "status_counts": { "active": 3, "superseded": 1, "archived": 0 },
   "workspace": {
+    "state": "initialized",
     "present": true,
     "format_version": 1,
     "template_version": 1,
@@ -93,114 +94,162 @@ agents/<agent_id>/
 }
 ```
 
-- legacy Agent：`workspace: { "present": false, "format_version": null, "template_version": null, "main_persona_id": null, "persona_count": 0 }`；
-- `persona_count = personas.length`，包含主人格；
-- `memory_count = legacy_count + v1_count` 语义不变；
-- `status_counts` 语义不变。
+`workspace.state` 取值：
+
+| state | 条件 | 备份行为 |
+| --- | --- | --- |
+| `initialized` | registry 有条目 + workspace 存在且 hash 一致 | 正常打包 |
+| `uninitialized` | registry 无条目 + workspace 缺失 | 正常打包，标记未初始化 |
+| `pre_workspace_root` | registry 缺失 + 全根无 workspace | 正常打包，标记过渡态 |
+| `unregistered_workspace` | registry 无条目 + workspace 存在 | **中止** |
+| `missing_workspace` | registry 有条目 + workspace 缺失 | **中止** |
+| `corrupt_workspace` | hash 不匹配 / 非法 workspace | **中止** |
+| `registry_absent_with_workspace` | registry 缺失 + 任一 workspace 存在 | **中止** |
+
+- `present:true` 时字段非空；`present:false` 时 `format_version/template_version/main_persona_id` 为 null，`persona_count` 为 0；
+- `memory_count = legacy_count + v1_count + v2_count`。
 
 ### 4.3 `files[]`
 
-在现有条目基础上增加：
+增加：
 
 ```json
+{ "path": "snapshot/workspace-registry.json", "bytes": 412, "sha256": "…" }
 { "path": "snapshot/agents/fenix/workspace.json", "bytes": 321, "sha256": "…" }
 ```
 
-- legacy Agent 不写该条目；
-- files 的字节数与 SHA-256 必须与 ZIP 内实际内容一致（沿用 v1 校验）。
+- legacy / uninitialized Agent 不写 workspace 文件；
+- registry 缺失时不写 registry 条目，`workspace_registry: "absent"`。
 
-## 五、Verifier v2 规则
+## 五、Verifier v2
 
-### 5.1 版本与结构
+### 5.1 结构与版本
 
-- `format_version === 2` 才进入本分支；`1` 走旧分支；其他值 invalid；
-- 顶层字段沿用 v1 校验（重复 JSON key、未知 payload 路径、字节数与哈希、tombstone 0 字节、ledger 状态等）；
-- 目录条目、路径穿越、大小写折叠等沿用 v1 规则。
+- `format_version === 2` 进入本分支；`1` 走旧分支；其他 invalid；
+- 沿用 v1：重复 JSON key、payload 路径白名单、字节数/SHA-256、tombstone 0 字节、ledger 状态、目录条目拒绝等；
+- v2 顶层/`agents[]`/`workspace`/registry 使用**显式允许键集合**；未知键 invalid。
 
-### 5.2 workspace 与 manifest 联动
+### 5.2 registry 与 workspace 联动
 
-对每个有 `workspace.present: true` 的 Agent：
+1. `workspace_registry: "present"` 时：
+   - `files[]` 必须有 `snapshot/workspace-registry.json`；
+   - 解析：`format`、`format_version === 1`、`updated_at`、`agents`；
+   - 每个 entry 的 `workspace_sha256` 必须是 64 hex；
+2. 对每个 Agent：
+   - `workspace.state === "initialized"` → registry 必须有该条目；workspace 文件必须存在且 SHA-256 等于 registry 记录；`workspace.json.agent_id` 与目录一致；
+   - `state === "uninitialized"` → registry 无条目，files 无 workspace；
+   - `state === "pre_workspace_root"` → registry absent，所有 Agent 均为该状态；
+   - 其余状态出现在归档中 → invalid（Creator 本应中止）。
 
-1. `files[]` 必须存在 `snapshot/agents/<id>/workspace.json`，且 bytes/sha256 一致；
-2. 解析该文件，校验：
-   - `format === "agentmemory-workspace"`；
-   - `format_version === 1`（显式枚举，未知版本 invalid）；
-   - `agent_id` 与目录名、manifest 条目一致；
-   - `main_persona_id` 非空，且存在于 `personas[]`；
-   - `personas[]` 非空，`persona_id` 唯一、格式合法、`status` ∈ `active|disabled`；
-   - `persona_count` 与 `personas.length` 一致；
-3. manifest 的 `workspace` 摘要字段必须与文件内容一致（`format_version`、`template_version`、`main_persona_id`、`persona_count`）。
+### 5.3 workspace.json 校验
 
-对 `present: false`：
+- `format === "agentmemory-workspace"`；
+- `format_version === 1`；
+- `agent_id` 与目录/manifest 一致；
+- `main_persona_id` 非空且在 `personas[]`；
+- `personas[]` 1–64、`persona_id` 唯一且合法、`status` 合法；
+- `persona_count` 与数组长度一致；
+- 摘要字段与文件内容一致；
+- 重复 key、未知字段、非法时间/长度 → invalid。
 
-- `files[]` 不得出现该 Agent 的 `workspace.json`；
-- 摘要字段必须为 null/0 的固定形态（见 4.2）。
+### 5.4 计数
 
-### 5.3 未知字段
+- 三计数非负整数，`memory_count = legacy + v1 + v2`；
+- 零记忆 Agent 三项为 0；
+- v2 verifier 不做卡片内容级 schema 计数（沿用 v1 边界：由 Creator 负责）；但 Creator 必须按 `schema_version` 显式分支，未知版本中止。
 
-- v2 顶层 manifest、`agents[]`、`workspace` 摘要对象、`workspace.json` 均采用**显式允许键集合**；
-- 未知键 → invalid（v2 分支）；
-- v1 分支保持历史行为，不追溯收紧（旧包仍 valid）。
-
-### 5.4 不做的事
-
-- Verifier 不解析记忆卡内部的 `personaId`，不做内容级人格统计；
-- 人格行为配置不在备份内，无法校验；
-- 不做跨 Agent 引用或 fork 校验（已延期）。
-
-## 六、Creator 行为
+### 5.5 Creator 行为
 
 1. 根锁下扫描；
-2. 对每个 Agent：
-   - 严格枚举条目；`workspace.json` 存在则读取并校验；
-   - 校验失败 → **中止整个备份**，不跳过、不降级为 legacy；
-   - 复制原始字节到 `snapshot/agents/<id>/workspace.json`；
-3. 生成 manifest v2；
-4. 生成 ZIP 后调用 verifier 自检；失败不发布；
-5. 发布前再次校验源文件 SHA-256 与锁。
+2. 读取 registry（若有）并校验；
+3. 对每个 Agent 判定 `workspace.state`；异常状态直接中止；
+4. 严格枚举条目；复制原始字节；
+5. 生成 manifest v2（含 state、三计数、registry 摘要）；
+6. 自验证后发布；失败不发布。
 
-## 七、legacy 与迁移
+## 六、Export v2
 
-- 无 `workspace.json` 的 Agent：`present: false`，不推断主人格；
-- 迁移创建 `workspace.json` 后，下一次备份自动成为 v2 且 `present: true`；
-- 迁移不修改记忆卡，不补造 `personaId`；
-- 迁移失败/中断不得留下半写 `workspace.json`（临时文件 + rename）。
+### 6.1 Manifest
 
-## 八、Export 兼容
+```json
+{
+  "format": "agentmemory-export",
+  "format_version": 2,
+  "created_at": "…",
+  "source_agent_id": "fenix",
+  "snapshot_mode": "optimistic_double_scan",
+  "memory_count": 4,
+  "legacy_count": 1,
+  "v1_count": 2,
+  "v2_count": 1,
+  "status_counts": { ... },
+  "files": [ memories.jsonl, tombstones.jsonl ],
+  "deletion_ledger": { ... },
+  "attachments": "not_supported_in_1a",
+  "relationships": "not_supported_in_1a",
+  "policy": "not_exported"
+}
+```
 
-- Export 仍为 v1，payload 仅 `memories.jsonl` + 空 `tombstones.jsonl`；
-- 卡片 `meta.personaId` 随行导出；
-- workspace 与人格注册表不进入 Export；Import 阶段（1c）必须提示该缺失。
+### 6.2 JSONL
 
-## 九、错误语义
+- v2 卡：`record_format: "v2"`，`meta` 含 `schemaVersion: 2` 与 `personaId`；
+- v1 卡：`record_format: "v1"`；
+- legacy 卡：`record_format: "legacy"`；
+- 每行仍含 `source_record_sha256`（源文件字节）。
+
+### 6.3 Verifier
+
+- Export v1 分支不变；
+- Export v2：三计数求和一致；`record_format` 枚举扩展为 `legacy|v1|v2`；workspace/registry 不得出现在 payload；
+- 行级语义仍不做完整校验（沿用 1a-6.3 边界），但计数与 JSONL 行数必须一致（Creator 保证，Verifier 校验 manifest 自洽）。
+
+## 七、实施顺序与过渡窗口
+
+| 步骤 | 内容 | 前置 |
+| --- | --- | --- |
+| 1a-7.2 | Backup v2 Creator/Verifier（workspace/registry 可读、v2 counts、v1 兼容） | 无 |
+| 1a-7.3 | workspace 初始化/迁移 + registry 写入 | 1a-7.2 已交付 |
+| 1a-7.4 | 卡片 schema v2 + persona_id；Export v2 | 1a-7.2/7.3 已交付 |
+| 1a-7.5 | CLI 只读 | — |
+
+约束：
+
+- Workspace 写入不得早于 Backup v2 部署（旧 Creator 会 fail-closed）；
+- v2 卡片写入不得早于 Backup v2 与 Export v2 部署；
+- 旧 v1 Creator 无法识别 v2 卡片，因此升级前的 `v2_count` 必须为 0；升级后 Creator 遇到未知 `schema_version` 中止。
+
+## 八、错误语义
 
 | 情况 | 行为 |
 | --- | --- |
-| workspace.json 非法 JSON / schema 不符 | `IntegrityError`，备份中止，不发布 |
-| agent_id 与目录不一致 | `IntegrityError` |
-| main_persona_id 不存在 | `IntegrityError` |
-| persona_id 重复/非法 | `IntegrityError` |
-| 未知条目（Agent 目录/根） | `ValidationError`，中止并指名 |
-| v2 归档缺 workspace 文件或摘要不符 | verifier invalid |
-| legacy Agent 误带 workspace 文件 | verifier invalid |
+| workspace/registry 非法 JSON/schema | `IntegrityError`，备份中止 |
+| agent_id 不一致 | `IntegrityError` |
+| main_persona 缺失/重复/非法 | `IntegrityError` |
+| registry 条目与 workspace hash 不符 | `IntegrityError` |
+| 未知条目 | `ValidationError`，中止并指名 |
+| v2 归档缺文件/摘要不符 | verifier invalid |
+| 未知 schema_version 卡片 | `IntegrityError`（Creator） |
 
-## 十、测试清单（设计）
+## 九、测试清单
 
-1. v1 旧包仍 valid；
-2. v2 包（含 workspace）valid；
-3. legacy Agent（present:false）valid，零记忆合法；
-4. workspace 文件缺失/哈希不符 → invalid；
-5. agent_id 与目录不一致 → invalid；
-6. main_persona_id 缺失/不在 personas → invalid；
-7. persona_id 重复/非法/status 越界 → invalid；
-8. persona_count 与数组不符 → invalid；
-9. 未知 workspace 键 → v2 invalid，v1 包仍 valid；
-10. 非空未知 Agent 条目 → 备份中止；
-11. 备份自检失败不发布；
-12. 零记忆 + 空根 + 全 legacy 三种组合。
+1. v1 Backup/Export 旧包仍 valid；
+2. v2 Backup（initialized/uninitialized/pre_workspace_root）valid；
+3. registry 缺失 + 无 workspace → valid；
+4. registry 缺失 + 有 workspace → 中止；
+5. registry 有条目 + workspace 缺失 → 中止；
+6. hash 不符 → 中止；
+7. workspace 字段缺失/重复/非法时间/超长 → invalid；
+8. persona_id 重复/非法/status 越界 → invalid；
+9. 三计数求和；零记忆；
+10. 未知字段 → v2 invalid，v1 旧包仍 valid；
+11. v2 卡片在 Backup/Export 中正确计数与 `record_format`；
+12. 未知 schema_version 卡片 → Creator 中止；
+13. 过渡窗口：先部署备份、后写 workspace 的顺序测试；
+14. 迁移中断后的 registry/workspace 状态判定。
 
-## 十一、待确认
+## 十、待确认
 
-1. 新建备份是否**一律** v2（建议是），还是根据是否存在 workspace 决定；
-2. `template_version` 与 `workspace.format_version` 的双层版本是否保留；
-3. 人格行为配置是否需要未来进入 Backup v3（本阶段明确不进入）。
+1. `workspace_registry: "absent"` 的备份是否允许 Restore（1c 需显式提示）；
+2. registry 是否包含 `display_name` 摘要（建议不，避免元数据漂移）；
+3. Export v2 是否必须包含 `personaId` 的独立字段（当前放 meta）。
