@@ -56,3 +56,37 @@
 - 273 项测试（268 通过 / 5 跳过）保持不变，仅作为 1a-6 基线，**不代表 1a-7 已通过行为测试**；
 - 未修改 `src/`、`tests/`、Backup/Export v1 契约与 CLI；
 - 1a-7 编码前置条件（workspace schema、Backup v2 契约、fork 事务）已写入设计文档，复审通过后再进入 1a-7.2。
+
+---
+
+## 六、v0.3：六项实现细节决议的落实
+
+| 决议 | 落实 |
+| --- | --- |
+| D1 不加 `shared_origin`；目标侧 `created_by_fork_event_id` | ADR §5；设计 §3.1；源 Agent 不因分化改写 Workspace；Registry 通过扫描根级事件派生关系 |
+| D2 `identity.md` 宿主生成中性骨架 | ADR §8；设计 §3.2；不预填人格/关系/目标/经历/承诺；Agent 后续自述；不复制源文件 |
+| D3 `current.md` 不继承 | ADR §8；设计 §3.2；新 Agent 空白/中性；handoff 留待后续 |
+| D4 三方确认 + 宿主执行，无宿主时只能提案 | ADR §3、§7；设计 §5；用户 TTY 确认、无 `--yes`；Agent/分支回执来自可信宿主；无 Adapter 时禁止正式提交 |
+| D5 fork ID 128-bit | ADR §5.1；设计 §4.1；`fork-YYYYMMDD-<32 hex>`，`crypto.randomBytes(16)`，UTC，重试复用，碰撞拒绝 |
+| D6 Backup v2 保留计数语义 | ADR §11；设计 §10.2；`legacy_count`/`v1_count` 只统计卡片 schema 分布；零记忆三项为 0 |
+
+### 事务语义修订（决议 §2）
+
+- 状态改为 `proposed → confirmed → prepared → committed / aborted`；
+- 第 5 步只叫“目标目录发布”，第 6 步原子发布 committed 事件才是逻辑提交；
+- `prepared` 目标不得被 Registry 呈现为可用 Agent；锁外读到不一致必须报告待恢复或拒绝；
+- 崩溃恢复矩阵见设计 §6.2；Backup 遇非空 staging 或未解决 prepared 中止；
+- 确认时序：先生成预览/摘要，再收集三方确认，正式持锁后重扫并核对摘要；等待确认期间不持锁；
+- 明确不声称跨目录 rename 与事件发布构成文件系统原子操作。
+
+### 其他
+
+- Backup v2 的 `agents[].workspace` 字段使用 `created_by_fork_event_id`；
+- `origin_branch_id` 只冻结语义，字段实现可后置到 Adapter/Branch Runtime；
+- 文档明确：无 Adapter 时 CLI 只能 `--preview`，不得声称完成真实三方确认。
+
+### 本轮边界
+
+- 未修改 `src/`、`tests/`、CLI 或 Backup/Export v1 契约；
+- 273 项测试（268 通过 / 5 跳过）仍是 1a-6 基线；
+- 外部三模型盲审材料见 `review_outbox/external_20261109/`。
