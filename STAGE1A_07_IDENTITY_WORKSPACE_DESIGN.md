@@ -1,6 +1,6 @@
 # Stage 1a-7 设计 v1.1：Agent Identity & Persona Workspace
 
-- **版本**：v1.1（2026-11-09，复审修订：卡片 schema v2、Workspace 丢失判定、可信来源、实施顺序）
+- **版本**：v1.2（2026-11-10，最终复审修订：语义统一、格式约束、Registry 边界）
 - **状态**：设计待复审；**不修改业务代码**
 - **替代**：v0.3 的"分支 / 分化"设计（整体延期，见 ADR-002 附录 A）
 - **一句话**：一个 Agent、一个主人格、多个子人格；人格只是同一身份的行为面向，不是新 Agent。
@@ -74,13 +74,13 @@
 | `personas[].display_name` | string | 是 | 1–64 码点；禁止控制字符 |
 | `personas[].status` | enum | 是 | `active` / `disabled` |
 | `personas[].created_at` | string | 是 | 规范 UTC |
-| `personas[].config_ref` | string | 否 | `^host:[A-Za-z0-9._/-]{1,120}$`；禁止 `..`、绝对路径、反斜杠、NUL；核心只作不透明字符串，不读取 |
+| `personas[].config_ref` | string | 否 | `^host:[a-z0-9][a-z0-9_-]{0,63}(?:/[a-z0-9][a-z0-9_-]{0,63}){0,3}$`；禁止 `..`、绝对路径、反斜杠、NUL；核心只作不透明字符串，不读取 |
 
 文件级约束：
 
 - 普通文件、非符号链接、`nlink === 1`；
 - UTF-8（非法字节拒绝），无 BOM；JSON 解析拒绝重复 key、尾随内容；
-- 未列出的字段一律拒绝（v2 版本，fail-closed）；
+- 未列出的字段一律拒绝（workspace schema v1，fail-closed）；
 - 文件 ≤ 64 KiB；
 - 写入由管理命令/宿主在根锁下完成，临时文件 + rename。
 
@@ -103,7 +103,9 @@
 
 - 用途：区分"从未初始化"与"workspace 丢失/被替换"；
 - ≤ 256 KiB；重复 key、未知字段、非法 agent id、非法 hash 一律拒绝；
+- 主人格固定为 `main`，`main_persona_id` 必须等于 `"main"`，且对应条目不得 `disabled`；
 - 与 `workspace.json` 在同一个根锁下更新；顺序：先写 workspace，再更新 registry；任何中间态在判定表中 fail-closed；
+- **保证范围**：registry 能发现 workspace 单独缺失、哈希不符、未登记 workspace 等本地不一致；若 registry 与所有 workspace 同时丢失，现有文件无法证明根目录历史。它是本地一致性检测，不是不可篡改的身份历史证明；不引入外部注册系统；
 - 迁移/初始化可重复执行：已登记且 hash 一致 → no-op；hash 不一致 → 报错，不覆盖。
 
 ### 2.3 叙述文件
@@ -148,7 +150,7 @@
 
 ### 4.1 主人格
 
-- 新 Agent 必须有且仅有一个主人格 `main`；
+- 新 Agent 必须有且仅有一个主人格 `main`，且 `status` 必须为 `active`，不得停用；
 - 主人格代表基础人格、核心原则与默认行为；
 - 配置可调风格，不能改写身份资料、历史事实或既有记忆来源。
 
@@ -167,7 +169,7 @@
 | 本地管理命令（TTY + 根锁） | `agent init/migrate`、`persona create/disable` | 不能替模型伪造会话绑定 |
 | 模型请求 | 只能提议 | 不得携带/覆盖 `agent_id`、`persona_id` |
 
-- 写卡 API 从执行上下文取 `persona_id`；无可信上下文时只能写 v1 卡或不写；
+- 写卡 API 从执行上下文取 `persona_id`；**无可信上下文时不得写任何版本的记忆卡**；v1 写入只保留给明确授权的旧版兼容或本地维护路径，不能成为未绑定模型会话的旁路；
 - `agent_id` 始终由宿主绑定或管理命令给出，不从请求体推断。
 
 ### 4.4 `persona_id` 的语义
@@ -176,6 +178,8 @@
 - **不是亲历者**：亲历/学习/推断由 `origin` 表达；
 - **不是确认者**：确认关系由 `sourceRefs`、`classifiedBy` 等表达；
 - **写入后不可变**：纠错必须新建卡片 + `supersedes`，不得编辑历史归属；
+- 磁盘 `persona_id` 与 API/Export 的 `personaId` 一对一映射，不重命名、不丢失；
+- v2 卡的 `persona_id` 必须存在于对应 Agent 的 `workspace.json`；新写入只能使用 `active` 人格，历史卡可引用已停用（`disabled`）人格；
 - 不同人格不能把对方经历伪装成自己的亲历。
 
 ---
@@ -286,8 +290,4 @@
 
 ## 十二、待复审确认
 
-1. 根级 `workspace-registry.json` 是否接受（这是区分 workspace 丢失的必要代价）；
-2. v2 卡片是否要求 `persona_id` 必填（建议是），以及 v1 卡是否允许长期存在；
-3. Export v2 是否随本次升级，还是继续 v1（建议 v2，因 counts 与 record_format 需一致）；
-4. `config_ref` 仅允许 `host:` 前缀是否足够；
-5. 同会话人格切换是否允许。
+1. 同会话人格切换是否允许（其余格式与判定规则已由 ADR 冻结）。

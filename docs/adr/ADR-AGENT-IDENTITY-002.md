@@ -1,7 +1,7 @@
 # ADR-AGENT-IDENTITY-002：Agent Persona Model（主人格、子人格与会话）
 
 - **编号**：ADR-AGENT-IDENTITY-002
-- **版本**：v1.1（2026-11-09，复审修订：卡片 schema v2、Legacy 判定、可信来源与实施顺序）
+- **版本**：v1.2（2026-11-10，最终复审修订：语义统一、Export v2、Registry 边界、格式约束）
 - **状态**：Accepted（设计层面；实现待 1a-7 分段编码）
 - **关系**：取代 2026-11-07 的旧版 ADR-002（运行分支 / 显式身份分化）；被替代内容见附录 A
 - **适用范围**：主人格、子人格、persona_id、session_id 绑定、人格级记忆来源；不涉及身份分化实现
@@ -31,7 +31,7 @@
 
 ### P2：主人格与子人格
 
-- 每个 Agent 有且仅有一个主人格，`main_persona_id` 指向它；
+- 每个 Agent 有且仅有一个主人格，`main_persona_id` 固定为 `"main"` 并指向它；主人格不得停用；
 - 子人格数量为零到多个，每个有独立 `persona_id`；
 - `persona_id` 格式：`/^[a-z0-9][a-z0-9_-]{0,31}$/`；`main` 保留给主人格；
 - 子人格是同一 Agent 的行为面向，不是独立 Agent、不是独立 Workspace、不是独立记忆库。
@@ -70,6 +70,9 @@
 - 新记忆卡使用 **schema v2**（`schema_version: "2"`），必须包含 `persona_id`；v1 卡不含该字段，不通过“未知字段”承载人格信息；
 - `persona_id` 的语义是**记录者/产生者**：哪个人格产生或提交了这张卡。它不表示“亲历者”（由 `origin` 表达），也不表示“确认者”（由 `sourceRefs` 等表达）；
 - `persona_id` 写入后不可修改；纠错必须新建卡片并通过 `supersedes` / 未来 `reconfirmed_at` 表达，不得改写历史归属；
+- 磁盘 front matter 使用 snake_case `persona_id`；API 对象与 Export JSONL 的 `meta` 使用 camelCase `personaId`；两者一对一映射，不重命名、不丢失；
+- v2 卡引用的 `persona_id` 必须存在于对应 Agent 的 `workspace.json`；**新写入只能使用 `status: active` 的人格**，历史卡可以引用后来被停用（disabled）的人格；
+- 主人格固定为 `main`，且不得停用（`status` 必须保持 `active`）；
 - 没有 v2 卡片的旧 Agent 视为**人格来源未知**，不得自动归属给主人格；
 - 不同人格共享 Agent 级记忆，但不得把对方的经历伪装成自己的亲历；
 - 会话临时上下文不自动成为长期记忆。
@@ -127,7 +130,7 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
 边界：
 
 - 模型只能“提议”人格创建或切换；执行需要用户/宿主确认；
-- 写卡 API 从执行上下文取得 `persona_id`；没有可信上下文时不得写 v2 卡（只能写 v1 卡或不写）；
+- 写卡 API 从执行上下文取得 `persona_id`；**没有可信上下文时不得写任何版本的记忆卡**；v1 写入只保留给明确授权的旧版兼容或本地维护路径，不能成为未绑定模型会话的旁路；
 - `agent_id` 始终由宿主绑定或本地管理命令给出，不从请求体推断；
 - Persona 配置（`config_ref`）不得指向可执行代码或任意本地文件；核心只把它当不透明字符串。
 
@@ -143,6 +146,7 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
   - registry 缺失、根内任何 Agent 有 workspace → `registry_absent_with_workspace`（异常；fail-closed）；
   - registry 缺失、所有 Agent 均无 workspace → `pre_workspace_root`（合法过渡态，Backup v2 如实标记）。
 - 任何异常状态都不得静默降级为 Legacy，也不得自动重建 workspace。
+- **Registry 的保证范围**：它能发现“workspace 单独缺失”“workspace 哈希不符”“workspace 未登记”等本地不一致；但如果 registry 与所有 workspace 同时丢失，剩余文件无法证明根目录的历史状态。它是本地一致性检测机制，不是不可篡改的身份历史证明；本阶段不引入外部注册系统。
 
 ### P14：实施顺序与格式过渡
 
@@ -165,13 +169,13 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
 - 多个人格只是行为面向，不制造新身份；
 - 记忆来源可以追踪到人格，而不是只到 Agent；
 - 不引入 fork 事务的复杂度；
-- Backup v2 的增量只有一个 `workspace.json`，可控。
+- Backup v2 的增量只有 `workspace.json` 与 `workspace-registry.json`，范围可控。
 
 ### 代价 / 未决
 
 1. `workspace.json` 的引入需要 Backup v2 与 verifier 双版本；
-2. 旧 Agent 没有 `workspace.json` 时，主人格与人格来源均未知，需要显式迁移而不是自动补造；
-3. `personaId` 是卡片 front matter 的可选字段，解析器需保留，旧工具忽略时不能丢失；
+2. 旧 Agent 没有 `workspace.json` 时只标记为未初始化候选，主人格与人格来源均未知，需要显式迁移而不是自动补造；
+3. v2 卡片的 `persona_id` 是必填字段，旧 v1 serializer 不写该字段；v2 parser/serializer 必须成对实现，不能依赖“未知字段被保留”；
 4. 人格行为配置的存放位置（宿主 vs 记忆根）仍需在实现前定稿；本 ADR 只冻结"注册表在 workspace，行为文本不在 workspace"；
 5. 多人格并行的运行时协调不在本阶段。
 
@@ -197,7 +201,7 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
 | 三方确认 + 可信宿主执行 | **延期** | 未来分化阶段重新设计，当前不实现 |
 | `fork-YYYYMMDD-<32hex>` 事件 ID | **延期** | 同上 |
 | Backup v2 支持 forks/ 与 staging/ | **被替代** | 1a-7 的 v2 只增加 `workspace.json`；不引入 forks/、staging/ |
-| Export 保持 v1 memory-only | **保留** | 仍然适用 |
+| Export 保持 v1 memory-only | **被替代（历史决策）** | 最终方案采用 Export v2；v1 归档仍可验证 |
 | 分化前不实现分支运行时 | **保留** | 本阶段同样不实现 |
 
 保留的历史原则：身份不由模型/终端决定；分化才产生新 Agent；继承必须保留来源；共同起源不是主从；单写者锁。
@@ -231,5 +235,5 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
 
 - `personas[]` 必须包含 `main_persona_id`；`persona_id` 唯一；
 - `status` ∈ `active | disabled`；
-- `config_ref` 是宿主配置引用，可为空；人格行为文本不写入该文件；
+- `config_ref` 是宿主配置引用，可为空；必须匹配 `^host:[a-z0-9][a-z0-9_-]{0,63}(?:/[a-z0-9][a-z0-9_-]{0,63}){0,3}$`；禁止 `..`、绝对路径、反斜杠、NUL；人格行为文本不写入该文件；
 - legacy Agent 可无该文件；有文件但 `main_persona_id` 为空视为非法（迁移中的显式 legacy 表示需另立字段，见设计文档）。

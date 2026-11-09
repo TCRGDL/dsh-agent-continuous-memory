@@ -1,6 +1,6 @@
 # Stage 1a-7 Backup / Export v2 兼容设计（复审修订版）
 
-- **版本**：v1.1（2026-11-09，复审修订：registry、卡片 v2、实施顺序、Export v2）
+- **版本**：v1.2（2026-11-10，最终复审修订：Registry 保证范围、persona 约束）
 - **状态**：设计待复审；不实现代码
 - **依据**：`ADR-AGENT-IDENTITY-002` v1.1、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.1
 - **范围**：Backup v2（workspace + registry + v2 counts）与 Export v2（JSONL v2 + counts）；v1 永久可验证
@@ -22,6 +22,12 @@
 
 - 升级后新建备份/导出统一写 v2；
 - Verifier 按 `format_version` 分支：1 → 旧规则；2 → 新规则；其他 → invalid。
+
+## 二点五、Registry 的保证范围
+
+- Registry 能发现：workspace 单独缺失、workspace 哈希不符、workspace 未登记、registry 与 workspace 同时存在但不一致；
+- 若 registry 与所有 workspace 同时丢失，剩余文件无法证明根目录历史；本机制是本地一致性检测，不是不可篡改的身份历史证明；
+- 不引入外部注册系统；Restore/Import 必须把 registry 缺失如实报告。
 
 ## 三、Allowlist
 
@@ -146,8 +152,10 @@ agents/<agent_id>/
 - `format === "agentmemory-workspace"`；
 - `format_version === 1`；
 - `agent_id` 与目录/manifest 一致；
-- `main_persona_id` 非空且在 `personas[]`；
+- `main_persona_id` 必须为 `"main"` 且在 `personas[]`；
+- 主人格条目 `status` 必须为 `active`，不得停用；
 - `personas[]` 1–64、`persona_id` 唯一且合法、`status` 合法；
+- `config_ref` 必须满足设计文档的正则与路径约束；
 - `persona_count` 与数组长度一致；
 - 摘要字段与文件内容一致；
 - 重复 key、未知字段、非法时间/长度 → invalid。

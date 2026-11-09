@@ -104,7 +104,7 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 
 已归档的架构与计划文档：
 
-- `docs/adr/ADR-AGENT-IDENTITY-001.md`：Agent 身份连续性 ADR（身份与模型/终端/会话分离、零记忆 Agent、空根合法、分叉新 ID、身份不等于权限）
+- `docs/adr/ADR-AGENT-IDENTITY-001.md`：Agent 身份连续性 ADR（v0.4；身份与模型/终端/会话分离、主人格/子人格、零记忆 Agent、空根合法、分叉新 ID、身份不等于权限）
 - `docs/STAGE1A_06_PLAN_ADDENDUM.md`：1a-6 计划补充（零记忆 Agent、空根 Backup、tombstone 0 字节）
 - `docs/ARCHIVE_FORMAT_v1.md`：备份/导出 v1 格式契约
 ---
@@ -120,7 +120,7 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：Workspace、人格注册表、Session 绑定、并发、legacy、边界；
 - `STAGE1A_07_BACKUP_V2_COMPAT.md`：Backup v2 兼容设计；
 - `STAGE1A_07_TEST_PLAN.md`：测试矩阵；
-- `docs/adr/ADR-AGENT-IDENTITY-002.md`：Agent Persona Model（v1.0，取代旧分支/分化设计）；
+- `docs/adr/ADR-AGENT-IDENTITY-002.md`：Agent Persona Model（v1.2，取代旧分支/分化设计）；
 - `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`：阶段顺序与迁移说明。
 
 **设计复审通过前不修改业务代码、不启用 Backup v2。**

@@ -1,6 +1,6 @@
 # Stage 1a-7 测试计划（Agent Persona Workspace）
 
-- **版本**：v1.1（2026-11-09，复审补充：schema v2、Workspace 丢失、过渡窗口）
+- **版本**：v1.2（2026-11-10，最终复审补充：写入边界、格式约束）
 - **状态**：设计待复审；未实现代码
 - **原则**：基于现有 `node --test` 与临时根目录，不新建测试平台；每个测试都必须能在无真实宿主时运行（绑定/回执类用显式 fake）
 
@@ -68,7 +68,7 @@
 
 | # | 测试 | 断言 |
 | --- | --- | --- |
-| L1 | 无 workspace 的旧 Agent | 识别为 legacy；不虚构主人格 |
+| L1 | 无 workspace 的旧 Agent | 标记为 `uninitialized` 候选，不当作已证明的 Legacy；不虚构主人格 |
 | L2 | 显式迁移 | 创建 workspace；不覆盖 identity/current/memories |
 | L3 | 重复迁移 | 幂等；不一致报错 |
 | L4 | 迁移中断 | 无半写 workspace；临时文件清理 |
@@ -161,5 +161,10 @@
 | --- | --- | --- |
 | P1 | 模型请求带 persona_id/agent_id | 被忽略或拒绝；不得生效 |
 | P2 | 无宿主绑定写 v2 卡 | 拒绝 |
+| P5 | 无宿主绑定写 v1 卡 | 拒绝；v1 只允许明确授权的旧版兼容或本地维护路径 |
+| P6 | 主人格停用 | 拒绝；`main` 必须保持 `active` |
+| P7 | v2 卡 persona_id 不存在 | 拒绝写入 |
+| P8 | v2 卡引用已停用 persona | 历史卡允许；新写入拒绝 |
+| P9 | config_ref 含 `..`、绝对路径、反斜杠、超长 | 拒绝 |
 | P3 | 本地管理命令创建 persona | 只写 workspace；不产生 Agent/记忆 |
 | P4 | 会话切换人格 | 既有卡片 persona_id 不变 |
