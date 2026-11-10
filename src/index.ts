@@ -41,6 +41,8 @@ export { createFaultFsOps, nodeFsOps } from './core/fsops.ts';
 export { AgentLock, breakLock, lockStatus } from './core/lock.ts';
 export { createRootBackup } from './backup/create.ts';
 export { createAgentExport } from './backup/export.ts';
+export { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
+export type { WorkspaceInitOptions, WorkspaceInitResult, WorkspaceMigrationResult } from './workspace/initialize.ts';
 export type { CreateExportOptions } from './backup/export.ts';
 export type { CreateBackupOptions } from './backup/create.ts';
 export { verifyArchive } from './backup/verify.ts';

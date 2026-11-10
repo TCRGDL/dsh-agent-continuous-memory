@@ -16,6 +16,7 @@ import { createRootBackup } from './backup/create.ts';
 import { createAgentExport } from './backup/export.ts';
 import { verifyArchive } from './backup/verify.ts';
 import { readArchiveBounded } from './backup/read-archive.ts';
+import { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
 import type { VerifyReport } from './backup/verify.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
@@ -28,14 +29,15 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
 
 /** Commands that bypass the generic lock wrapper and manage locking themselves. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent']);
 
-/** Commands with strict subcommand parsing (1a-6.4). */
-const STRICT_COMMANDS = new Set(['backup', 'export']);
+/** Commands with strict subcommand parsing (1a-6.4 / 1a-7.2). */
+const STRICT_COMMANDS = new Set(['backup', 'export', 'agent']);
 
 const STRICT_ACTIONS: Record<string, readonly string[]> = {
   backup: ['create', 'verify'],
   export: ['create', 'verify'],
+  agent: ['init', 'migrate'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -46,6 +48,10 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   export: {
     create: ['action', 'root', 'agent', 'out'],
     verify: ['action', 'file'],
+  },
+  agent: {
+    init: ['action', 'root', 'agent'],
+    migrate: ['action', 'root', 'agent'],
   },
 };
 
@@ -122,10 +128,12 @@ function requiredUsage(args: Args, name: string): string {
 }
 
 /** Validate a strict (backup/export) subcommand and its flag allowlist. */
-function strictAction(command: string, args: Args): 'create' | 'verify' {
+function strictAction(command: string, args: Args): string {
   const action = optional(args, 'action');
-  if (action !== 'create' && action !== 'verify') {
-    throw new UsageError(`${command} expects "create" or "verify"`);
+  const actions = STRICT_ACTIONS[command] ?? [];
+  if (action === undefined || !actions.includes(action)) {
+    const expected = actions.map((value) => `"${value}"`).join(' or ');
+    throw new UsageError(`${command} expects ${expected}`);
   }
   const allowed = new Set(STRICT_ALLOWED[command]?.[action] ?? []);
   for (const key of Object.keys(args)) {
@@ -357,6 +365,33 @@ function main(argv: readonly string[]): number {
       return 0;
     }
 
+    case 'agent': {
+      const action = strictAction('agent', args);
+      const agentId = requiredUsage(args, 'agent');
+      const root = optional(args, 'root');
+      const lock = AgentLock.acquire(root, { command: `agent ${action}` });
+      let code = 0;
+      try {
+        const result =
+          action === 'init'
+            ? initAgentWorkspace({ root, agentId, lock })
+            : migrateAgentWorkspace({ root, agentId, lock });
+        console.log(`agent ${result.status}: ${result.agentId}`);
+        console.log(`workspace: ${result.workspacePath}`);
+        console.log(`registry:  ${result.registryPath}`);
+        console.log('main persona: main (active)');
+      } finally {
+        if (!lock.release()) {
+          console.error(
+            '[LOCK] warning: the lock file changed before release; ownership was not confirmed ' +
+              'and no file was removed',
+          );
+          code = 1;
+        }
+      }
+      return code;
+    }
+
     case 'backup': {
       const action = strictAction('backup', args);
       if (action === 'create') {
@@ -482,6 +517,8 @@ function main(argv: readonly string[]): number {
           '  backup   verify --file <file.zip>',
           '  export   create --root <dir> --agent <id> --out <file.zip>',
           '  export   verify --file <file.zip>',
+          '  agent    init --root <dir> --agent <id>',
+          '  agent    migrate --root <dir> --agent <id>',
           '',
           'export is an optimistic double-scan, not an atomic snapshot; verify only checks',
           'structure and hashes — restore/import is not implemented in this stage.',

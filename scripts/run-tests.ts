@@ -25,6 +25,7 @@ import '../tests/fsops.test.ts';
 import '../tests/lock.test.ts';
 import '../tests/backup-archive.test.ts';
 import '../tests/backup-v2.test.ts';
+import '../tests/workspace-init.test.ts';
 import '../tests/backup-create.test.ts';
 import '../tests/export-create.test.ts';
 import '../tests/cli-backup-export.test.ts';
