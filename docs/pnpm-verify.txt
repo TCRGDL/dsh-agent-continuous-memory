@@ -827,7 +827,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1a-6.4 rev 3: registered boundary tests (273 tests)
+## HISTORICAL — stage 1a-6.4 rev 3: registered boundary tests (273 tests)
 
 recorded_at: 2026-11-07T22:03:33.4878796+08:00
 source_sha256: 09446e8de82fbf10ee2f3420b80b7a16efbe7c1bb712091d13b82ad70dbce649  (tracked files except this log)
@@ -857,3 +857,36 @@ skipped:
   ﹣ memory directories and files are owner-only on POSIX (0.3684ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
   ﹣ the policy file is owner-only on POSIX (0.1369ms) # POSIX mode bits are not meaningful on Windows
   ﹣ refuses a file link to a memory file (42.2258ms) # cannot create file links here
+
+---
+
+## CURRENT — stage 1a-7.1: Backup v2 creator/verifier (290 tests)
+
+recorded_at: 2026-11-11T06:43:28.1535718+08:00
+source_sha256: 363fe99e1fd233d835d7cbd3f801e961aab2a6ac17984d3fe62cd35481375a3a  (tracked files except this log)
+commit:        a47737c87a3be61ee06ac514f1cf5aed6748a97a
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 290
+  ℹ suites 22
+  ℹ pass 285
+  ℹ fail 0
+  ℹ skipped 5
+  exit=0
+
+skipped:
+  ﹣ backup_rejects_linked_policy_file (15.817ms) # cannot create file links
+  ﹣ cli_verify_rejects_symlinked_archive (204.3408ms) # cannot create file links in this environment
+  ﹣ memory directories and files are owner-only on POSIX (0.3104ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.1318ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (12.511ms) # cannot create file links here
