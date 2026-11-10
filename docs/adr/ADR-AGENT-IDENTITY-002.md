@@ -1,7 +1,7 @@
 # ADR-AGENT-IDENTITY-002：Agent Persona Model（主人格、子人格与会话）
 
 - **编号**：ADR-AGENT-IDENTITY-002
-- **版本**：v1.2（2026-11-10，最终复审修订：语义统一、Export v2、Registry 边界、格式约束）
+- **版本**：v1.3（2026-11-10，第三轮复审修订：Export v2 顺序、Legacy 语义、Registry 完整性不变式）
 - **状态**：Accepted（设计层面；实现待 1a-7 分段编码）
 - **关系**：取代 2026-11-07 的旧版 ADR-002（运行分支 / 显式身份分化）；被替代内容见附录 A
 - **适用范围**：主人格、子人格、persona_id、session_id 绑定、人格级记忆来源；不涉及身份分化实现
@@ -112,7 +112,7 @@ Stage 1a-7 **不实现**：
 ### P11：最小数据与格式兼容
 
 - Agent 级身份与人格注册表放在 `agents/<agent_id>/workspace.json`；
-- 根级 `workspace-registry.json` 记录已初始化 Agent 及其 workspace 摘要，用于区分“从未初始化”和“workspace 丢失”；
+- 根级 `workspace-registry.json` 记录已初始化 Agent 及其 workspace 摘要，用于区分“当前没有注册记录”和“workspace 丢失”；
 - 人格行为文本由宿主配置或后续 Persona 文件承载，不塞进 `workspace.json` 的注册表；
 - `workspace.json` / registry 的引入触发 **Backup v2**；Backup v1 归档继续可验证；
 - 记忆卡人格来源使用 **schema v2**；v1 卡保持不变，绝不用未知字段承载；
@@ -139,25 +139,29 @@ Persona 只能来自两类可信上下文，二者都不是模型请求参数：
 - “没有 `workspace.json`”只表示**未初始化候选**，不等于 Legacy；
 - 明确初始化过的 Agent 必须登记在根级 `workspace-registry.json`，记录 workspace 的 SHA-256；
 - 判定表：
-  - registry 无该 Agent、无 workspace → `uninitialized`（从未初始化；读取记忆可以，人格相关操作拒绝）；
+  - registry 无该 Agent、无 workspace → `uninitialized`（**当前没有发现该 Agent 的注册记录**，只是未初始化候选；读取记忆可以，人格相关操作拒绝；不得据此断言历史上从未初始化）；
   - registry 无该 Agent、有 workspace → `unregistered_workspace`（异常；fail-closed，需人工 adopt）；
   - registry 有该 Agent、workspace 缺失 → `missing_workspace`（异常；fail-closed，禁止当 Legacy）；
   - registry 有该 Agent、workspace 哈希不匹配 → `corrupt_workspace`（异常；fail-closed）；
   - registry 缺失、根内任何 Agent 有 workspace → `registry_absent_with_workspace`（异常；fail-closed）；
   - registry 缺失、所有 Agent 均无 workspace → `pre_workspace_root`（合法过渡态，Backup v2 如实标记）。
 - 任何异常状态都不得静默降级为 Legacy，也不得自动重建 workspace。
-- **Registry 的保证范围**：它能发现“workspace 单独缺失”“workspace 哈希不符”“workspace 未登记”等本地不一致；但如果 registry 与所有 workspace 同时丢失，剩余文件无法证明根目录的历史状态。它是本地一致性检测机制，不是不可篡改的身份历史证明；本阶段不引入外部注册系统。
+- **Registry 的保证范围**：它能发现“workspace 单独缺失”“workspace 哈希不符”“workspace 未登记”等本地不一致；两类历史它无法证明：① registry 与所有 workspace 同时丢失；② **某个 Agent 的 workspace 与其 registry 条目被一起删除**（哪怕根级 registry 仍存在，也发现不了这个 Agent 曾经存在过）。它是本地一致性检测机制，不是不可篡改的身份账本；本阶段不引入外部注册系统。
+- **完整性不变式**：`registry.agents` 与已初始化 Agent 的 workspace 一一对应——不得有 workspace 而无条目，也不得有条目而无 workspace；`initialized` 的 Agent 必须同时具备 workspace 文件与 registry 条目。该不变式由 Backup Verifier 强制校验。
 
 ### P14：实施顺序与格式过渡
 
 1. **先**实现 Backup v2 Creator/Verifier（接受 `workspace.json` 与 registry，v1 归档继续 valid；v2 卡片可被计数）；
 2. **再**实现 workspace 初始化/迁移与 registry 写入；
-3. **再**允许 v2 卡片写入（`persona_id` 必填）；
-4. **最后**实现 Export v2 与 CLI 只读接口。
+3. **再**实现 **Export v2 Creator/Verifier**（JSONL 增加 `v2` 记录与三计数；v1 Export 继续 valid）；
+4. **再**启用 v2 卡片写入（`persona_id` 必填）——此时 Backup 与 Export 都已能识别 v2 卡；
+5. **最后**实现 CLI 只读接口与回归测试。
 
 过渡窗口约束：
 
 - 旧 v1 Creator 遇到 `workspace.json` 会 fail-closed（好），因此 Workspace 写入不得早于 Backup v2 部署；
+- v2 parser/serializer **可以提前实现**，但在 Backup v2 与 Export v2 都支持之前，**生产环境禁止启用 v2 卡片写入**；
+- Export v2 不得与 v2 卡片写入合并成一步交付；
 - 任何 v1 Creator 都不得把 v2 卡片计数为 legacy；升级后的 Creator 显式拒绝未知 `schema_version`；
 - v1 归档与 v1 Export 永久可验证；新归档按版本选择分支。
 

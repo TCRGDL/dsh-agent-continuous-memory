@@ -1,6 +1,6 @@
-# Stage 1a-7 设计 v1.1：Agent Identity & Persona Workspace
+# Stage 1a-7 设计 v1.3：Agent Identity & Persona Workspace
 
-- **版本**：v1.2（2026-11-10，最终复审修订：语义统一、格式约束、Registry 边界）
+- **版本**：v1.3（2026-11-10，第三轮复审修订：删除 v1 降级旁路、Export 顺序、Registry 完整性、判定语义）
 - **状态**：设计待复审；**不修改业务代码**
 - **替代**：v0.3 的"分支 / 分化"设计（整体延期，见 ADR-002 附录 A）
 - **一句话**：一个 Agent、一个主人格、多个子人格；人格只是同一身份的行为面向，不是新 Agent。
@@ -101,11 +101,12 @@
 }
 ```
 
-- 用途：区分"从未初始化"与"workspace 丢失/被替换"；
+- 用途：区分"当前没有该 Agent 的注册记录"与"workspace 丢失/被替换"；它不证明历史状态；
 - ≤ 256 KiB；重复 key、未知字段、非法 agent id、非法 hash 一律拒绝；
 - 主人格固定为 `main`，`main_persona_id` 必须等于 `"main"`，且对应条目不得 `disabled`；
 - 与 `workspace.json` 在同一个根锁下更新；顺序：先写 workspace，再更新 registry；任何中间态在判定表中 fail-closed；
-- **保证范围**：registry 能发现 workspace 单独缺失、哈希不符、未登记 workspace 等本地不一致；若 registry 与所有 workspace 同时丢失，现有文件无法证明根目录历史。它是本地一致性检测，不是不可篡改的身份历史证明；不引入外部注册系统；
+- **完整性关系**（Backup Verifier 必须校验）：`registry.agents` 与"已初始化 Agent 的 workspace"**一一对应**——不得有 workspace 而无条目，也不得有条目而无 workspace；`initialized` 的 Agent 必须同时具备 workspace 文件与 registry 条目；
+- **保证范围**：registry 能发现 workspace 单独缺失、哈希不符、未登记 workspace 等本地不一致；两类情况它无法发现：① registry 与所有 workspace 同时丢失；② **某个 Agent 的 workspace 与其 registry 条目被一起删除**（根级 registry 仍存在）。这两种情况剩余文件都无法证明该 Agent 的历史。它是本地一致性检测，不是不可篡改的身份账本；不引入外部注册系统；
 - 迁移/初始化可重复执行：已登记且 hash 一致 → no-op；hash 不一致 → 报错，不覆盖。
 
 ### 2.3 叙述文件
@@ -135,7 +136,7 @@
 
 | registry | workspace | 状态 | 行为 |
 | --- | --- | --- | --- |
-| 无条目 | 无文件 | `uninitialized` | 视为从未初始化；可读记忆，人格相关操作拒绝；Backup v2 可标记 |
+| 无条目 | 无文件 | `uninitialized` | **当前没有发现该 Agent 的注册记录**，只是未初始化候选；可读记忆，人格相关操作拒绝；Backup v2 如实标记；**不得据此断言该 Agent 历史上从未初始化** |
 | 无条目 | 有文件 | `unregistered_workspace` | 异常；fail-closed；需显式 adopt |
 | 有条目 | 无文件 | `missing_workspace` | 异常；**不得当 Legacy**；Backup 中止 |
 | 有条目 | hash 不符 | `corrupt_workspace` | 异常；Backup 中止 |
@@ -201,7 +202,8 @@
   - 其他版本 → 拒绝；
 - serializer：v2 写 `persona_id`；v1 永远不写；v1 更新保持 v1，不静默加字段；
 - 更新规则：v2 卡的 `persona_id` 不可修改；修改请求必须拒绝；
-- 创建规则：有可信 persona 上下文 → 写 v2；否则写 v1（legacy/未绑定）；
+- 创建规则：**只有携带可信 persona 上下文才写卡，且只写 v2**；没有可信上下文一律拒绝写入——不写 v2，**也不降级写 v1**；
+- v1 写入路径只保留给两种情形：① 明确授权的本地兼容维护操作（TTY + 根锁）；② 可信 Session 更新**既有的 v1 卡**（保持 v1，不自动补 `persona_id`）。二者都不得成为未绑定模型会话的旁路；
 - Export JSONL：v2 卡 `record_format: "v2"`，`meta` 含 `personaId`；v1 卡仍为 `"v1"`；legacy 仍为 `"legacy"`。
 
 ### 5.3 计数
@@ -257,8 +259,9 @@
 
 ## 九、旧数据与备份兼容
 
-- 无 workspace 且 registry 无条目 → `uninitialized`，不推断主人格；
-- 迁移显式执行；不覆盖 identity/current/memories；不修改旧卡；
+- 无 workspace 且 registry 无条目 → `uninitialized`（**未初始化候选**：只表示当前没有注册记录），不推断主人格，也不断言历史上从未初始化；
+- 迁移显式执行；**允许按单个 Agent 增量迁移**：其余 Agent 继续停留在 `pre_workspace_root` / `uninitialized` 都是合法状态，不要求一次性全量迁移；
+- 迁移不覆盖 `identity.md` / `current.md` / `memories`；不修改旧卡；
 - Backup v2 增加 `workspace.json`、`workspace-registry.json`、`v2_count`；
 - Backup v1 归档继续可验证；
 - Export v2 增加 v2 记录与 counts；Export v1 继续可验证；
@@ -270,11 +273,16 @@
 
 1. **1a-7.2 Backup v2 先交付**：Creator/Verifier 支持 `workspace.json`、registry、v2 counts；v1 归档仍 valid；此时**不写** workspace；
 2. **1a-7.3 Workspace 初始化/迁移 + registry**：写 workspace、registry；旧 Creator 已能识别并 fail-closed；
-3. **1a-7.4 卡片 schema v2 + persona_id**：Backup/Export 已能计数与校验；
-4. **1a-7.5 CLI 只读**：`agent list/status`、`persona list`；
-5. **1a-7.6 回归与过渡测试**。
+3. **1a-7.4 Export v2 Creator/Verifier**：JSONL 支持 `v2` 记录与三计数；v1 Export 仍可验证；
+4. **1a-7.5 完整 schema v2 读写支持并启用 v2 卡片写入**：此时 Backup 与 Export 都已能识别 v2 卡；
+5. **1a-7.6 CLI 只读**：`agent list/status`、`persona list`；
+6. **1a-7.7 回归与过渡测试**。
 
-不允许先写 workspace/卡片、后补 Backup v2；否则中间版本无法创建备份。
+顺序约束：
+
+- 不允许先写 workspace/卡片、后补 Backup v2；否则中间版本无法创建备份；
+- **v2 parser/serializer 可以提前写**，但在 Backup v2 与 Export v2 都支持之前，生产环境**禁止启用 v2 卡片写入**（否则旧 Creator/Exporter 会把 v2 卡误判或漏计）；
+- Export v2 必须早于 v2 卡片写入启用，不得与卡片 v2 合并为同一步交付。
 
 ---
 
@@ -288,6 +296,12 @@
 
 ---
 
-## 十二、待复审确认
+## 十二、已定与待定
+
+**已定**（本轮冻结）：
+
+- `pre_workspace_root` 允许长期作为过渡态存在；**不强制一次性迁移全部旧 Agent**，支持按单个 Agent 增量初始化（显式命令 + 根锁）。
+
+**待定**：
 
 1. 同会话人格切换是否允许（其余格式与判定规则已由 ADR 冻结）。

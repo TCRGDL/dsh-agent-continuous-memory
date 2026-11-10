@@ -116,7 +116,7 @@ describe('backup/export CLI', () => {
 
     const result = run(['backup', 'verify', '--file', f.out]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /format: agentmemory-backup {2}version: 1/);
+    assert.match(result.stdout, /format: agentmemory-backup {2}version: 2/);
     assert.match(result.stdout, /archive entries: \d+/);
     assert.match(result.stdout, /payload files: \d+/);
     assert.match(result.stdout, /payload bytes: \d+/);

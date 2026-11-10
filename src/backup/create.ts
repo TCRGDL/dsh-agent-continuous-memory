@@ -33,6 +33,7 @@ import {
   type FileIdentity,
 } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
+import { statusOf } from '../core/meta.ts';
 import type { AgentLock } from '../core/lock.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
 import { readDeletionJournalFile } from '../storage/deletion.ts';
@@ -41,6 +42,8 @@ import { createZip } from '../review/zip.ts';
 import { publishArchive } from './publish.ts';
 import { verifyArchive } from './verify.ts';
 import type { BackupManifest } from './verify.ts';
+import { parseWorkspace, parseWorkspaceRegistry, workspaceSummary, emptyWorkspaceSummary } from './workspace.ts';
+import type { WorkspaceRegistryRecord } from './workspace.ts';
 
 export interface CreateBackupOptions {
   root?: string;
@@ -57,7 +60,14 @@ interface SourceFile {
   sha256: string;
 }
 
-const ALLOWED_ROOT_ENTRIES = new Set(['agents', 'policy', 'backups', 'review_outbox', '.lock']);
+const ALLOWED_ROOT_ENTRIES = new Set([
+  'agents',
+  'policy',
+  'backups',
+  'review_outbox',
+  '.lock',
+  'workspace-registry.json',
+]);
 const ALLOWED_AGENT_ENTRIES = new Set([
   'memories',
   'quarantine',
@@ -65,6 +75,7 @@ const ALLOWED_AGENT_ENTRIES = new Set([
   'index.json',
   'identity.md',
   'current.md',
+  'workspace.json',
 ]);
 const ALLOWED_POLICY_ENTRIES = new Set(['policy.json']);
 
@@ -170,13 +181,51 @@ function collectAgent(
   rootReal: string,
   agent: { agentId: string; path: string },
   sources: SourceFile[],
+  registry: WorkspaceRegistryRecord | null,
+  workspaceBytes: Buffer | null,
 ): BackupManifest['agents'][number] {
   const { agentId, path: agentPath } = agent;
   checkAgentEntries(agentPath, agentId);
   assertNoPendingDeletions(rootReal, agentId, agentPath);
 
+  let workspace: BackupManifest['agents'][number]['workspace'];
+  if (registry === null) {
+    // Pre-workspace root: no agent may already have a workspace file. The caller
+    // checks this before calling us, so the state is a safe transition marker.
+    workspace = emptyWorkspaceSummary('pre_workspace_root');
+  } else if (workspaceBytes === null) {
+    if (registry.agents.has(agentId)) {
+      throw new IntegrityError(
+        `agent ${agentId} is registered but its workspace.json is missing; refusing to treat it as legacy`,
+      );
+    }
+    workspace = emptyWorkspaceSummary('uninitialized');
+  } else {
+    const entry = registry.agents.get(agentId);
+    if (entry === undefined) {
+      throw new IntegrityError(
+        `agent ${agentId} has workspace.json but is not registered in workspace-registry.json`,
+      );
+    }
+    const parsed = parseWorkspace(workspaceBytes, agentId);
+    const digest = sha256(workspaceBytes);
+    if (digest !== entry.workspaceSha256) {
+      throw new IntegrityError(
+        `agent ${agentId} workspace.json does not match the hash recorded in workspace-registry.json`,
+      );
+    }
+    workspace = workspaceSummary(parsed);
+    sources.push({
+      name: `snapshot/agents/${agentId}/workspace.json`,
+      data: workspaceBytes,
+      sourcePath: join(agentPath, 'workspace.json'),
+      sha256: digest,
+    });
+  }
+
   let legacy = 0;
   let v1 = 0;
+  const statusCounts: Record<string, number> = { active: 0, superseded: 0, archived: 0 };
   const memoriesDir = existingDir(rootReal, ['agents', agentId, 'memories'], `memories ${agentId}`);
   if (memoriesDir !== null) {
     const files = listMemoryFiles(memoriesDir, agentId);
@@ -204,6 +253,8 @@ function collectAgent(
       });
       if (record.meta.schemaVersion === 1) v1 += 1;
       else legacy += 1;
+      const status = statusOf(record.meta);
+      statusCounts[status] = (statusCounts[status] ?? 0) + 1;
     }
   }
 
@@ -220,7 +271,15 @@ function collectAgent(
     }
   }
 
-  return { agent_id: agentId, memory_count: legacy + v1, legacy_count: legacy, v1_count: v1 };
+  return {
+    agent_id: agentId,
+    memory_count: legacy + v1,
+    legacy_count: legacy,
+    v1_count: v1,
+    v2_count: 0,
+    status_counts: statusCounts,
+    workspace,
+  };
 }
 
 function recheckSources(sources: readonly SourceFile[]): void {
@@ -248,7 +307,55 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
   }
 
   const sources: SourceFile[] = [];
-  const agents = listAgents(rootReal).map((agent) => collectAgent(rootReal, agent, sources));
+
+  const registryPath = join(rootReal, 'workspace-registry.json');
+  const registryBytes = readIfPresent(registryPath);
+  let registry: WorkspaceRegistryRecord | null = null;
+  if (registryBytes !== null) {
+    try {
+      registry = parseWorkspaceRegistry(registryBytes);
+    } catch (error) {
+      throw new ValidationError(
+        `workspace-registry.json is invalid: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    sources.push({
+      name: 'snapshot/workspace-registry.json',
+      data: registryBytes,
+      sourcePath: registryPath,
+      sha256: sha256(registryBytes),
+    });
+  }
+
+  const agentList = listAgents(rootReal);
+  const workspaceByAgent = new Map<string, Buffer | null>();
+  for (const agent of agentList) {
+    workspaceByAgent.set(agent.agentId, readIfPresent(join(agent.path, 'workspace.json')));
+  }
+  if (registry === null) {
+    for (const [agentId, bytes] of workspaceByAgent) {
+      if (bytes !== null) {
+        throw new IntegrityError(
+          `agent ${agentId} has workspace.json but workspace-registry.json is missing; ` +
+            'refusing to guess whether this is an initialized agent or a lost registry',
+        );
+      }
+    }
+  }
+
+  const agents = agentList.map((agent) =>
+    collectAgent(rootReal, agent, sources, registry, workspaceByAgent.get(agent.agentId) ?? null),
+  );
+
+  if (registry !== null) {
+    for (const agentId of registry.agents.keys()) {
+      if (!workspaceByAgent.has(agentId)) {
+        throw new IntegrityError(
+          `workspace-registry.json references agent ${agentId} but its directory does not exist`,
+        );
+      }
+    }
+  }
 
   // `policy/` must be a real directory inside the root, and its only permitted
   // entry is policy.json. A linked directory would let the backup read files
@@ -296,7 +403,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
 
   const manifest: BackupManifest = {
     format: 'agentmemory-backup',
-    format_version: 1,
+    format_version: 2,
     created_at: new Date().toISOString(),
     snapshot_scope: 'memory_root',
     snapshot_mode: 'exclusive_root_lock',
@@ -307,6 +414,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     policy: { included: policyIncluded, restore_requires_explicit_opt_in: true },
     deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
     attachments: 'not_supported_in_1a',
+    workspace_registry: registryBytes === null ? 'absent' : 'present',
   };
 
   const buffer = createZip([
@@ -333,9 +441,10 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     (rel === 'agents' ||
       rel.startsWith(`agents${sep}`) ||
       rel === 'policy' ||
-      rel.startsWith(`policy${sep}`))
+      rel.startsWith(`policy${sep}`) ||
+      rel === 'workspace-registry.json')
   ) {
-    throw new ValidationError('backup output must not be written inside agents/ or policy/');
+    throw new ValidationError('backup output must not be written inside agents/, policy/ or the registry file');
   }
   mkdirSync(dirname(target), { recursive: true });
   publishArchive(target, buffer);

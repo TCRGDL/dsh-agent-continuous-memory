@@ -1,6 +1,6 @@
 # Stage 1a-7 测试计划（Agent Persona Workspace）
 
-- **版本**：v1.2（2026-11-10，最终复审补充：写入边界、格式约束）
+- **版本**：v1.3（2026-11-10，第三轮复审补充：Registry 完整性、Export v2 顺序）
 - **状态**：设计待复审；未实现代码
 - **原则**：基于现有 `node --test` 与临时根目录，不新建测试平台；每个测试都必须能在无真实宿主时运行（绑定/回执类用显式 fake）
 
@@ -100,7 +100,7 @@
 | 人格/会话/Agent 不混淆 | S1–S6 |
 | 记忆来源可靠 | M1–M7 |
 | 并发约束可执行 | C1–C4 |
-| Backup v1/v2 兼容 | B1–B12 |
+| Backup v1/v2 兼容 | B1–B12、W8–W10 |
 | 旧数据处理 | L1–L5 |
 | 无过度设计 | 人工检查字段/命令清单 |
 
@@ -125,13 +125,16 @@
 
 | # | 测试 | 断言 |
 | --- | --- | --- |
-| W1 | registry 无条目 + 无 workspace | `uninitialized`；可备份；人格操作拒绝 |
+| W1 | registry 无条目 + 无 workspace | `uninitialized`（未初始化候选）；可备份；人格操作拒绝；**不得据此断言历史从未初始化** |
 | W2 | registry 无条目 + 有 workspace | `unregistered_workspace`；备份中止；不自动 adopt |
 | W3 | registry 有条目 + workspace 缺失 | `missing_workspace`；备份中止；不得当 Legacy |
 | W4 | registry 有条目 + hash 不符 | `corrupt_workspace`；备份中止 |
 | W5 | registry 缺失 + 全根无 workspace | `pre_workspace_root`；备份 valid |
 | W6 | registry 缺失 + 任一 workspace | 备份中止 |
 | W7 | 人为删除 workspace 后运行 list/status | 报告异常；不写文件、不重建 |
+| W8 | registry 有多余条目（无对应 initialized Agent） | verifier invalid（完整性不变式） |
+| W9 | initialized Agent 缺 registry 条目或缺 workspace 文件 | verifier invalid |
+| W10 | `workspace.present:false` 但 `v2_count > 0` | verifier invalid |
 
 ### 10.3 迁移、初始化与中断
 
@@ -154,6 +157,8 @@
 | V4 | 先写 workspace 再升级 Backup（错误顺序模拟） | 文档明确禁止；测试断言旧 Creator fail-closed |
 | V5 | Export v1 旧包 / Export v2 新包 | 各自 valid；互不误判 |
 | V6 | v2 包被旧 verifier 读取 | 因 format_version 拒绝（fail-closed） |
+| V7 | Export v2 先于 v2 卡片写入部署 | Export v2 独立可用；此时 `v2_count` 恒为 0 |
+| V8 | v2 卡写入早于 Export v2（错误顺序模拟） | 文档明确禁止；断言该顺序下导出会漏计 |
 
 ### 10.5 可信来源
 

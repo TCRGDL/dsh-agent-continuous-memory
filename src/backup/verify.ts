@@ -10,6 +10,9 @@ import { sha256 } from '../core/hash.ts';
 import { assertAgentId, assertMemoryId, parsePolicyText } from '../core/access-policy.ts';
 import { ARCHIVE_LIMITS, readStoredZip } from './archive.ts';
 import type { ArchiveLimits, ArchiveReadResult } from './archive.ts';
+import { findDuplicateJsonKey, isCanonicalUtc, isRecord } from './json.ts';
+import { parseWorkspace, parseWorkspaceRegistry } from './workspace.ts';
+import type { WorkspaceSummary } from './workspace.ts';
 
 export type ArchiveKind = 'agentmemory-backup' | 'agentmemory-export';
 
@@ -28,7 +31,7 @@ export interface DeletionLedger {
 
 export interface BackupManifest {
   format: 'agentmemory-backup';
-  format_version: 1;
+  format_version: 1 | 2;
   created_at: string;
   snapshot_scope: 'memory_root';
   snapshot_mode: 'exclusive_root_lock';
@@ -37,6 +40,9 @@ export interface BackupManifest {
     memory_count: number;
     legacy_count: number;
     v1_count: number;
+    v2_count?: number;
+    status_counts?: Record<string, number>;
+    workspace?: WorkspaceSummary;
   }>;
   files: ArchiveFileRecord[];
   indexes: 'omitted_rebuild_on_restore';
@@ -44,6 +50,7 @@ export interface BackupManifest {
   policy: { included: boolean; restore_requires_explicit_opt_in: true };
   deletion_ledger: DeletionLedger;
   attachments: 'not_supported_in_1a';
+  workspace_registry?: 'present' | 'absent';
 }
 
 export interface ExportManifest {
@@ -76,14 +83,6 @@ export interface VerifyReport {
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
 const STATUSES = ['active', 'superseded', 'archived'] as const;
 
-function isCanonicalUtc(value: unknown): boolean {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
-    return false;
-  }
-  const date = new Date(value);
-  return !Number.isNaN(date.getTime()) && date.toISOString() === value;
-}
-
 function nonNegativeInt(value: unknown, label: string, errors: string[]): number | null {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     errors.push(`${label} must be a non-negative safe integer`);
@@ -92,9 +91,7 @@ function nonNegativeInt(value: unknown, label: string, errors: string[]): number
   return value;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export { findDuplicateJsonKey } from './json.ts';
 
 function validAgentId(value: unknown, label: string, errors: string[]): string | null {
   if (typeof value !== 'string' || value === '') {
@@ -108,55 +105,6 @@ function validAgentId(value: unknown, label: string, errors: string[]): string |
     errors.push(`${label} is not a valid agent id (${error instanceof Error ? error.message : error})`);
     return null;
   }
-}
-
-/**
- * JSON.parse keeps the last duplicate key silently. A manifest is a security
- * boundary, so reject duplicates instead of letting two readers disagree.
- */
-export function findDuplicateJsonKey(text: string): string | null {
-  const containers: Array<{ object: boolean; keys: Set<string> }> = [];
-  let i = 0;
-
-  const skipWhitespace = (): void => {
-    while (i < text.length && /\s/.test(text[i]!)) i += 1;
-  };
-
-  while (i < text.length) {
-    const char = text[i]!;
-    if (char === '"') {
-      const start = i;
-      i += 1;
-      while (i < text.length) {
-        if (text[i] === '\\') i += 2;
-        else if (text[i] === '"') {
-          i += 1;
-          break;
-        } else i += 1;
-      }
-      const raw = text.slice(start, i);
-      let decoded: string;
-      try {
-        decoded = JSON.parse(raw) as string;
-      } catch {
-        continue;
-      }
-      skipWhitespace();
-      if (text[i] === ':') {
-        const top = containers[containers.length - 1];
-        if (top && top.object) {
-          if (top.keys.has(decoded)) return decoded;
-          top.keys.add(decoded);
-        }
-      }
-      continue;
-    }
-    if (char === '{') containers.push({ object: true, keys: new Set() });
-    else if (char === '[') containers.push({ object: false, keys: new Set() });
-    else if (char === '}' || char === ']') containers.pop();
-    i += 1;
-  }
-  return null;
 }
 
 export function parseArchiveManifest(
@@ -177,7 +125,10 @@ export function parseArchiveManifest(
   if (!isRecord(raw)) return { errors: ['manifest.json must be an object'] };
 
   if (raw['format'] !== kind) errors.push(`manifest.format must be "${kind}"`);
-  if (raw['format_version'] !== 1) errors.push('manifest.format_version must be 1');
+  const version = raw['format_version'];
+  if (version !== 1 && version !== 2) {
+    errors.push('manifest.format_version must be 1 or 2');
+  }
   if (!isCanonicalUtc(raw['created_at'])) {
     errors.push('manifest.created_at must be a canonical UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)');
   }
@@ -208,8 +159,10 @@ export function parseArchiveManifest(
         errors.push('manifest.policy.restore_requires_explicit_opt_in must be true');
       }
     }
-    parseBackupAgents(raw['agents'], errors);
+    if (version === 2) parseBackupV2(raw, errors);
+    else parseBackupAgents(raw['agents'], errors);
   } else {
+    if (version !== 1) errors.push('export manifest.format_version must be 1 in this stage');
     if (raw['snapshot_mode'] !== 'optimistic_double_scan') {
       errors.push('manifest.snapshot_mode must be "optimistic_double_scan"');
     }
@@ -225,6 +178,35 @@ export function parseArchiveManifest(
   }
 
   return errors.length === 0 ? { manifest: raw as unknown as ArchiveManifest, errors } : { errors };
+}
+
+const BACKUP_V2_KEYS = [
+  'format',
+  'format_version',
+  'created_at',
+  'snapshot_scope',
+  'snapshot_mode',
+  'agents',
+  'files',
+  'indexes',
+  'runtime_lock',
+  'policy',
+  'deletion_ledger',
+  'attachments',
+  'workspace_registry',
+] as const;
+
+function parseBackupV2(raw: Record<string, unknown>, errors: string[]): void {
+  const allowed = new Set(BACKUP_V2_KEYS);
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key as (typeof BACKUP_V2_KEYS)[number])) {
+      errors.push(`manifest has an unknown field: ${key}`);
+    }
+  }
+  if (raw['workspace_registry'] !== 'present' && raw['workspace_registry'] !== 'absent') {
+    errors.push('manifest.workspace_registry must be "present" or "absent"');
+  }
+  parseBackupAgentsV2(raw['agents'], errors);
 }
 
 function isLedger(value: unknown, errors: string[]): void {
@@ -302,8 +284,130 @@ function parseBackupAgents(value: unknown, errors: string[]): void {
   });
 }
 
-function parseExportCounts(raw: Record<string, unknown>, errors: string[]): void {
-  const memory = nonNegativeInt(raw['memory_count'], 'manifest.memory_count', errors);
+function parseBackupAgentsV2(value: unknown, errors: string[]): void {
+  if (!Array.isArray(value)) {
+    errors.push('manifest.agents must be an array');
+    return;
+  }
+  const seen = new Set<string>();
+  value.forEach((entry, index) => {
+    const label = `manifest.agents[${index}]`;
+    if (!isRecord(entry)) {
+      errors.push(`${label} must be an object`);
+      return;
+    }
+    const allowed = new Set([
+      'agent_id',
+      'memory_count',
+      'legacy_count',
+      'v1_count',
+      'v2_count',
+      'status_counts',
+      'workspace',
+    ]);
+    for (const key of Object.keys(entry)) {
+      if (!allowed.has(key)) errors.push(`${label} has an unknown field: ${key}`);
+    }
+
+    const agentId = validAgentId(entry['agent_id'], `${label}.agent_id`, errors);
+    if (agentId !== null) {
+      if (seen.has(agentId)) errors.push(`manifest.agents has a duplicate agent_id: ${agentId}`);
+      seen.add(agentId);
+    }
+    const memory = nonNegativeInt(entry['memory_count'], `${label}.memory_count`, errors);
+    const legacy = nonNegativeInt(entry['legacy_count'], `${label}.legacy_count`, errors);
+    const v1 = nonNegativeInt(entry['v1_count'], `${label}.v1_count`, errors);
+    const v2 = nonNegativeInt(entry['v2_count'], `${label}.v2_count`, errors);
+    if (memory !== null && legacy !== null && v1 !== null && v2 !== null && memory !== legacy + v1 + v2) {
+      errors.push(`${label}.memory_count must equal legacy_count + v1_count + v2_count`);
+    }
+    const statusTotal = parseStatusCounts(entry['status_counts'], `${label}.status_counts`, errors);
+    if (memory !== null && statusTotal !== null && statusTotal !== memory) {
+      errors.push(`${label}.status_counts total must equal memory_count`);
+    }
+
+    const workspace = entry['workspace'];
+    if (!isRecord(workspace)) {
+      errors.push(`${label}.workspace must be an object`);
+      return;
+    }
+    const workspaceKeys = new Set([
+      'state',
+      'present',
+      'format_version',
+      'template_version',
+      'main_persona_id',
+      'persona_count',
+    ]);
+    for (const key of Object.keys(workspace)) {
+      if (!workspaceKeys.has(key)) errors.push(`${label}.workspace has an unknown field: ${key}`);
+    }
+    const state = workspace['state'];
+    if (state !== 'initialized' && state !== 'uninitialized' && state !== 'pre_workspace_root') {
+      errors.push(`${label}.workspace.state is not a valid backup state`);
+      return;
+    }
+    const present = workspace['present'];
+    const formatVersion = workspace['format_version'];
+    const templateVersion = workspace['template_version'];
+    const mainPersona = workspace['main_persona_id'];
+    const personaCount = workspace['persona_count'];
+
+    if (present !== (state === 'initialized')) {
+      errors.push(`${label}.workspace.present must match its state`);
+    }
+    if (!present && v2 !== null && v2 > 0) {
+      errors.push(`${label}.v2_count must be 0 when the agent is not initialized`);
+    }
+    if (state === 'initialized') {
+      if (formatVersion !== 1) errors.push(`${label}.workspace.format_version must be 1`);
+      if (
+        typeof templateVersion !== 'number' ||
+        !Number.isSafeInteger(templateVersion) ||
+        templateVersion < 1 ||
+        templateVersion > 1_000_000
+      ) {
+        errors.push(`${label}.workspace.template_version must be a positive integer`);
+      }
+      if (mainPersona !== 'main') errors.push(`${label}.workspace.main_persona_id must be "main"`);
+      if (
+        typeof personaCount !== 'number' ||
+        !Number.isSafeInteger(personaCount) ||
+        personaCount < 1 ||
+        personaCount > 64
+      ) {
+        errors.push(`${label}.workspace.persona_count must be between 1 and 64`);
+      }
+    } else {
+      if (formatVersion !== null) errors.push(`${label}.workspace.format_version must be null`);
+      if (templateVersion !== null) errors.push(`${label}.workspace.template_version must be null`);
+      if (mainPersona !== null) errors.push(`${label}.workspace.main_persona_id must be null`);
+      if (personaCount !== 0) errors.push(`${label}.workspace.persona_count must be 0`);
+    }
+  });
+}
+
+function parseStatusCounts(value: unknown, label: string, errors: string[]): number | null {
+  if (!isRecord(value)) {
+    errors.push(`${label} must be an object`);
+    return null;
+  }
+  let total = 0;
+  for (const [status, count] of Object.entries(value)) {
+    if (!(STATUSES as readonly string[]).includes(status)) {
+      errors.push(`${label} has an unsupported status: ${status}`);
+      continue;
+    }
+    const parsed = nonNegativeInt(count, `${label}.${status}`, errors);
+    if (parsed !== null) total += parsed;
+  }
+  for (const status of STATUSES) {
+    if (!(status in value)) errors.push(`${label}.${status} is missing`);
+  }
+  return total;
+}
+
+function parseExportCounts(raw: Record<string, unknown>, errors: string[]): void {  const memory = nonNegativeInt(raw['memory_count'], 'manifest.memory_count', errors);
   const legacy = nonNegativeInt(raw['legacy_count'], 'manifest.legacy_count', errors);
   const v1 = nonNegativeInt(raw['v1_count'], 'manifest.v1_count', errors);
   if (memory !== null && legacy !== null && v1 !== null && memory !== legacy + v1) {
@@ -340,6 +444,183 @@ interface PayloadCheck {
 
 const AGENT_FILE = /^(identity|current)\.md$/;
 
+function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): void {
+  const declared = new Map(backup.agents.map((agent) => [agent.agent_id, agent]));
+  const cards = new Map<string, number>();
+  const workspaceFiles = new Map<string, Buffer>();
+  let registryBytes: Buffer | null = null;
+  let policySeen = false;
+
+  for (const entry of payload.entries) {
+    const name = entry.name;
+    if (name === 'snapshot/tombstones.jsonl') {
+      if (entry.data.length !== 0) {
+        payload.errors.push('snapshot/tombstones.jsonl must be empty in 1a; deletion history is unavailable');
+      }
+      continue;
+    }
+    if (name === 'snapshot/policy/policy.json') {
+      policySeen = true;
+      try {
+        parsePolicyText(entry.data.toString('utf8'));
+      } catch (error) {
+        payload.errors.push(
+          `snapshot/policy/policy.json is not a valid policy file: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      continue;
+    }
+    if (name === 'snapshot/workspace-registry.json') {
+      registryBytes = entry.data;
+      continue;
+    }
+
+    const workspaceMatch = /^snapshot\/agents\/([^/]+)\/workspace\.json$/.exec(name);
+    if (workspaceMatch) {
+      const agentId = workspaceMatch[1]!;
+      try {
+        assertAgentId(agentId);
+      } catch (error) {
+        payload.errors.push(`backup payload has an invalid agent id for workspace: ${agentId}`);
+        continue;
+      }
+      if (workspaceFiles.has(agentId)) {
+        payload.errors.push(`backup payload has a duplicate workspace.json for ${agentId}`);
+      }
+      workspaceFiles.set(agentId, entry.data);
+      continue;
+    }
+
+    const match = /^snapshot\/agents\/([^/]+)\/(?:identity\.md|current\.md|memories\/([^/]+)\.md)$/.exec(
+      name,
+    );
+    if (!match) {
+      payload.errors.push(`backup payload path is not in the allowlist: ${name}`);
+      continue;
+    }
+    const agentId = match[1]!;
+    try {
+      assertAgentId(agentId);
+    } catch {
+      payload.errors.push(`backup payload has an invalid agent id ${JSON.stringify(agentId)}`);
+      continue;
+    }
+    if (!declared.has(agentId)) {
+      payload.errors.push(`backup payload has an agent not declared in the manifest: ${agentId}`);
+    }
+    const memoryId = match[2];
+    if (memoryId !== undefined) {
+      try {
+        assertMemoryId(memoryId);
+      } catch {
+        payload.errors.push(`backup payload has an invalid memory id ${JSON.stringify(memoryId)}`);
+      }
+      cards.set(agentId, (cards.get(agentId) ?? 0) + 1);
+    }
+  }
+
+  if (!payload.entries.some((entry) => entry.name === 'snapshot/tombstones.jsonl')) {
+    payload.errors.push('archive is missing required payload: snapshot/tombstones.jsonl');
+  }
+  if (backup.policy.included && !policySeen) {
+    payload.errors.push('manifest.policy.included is true but snapshot/policy/policy.json is missing');
+  }
+  if (!backup.policy.included && policySeen) {
+    payload.errors.push('snapshot/policy/policy.json exists but manifest.policy.included is false');
+  }
+
+  let registry: ReturnType<typeof parseWorkspaceRegistry> | null = null;
+  if (backup.workspace_registry === 'present') {
+    if (registryBytes === null) {
+      payload.errors.push('manifest.workspace_registry is present but the registry payload is missing');
+    } else {
+      try {
+        registry = parseWorkspaceRegistry(registryBytes);
+      } catch (error) {
+        payload.errors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+  } else if (registryBytes !== null) {
+    payload.errors.push('workspace registry payload exists but manifest.workspace_registry is absent');
+  }
+
+  for (const agent of backup.agents) {
+    if (agent.workspace?.state === 'pre_workspace_root' && backup.workspace_registry !== 'absent') {
+      payload.errors.push(
+        `agent ${agent.agent_id} is marked pre_workspace_root but a registry is present`,
+      );
+    }
+    if (agent.workspace?.state === 'uninitialized' && backup.workspace_registry !== 'present') {
+      payload.errors.push(
+        `agent ${agent.agent_id} is marked uninitialized but no registry is present`,
+      );
+    }
+  }
+
+  for (const agent of backup.agents) {
+    const workspace = agent.workspace;
+    if (workspace === undefined) continue;
+    const bytes = workspaceFiles.get(agent.agent_id);
+    if (workspace.present) {
+      if (bytes === undefined) {
+        payload.errors.push(`archive is missing workspace.json for initialized agent ${agent.agent_id}`);
+      } else {
+        try {
+          const parsed = parseWorkspace(bytes, agent.agent_id);
+          if (workspace.persona_count !== parsed.personas.length) {
+            payload.errors.push(`manifest persona_count for ${agent.agent_id} does not match workspace.json`);
+          }
+          if (workspace.template_version !== parsed.templateVersion) {
+            payload.errors.push(`manifest template_version for ${agent.agent_id} does not match workspace.json`);
+          }
+          const entry = registry?.agents.get(agent.agent_id);
+          if (registry !== null && entry === undefined) {
+            payload.errors.push(`workspace registry is missing initialized agent ${agent.agent_id}`);
+          } else if (entry !== undefined) {
+            if (entry.workspaceSha256 !== sha256(bytes)) {
+              payload.errors.push(`workspace registry hash does not match workspace.json for ${agent.agent_id}`);
+            }
+            if (entry.templateVersion !== parsed.templateVersion) {
+              payload.errors.push(`workspace registry template_version does not match workspace.json for ${agent.agent_id}`);
+            }
+          }
+        } catch (error) {
+          payload.errors.push(
+            `workspace.json for ${agent.agent_id} is invalid: ` +
+              `${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    } else if (bytes !== undefined) {
+      payload.errors.push(`archive contains workspace.json for non-initialized agent ${agent.agent_id}`);
+    }
+
+    if (registry !== null && !workspace.present && registry.agents.has(agent.agent_id)) {
+      payload.errors.push(`workspace registry lists uninitialized agent ${agent.agent_id}`);
+    }
+
+    const actual = cards.get(agent.agent_id) ?? 0;
+    if (actual !== agent.memory_count) {
+      payload.errors.push(
+        `manifest agent ${agent.agent_id} declares memory_count ${agent.memory_count} ` +
+          `but the archive contains ${actual} card(s)`,
+      );
+    }
+  }
+
+  if (registry !== null) {
+    for (const agentId of registry.agents.keys()) {
+      const declaredAgent = declared.get(agentId);
+      if (declaredAgent === undefined) {
+        payload.errors.push(`workspace registry lists an agent not present in the manifest: ${agentId}`);
+      } else if (declaredAgent.workspace?.present !== true) {
+        payload.errors.push(`workspace registry lists uninitialized agent ${agentId}`);
+      }
+    }
+  }
+}
+
 function checkRequiredPayload(
   kind: ArchiveKind,
   payload: PayloadCheck,
@@ -366,6 +647,11 @@ function checkRequiredPayload(
   }
 
   const backup = manifest as BackupManifest;
+  if (backup.format_version === 2) {
+    checkBackupPayloadV2(payload, backup);
+    return;
+  }
+
   const declared = new Map(backup.agents.map((agent) => [agent.agent_id, agent]));
   const cards = new Map<string, number>();
   let policySeen = false;

@@ -1,8 +1,8 @@
 # Stage 1a-7 Backup / Export v2 兼容设计（复审修订版）
 
-- **版本**：v1.2（2026-11-10，最终复审修订：Registry 保证范围、persona 约束）
+- **版本**：v1.3（2026-11-10，第三轮复审修订：Registry 完整性关系、Export v2 顺序、personaId 定稿）
 - **状态**：设计待复审；不实现代码
-- **依据**：`ADR-AGENT-IDENTITY-002` v1.1、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.1
+- **依据**：`ADR-AGENT-IDENTITY-002` v1.3、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.3
 - **范围**：Backup v2（workspace + registry + v2 counts）与 Export v2（JSONL v2 + counts）；v1 永久可验证
 
 ## 一、不变量
@@ -26,7 +26,8 @@
 ## 二点五、Registry 的保证范围
 
 - Registry 能发现：workspace 单独缺失、workspace 哈希不符、workspace 未登记、registry 与 workspace 同时存在但不一致；
-- 若 registry 与所有 workspace 同时丢失，剩余文件无法证明根目录历史；本机制是本地一致性检测，不是不可篡改的身份历史证明；
+- 两类历史它无法证明：① registry 与所有 workspace 同时丢失；② **某个 Agent 的 workspace 与其 registry 条目被一起删除**（根级 registry 仍在也发现不了）；
+- 本机制是本地一致性检测，不是不可篡改的身份历史证明；
 - 不引入外部注册系统；Restore/Import 必须把 registry 缺失如实报告。
 
 ## 三、Allowlist
@@ -146,6 +147,10 @@ agents/<agent_id>/
    - `state === "uninitialized"` → registry 无条目，files 无 workspace；
    - `state === "pre_workspace_root"` → registry absent，所有 Agent 均为该状态；
    - 其余状态出现在归档中 → invalid（Creator 本应中止）。
+3. **Registry 与已初始化 workspace 的一一对应**（强制不变式）：
+   - `registry.agents` 的每个条目，必须在归档中存在对应的、`workspace.state === "initialized"` 的 Agent；**出现多余条目 → invalid**；
+   - 每个 `initialized` Agent 必须同时具备 workspace 文件与 registry 条目，缺任一项 → invalid；
+   - `workspace.present === false` 的 Agent，其 `v2_count` 必须为 `0`（未初始化的 Agent 不可能携带 v2 卡）→ 否则 invalid。
 
 ### 5.3 workspace.json 校验
 
@@ -202,6 +207,7 @@ agents/<agent_id>/
 ### 6.2 JSONL
 
 - v2 卡：`record_format: "v2"`，`meta` 含 `schemaVersion: 2` 与 `personaId`；
+- **`personaId` 固定放在 `meta` 内，不设独立顶层字段**（已定，不再作为开放问题）；
 - v1 卡：`record_format: "v1"`；
 - legacy 卡：`record_format: "legacy"`；
 - 每行仍含 `source_record_sha256`（源文件字节）。
@@ -218,13 +224,16 @@ agents/<agent_id>/
 | --- | --- | --- |
 | 1a-7.2 | Backup v2 Creator/Verifier（workspace/registry 可读、v2 counts、v1 兼容） | 无 |
 | 1a-7.3 | workspace 初始化/迁移 + registry 写入 | 1a-7.2 已交付 |
-| 1a-7.4 | 卡片 schema v2 + persona_id；Export v2 | 1a-7.2/7.3 已交付 |
-| 1a-7.5 | CLI 只读 | — |
+| 1a-7.4 | **Export v2 Creator/Verifier**（JSONL v2 记录与三计数） | 1a-7.2/7.3 已交付 |
+| 1a-7.5 | 完整 schema v2 读写支持，**启用 v2 卡片写入** | 1a-7.2 与 1a-7.4 都已交付 |
+| 1a-7.6 | CLI 只读 | — |
+| 1a-7.7 | 回归与过渡测试 | 以上全部 |
 
 约束：
 
 - Workspace 写入不得早于 Backup v2 部署（旧 Creator 会 fail-closed）；
-- v2 卡片写入不得早于 Backup v2 与 Export v2 部署；
+- **v2 卡片写入不得早于 Backup v2 与 Export v2 部署**；Export v2 不得与卡片 v2 合并成一步；
+- v2 parser/serializer 可以提前实现，但在上述两个 Verifier 就绪前，生产环境禁止启用 v2 写入；
 - 旧 v1 Creator 无法识别 v2 卡片，因此升级前的 `v2_count` 必须为 0；升级后 Creator 遇到未知 `schema_version` 中止。
 
 ## 八、错误语义
@@ -235,6 +244,9 @@ agents/<agent_id>/
 | agent_id 不一致 | `IntegrityError` |
 | main_persona 缺失/重复/非法 | `IntegrityError` |
 | registry 条目与 workspace hash 不符 | `IntegrityError` |
+| registry 有多余条目（无对应 initialized Agent） | `IntegrityError` |
+| `initialized` Agent 缺 workspace 文件或缺 registry 条目 | `IntegrityError` |
+| `workspace.present:false` 但 `v2_count > 0` | `IntegrityError` |
 | 未知条目 | `ValidationError`，中止并指名 |
 | v2 归档缺文件/摘要不符 | verifier invalid |
 | 未知 schema_version 卡片 | `IntegrityError`（Creator） |
@@ -254,10 +266,15 @@ agents/<agent_id>/
 11. v2 卡片在 Backup/Export 中正确计数与 `record_format`；
 12. 未知 schema_version 卡片 → Creator 中止；
 13. 过渡窗口：先部署备份、后写 workspace 的顺序测试；
-14. 迁移中断后的 registry/workspace 状态判定。
+14. 迁移中断后的 registry/workspace 状态判定；
+15. registry 多余条目（有 registry 无对应 initialized Agent）→ invalid；
+16. `initialized` Agent 缺 workspace 文件或缺 registry 条目 → invalid；
+17. `workspace.present:false` 且 `v2_count > 0` → invalid；
+18. Export v2 先于 v2 卡片写入的顺序测试（v2 卡出现前 Export v2 已可用）。
 
 ## 十、待确认
 
 1. `workspace_registry: "absent"` 的备份是否允许 Restore（1c 需显式提示）；
-2. registry 是否包含 `display_name` 摘要（建议不，避免元数据漂移）；
-3. Export v2 是否必须包含 `personaId` 的独立字段（当前放 meta）。
+2. registry 是否包含 `display_name` 摘要（建议不，避免元数据漂移）。
+
+已定：Export v2 的 `personaId` 放在 `meta`，不设独立字段（原第 3 项已关闭）。

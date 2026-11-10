@@ -113,7 +113,9 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 
 依据 2026-11-07 复审决议，阶段顺序正式调整为 **1a-7 → 1b → 1c**；v0.9 计划书保留为历史基线，变更记录见 `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`。
 
-1a-7 范围：**一个 Agent、一个主人格、多个子人格**；`workspace.json`（身份 + 人格注册表）、根级 `workspace-registry.json`、legacy 六态判定、显式初始化/迁移、卡片 schema v2（`persona_id`）、Backup v2 / Export v2；身份分化整体延期。**实施顺序：Backup v2 先行，workspace/卡片 v2 后启用。**
+1a-7 范围：**一个 Agent、一个主人格、多个子人格**；`workspace.json`（身份 + 人格注册表）、根级 `workspace-registry.json`、legacy 六态判定、显式初始化/迁移、卡片 schema v2（`persona_id`）、Backup v2 / Export v2；身份分化整体延期。
+
+**实施顺序（第三轮复审后统一）**：Backup v2 Creator/Verifier → Workspace/Registry → **Export v2 Creator/Verifier** → 完整 schema v2 读写并启用 v2 卡片写入 → CLI 与回归测试。v2 parser/serializer 可提前写，但在 Backup 与 Export 都支持前禁止生产写入 v2 卡；Export v2 不得与卡片 v2 合并成一步。
 
 设计文档：
 
