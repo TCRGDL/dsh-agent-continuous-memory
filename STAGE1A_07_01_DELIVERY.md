@@ -1,6 +1,6 @@
 # Stage 1a-7.1 交付：Backup v2 Creator / Verifier
 
-- **版本**：v1.0（2026-11-10）
+- **版本**：v1.1（2026-11-11，复审定向修复）
 - **依据**：`AgentMemory_STAGE1A_07_01_Coding_Taskbook.docx`、冻结的 1a-7 设计 v1.3、ADR-002 v1.3
 - **范围**：Backup v2 创建器与验证器、v2 workspace/registry 只读校验、v1 兼容、测试
 - **未做**：Workspace 初始化/迁移/Registry 写入、Export v2、Memory Card Schema v2、CLI 变更、Restore/Import、分化
@@ -44,9 +44,9 @@
 
 ## 二、测试
 
-新增 `tests/backup-v2.test.ts`（17 条）：
+新增 `tests/backup-v2.test.ts`（22 条）：
 
-`backup_v2_initialized_workspace_roundtrip`、`backup_v2_pre_workspace_root_is_valid`、`backup_v2_uninitialized_agent_with_registry`、`backup_rejects_workspace_without_registry`、`backup_rejects_registered_agent_missing_workspace`、`backup_rejects_workspace_hash_mismatch`、`backup_rejects_unregistered_workspace`、`backup_v2_verifier_rejects_tampered_workspace_bytes`、`backup_v2_verifier_rejects_missing_registry_payload`、`backup_v2_verifier_rejects_unlisted_workspace_payload`、`backup_v2_verifier_accepts_valid_archive_with_workspace`、`backup_v2_verifier_rejects_unknown_manifest_field`、`backup_v2_verifier_rejects_count_mismatch`、`backup_v2_verifier_rejects_v1_manifest_with_workspace_payload`、`backup_v2_verifier_rejects_registry_hash_mismatch`、`backup_rejects_registry_entry_for_missing_agent`、`backup_v2_verifier_rejects_v2_count_on_non_initialized_agent`。
+`backup_v2_initialized_workspace_roundtrip`、`backup_v2_pre_workspace_root_is_valid`、`backup_v2_uninitialized_agent_with_registry`、`backup_rejects_workspace_without_registry`、`backup_rejects_registered_agent_missing_workspace`、`backup_rejects_workspace_hash_mismatch`、`backup_rejects_unregistered_workspace`、`backup_v2_verifier_rejects_tampered_workspace_bytes`、`backup_v2_verifier_rejects_missing_registry_payload`、`backup_v2_verifier_rejects_unlisted_workspace_payload`、`backup_v2_verifier_accepts_valid_archive_with_workspace`、`backup_v2_verifier_rejects_unknown_manifest_field`、`backup_v2_verifier_rejects_count_mismatch`、`backup_v2_verifier_rejects_v1_manifest_with_workspace_payload`、`backup_v2_verifier_rejects_registry_hash_mismatch`、`backup_rejects_registry_entry_for_missing_agent`、`backup_v2_verifier_rejects_v2_count_on_non_initialized_agent`、`backup_v2_verifier_rejects_initialized_agent_without_registry`、`backup_v2_verifier_rejects_workspace_payload_for_undeclared_agent`、`backup_invalid_workspace_is_integrity_error`、`backup_invalid_registry_is_integrity_error`、`backup_unknown_agent_entry_stays_validation_error`。
 
 原有 `backup-create` 22 条、`backup-archive` 33 条继续通过；CLI verify 断言更新为 v2 版本。
 
@@ -55,7 +55,7 @@
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 290 / pass 285 / fail 0 / skipped 5
+pnpm test                        tests 295 / pass 290 / fail 0 / skipped 5
 ```
 
 5 个跳过均为平台能力（POSIX 权限 ×2、文件/目录链接创建受限 ×2、Windows 路径语义 ×1）。
@@ -76,7 +76,7 @@ src/backup/create.ts        Creator v2
 src/backup/verify.ts        Verifier v2 分支
 src/backup/json.ts          新增严格 JSON 助手
 src/backup/workspace.ts     新增 workspace/registry schema
-tests/backup-v2.test.ts     新增 17 条
+tests/backup-v2.test.ts     新增 22 条
 tests/cli-backup-export.test.ts  版本断言 1 → 2
 scripts/run-tests.ts        注册新测试
 ```
@@ -85,4 +85,24 @@ scripts/run-tests.ts        注册新测试
 
 - 未修改 `src/core`、存储/记忆卡/删除事务/Export/CLI 语义；
 - 未实现 Workspace 初始化、迁移、Registry 写入、Export v2、Card v2、Restore/Import、身份分化；
-- 所有新增行为均由 Backup v2 设计文档与 ADR-002 v1.2 推导，未新增未冻结规则。
+- 所有新增行为均由 Backup v2 设计文档与 ADR-002 v1.3 推导，未新增未冻结规则。
+
+## 六、复审定向修复（v1.1）
+
+### 6.1 initialized Agent 缺 Registry
+
+`checkBackupPayloadV2()` 原先只在 `registry !== null` 时检查条目；当 manifest 声明 `workspace_registry: "absent"` 时，initialized Agent 会跳过校验。现改为：initialized Agent 必须同时具备 workspace 文件、Registry 文件及对应条目；Registry 缺失时一律 invalid。
+
+反向测试：`backup_v2_verifier_rejects_initialized_agent_without_registry`（删除 Registry payload、改 `workspace_registry: absent`、删除 manifest.files 记录，仍必须拒绝）。
+
+### 6.2 未声明 Agent 的 workspace payload
+
+workspace payload 分支原先只校验 Agent ID 格式与重复。现增加：Agent 必须存在于 `manifest.agents`，且该 Agent 的 `workspace.present === true`；随后继续执行 Registry 条目与 SHA-256 校验。
+
+反向测试：`backup_v2_verifier_rejects_workspace_payload_for_undeclared_agent`（从 pre_workspace_root 包添加 `agent_b/workspace.json`，并在 manifest.files 中正确登记 path/bytes/sha256，但不声明 agent_b；断言拒绝原因不是“文件未列入 manifest.files”）。
+
+### 6.3 Creator 错误分类
+
+`parseWorkspace()` / `parseWorkspaceRegistry()` 的 JSON/schema 失败在 Creator 中统一包装为 `IntegrityError`；未知目录/文件条目仍为 `ValidationError`。
+
+测试：`backup_invalid_workspace_is_integrity_error`、`backup_invalid_registry_is_integrity_error`、`backup_unknown_agent_entry_stays_validation_error`。

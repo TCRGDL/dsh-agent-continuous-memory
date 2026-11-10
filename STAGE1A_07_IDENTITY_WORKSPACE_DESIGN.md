@@ -1,7 +1,7 @@
-# Stage 1a-7 设计 v1.3：Agent Identity & Persona Workspace
+# Stage 1a-7 设计 v1.3（已冻结）：Agent Identity & Persona Workspace
 
 - **版本**：v1.3（2026-11-10，第三轮复审修订：删除 v1 降级旁路、Export 顺序、Registry 完整性、判定语义）
-- **状态**：设计待复审；**不修改业务代码**
+- **状态**：已冻结（Accepted）；1a-7.1 起按本设计实现，不再修改架构
 - **替代**：v0.3 的"分支 / 分化"设计（整体延期，见 ADR-002 附录 A）
 - **一句话**：一个 Agent、一个主人格、多个子人格；人格只是同一身份的行为面向，不是新 Agent。
 
@@ -271,12 +271,12 @@
 
 ## 十、实施顺序（复审要求）
 
-1. **1a-7.2 Backup v2 先交付**：Creator/Verifier 支持 `workspace.json`、registry、v2 counts；v1 归档仍 valid；此时**不写** workspace；
-2. **1a-7.3 Workspace 初始化/迁移 + registry**：写 workspace、registry；旧 Creator 已能识别并 fail-closed；
-3. **1a-7.4 Export v2 Creator/Verifier**：JSONL 支持 `v2` 记录与三计数；v1 Export 仍可验证；
-4. **1a-7.5 完整 schema v2 读写支持并启用 v2 卡片写入**：此时 Backup 与 Export 都已能识别 v2 卡；
-5. **1a-7.6 CLI 只读**：`agent list/status`、`persona list`；
-6. **1a-7.7 回归与过渡测试**。
+1. **1a-7.1 Backup v2 Creator/Verifier**：支持 `workspace.json`、registry、v2 counts；v1 归档仍 valid；此时**不写** workspace；
+2. **1a-7.2 Workspace 初始化/迁移 + registry**：写 workspace、registry；旧 Creator 已能识别并 fail-closed；
+3. **1a-7.3 Export v2 Creator/Verifier**：JSONL 支持 `v2` 记录与三计数；v1 Export 仍可验证；
+4. **1a-7.4 完整 schema v2 读写支持并启用 v2 卡片写入**：此时 Backup 与 Export 都已能识别 v2 卡；
+5. **1a-7.5 CLI 只读**：`agent list/status`、`persona list`；
+6. **1a-7.6 回归与过渡测试**。
 
 顺序约束：
 

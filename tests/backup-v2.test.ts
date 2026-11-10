@@ -345,6 +345,79 @@ describe('backup v2 workspace/registry', () => {
     finallyRelease(f);
   });
 
+  test('backup_v2_verifier_rejects_initialized_agent_without_registry', () => {
+    const f = fixture();
+    initializeWorkspace(f);
+    create(f);
+    const archive = readStoredZip(readFileSync(f.output));
+    const entries = archive.entries.map((entry) => ({ name: entry.name, data: entry.data }));
+    const manifestEntry = entries.find((entry) => entry.name === 'manifest.json')!;
+    const manifest = JSON.parse(manifestEntry.data.toString('utf8')) as {
+      workspace_registry: string;
+      files: Array<{ path: string; bytes: number; sha256: string }>;
+    };
+    manifest.workspace_registry = 'absent';
+    manifest.files = manifest.files.filter((file) => file.path !== 'snapshot/workspace-registry.json');
+    manifestEntry.data = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+    const output = entries.filter((entry) => entry.name !== 'snapshot/workspace-registry.json');
+    const report = verifyArchive(createZip(output), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    assert.match(report.errors.join('\n'), /initialized agent agent_a requires workspace-registry/);
+    finallyRelease(f);
+  });
+
+  test('backup_v2_verifier_rejects_workspace_payload_for_undeclared_agent', () => {
+    const f = fixture();
+    create(f); // pre_workspace_root, no workspace payloads
+    const archive = readStoredZip(readFileSync(f.output));
+    const entries = archive.entries.map((entry) => ({ name: entry.name, data: entry.data }));
+    const manifestEntry = entries.find((entry) => entry.name === 'manifest.json')!;
+    const manifest = JSON.parse(manifestEntry.data.toString('utf8')) as {
+      files: Array<{ path: string; bytes: number; sha256: string }>;
+    };
+    const payload = Buffer.from(workspaceJson('agent_b', false), 'utf8');
+    entries.push({ name: 'snapshot/agents/agent_b/workspace.json', data: payload });
+    manifest.files.push({
+      path: 'snapshot/agents/agent_b/workspace.json',
+      bytes: payload.length,
+      sha256: sha256(payload),
+    });
+    manifestEntry.data = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
+    const report = verifyArchive(createZip(entries), 'agentmemory-backup');
+    assert.equal(report.valid, false);
+    const messages = report.errors.join('\n');
+    assert.match(messages, /not declared in the manifest|non-initialized agent/);
+    assert.doesNotMatch(messages, /payload file not listed in manifest/);
+    finallyRelease(f);
+  });
+
+  test('backup_invalid_workspace_is_integrity_error', () => {
+    const f = fixture();
+    const bad = Buffer.from('{not json', 'utf8');
+    writeFileSync(join(f.service.store.agentDirPath(), 'workspace.json'), bad);
+    writeFileSync(
+      join(f.root, 'workspace-registry.json'),
+      registryJson([{ agentId: 'agent_a', hash: sha256(bad) }]),
+      'utf8',
+    );
+    assert.throws(() => create(f), { name: 'IntegrityError' });
+    finallyRelease(f);
+  });
+
+  test('backup_invalid_registry_is_integrity_error', () => {
+    const f = fixture();
+    writeFileSync(join(f.root, 'workspace-registry.json'), '{not json', 'utf8');
+    assert.throws(() => create(f), { name: 'IntegrityError' });
+    finallyRelease(f);
+  });
+
+  test('backup_unknown_agent_entry_stays_validation_error', () => {
+    const f = fixture();
+    writeFileSync(join(f.service.store.agentDirPath(), 'notes.txt'), 'x', 'utf8');
+    assert.throws(() => create(f), { name: 'ValidationError' });
+    finallyRelease(f);
+  });
+
 });
 
 function finallyRelease(f: Fixture): void {

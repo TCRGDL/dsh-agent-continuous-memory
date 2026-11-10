@@ -109,7 +109,7 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - `docs/ARCHIVE_FORMAT_v1.md`：备份/导出 v1 格式契约
 ---
 
-## 七、下一阶段：1a-7 Identity & Workspace（已采纳，设计待复审）
+## 七、下一阶段：1a-7 Identity & Workspace（设计已冻结）
 
 依据 2026-11-07 复审决议，阶段顺序正式调整为 **1a-7 → 1b → 1c**；v0.9 计划书保留为历史基线，变更记录见 `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`。
 
@@ -122,7 +122,7 @@ source_sha256: <对所有 tracked 文件按 "sha256  path" 排序后的整体哈
 - `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md`：Workspace、人格注册表、Session 绑定、并发、legacy、边界；
 - `STAGE1A_07_BACKUP_V2_COMPAT.md`：Backup v2 兼容设计；
 - `STAGE1A_07_TEST_PLAN.md`：测试矩阵；
-- `docs/adr/ADR-AGENT-IDENTITY-002.md`：Agent Persona Model（v1.2，取代旧分支/分化设计）；
+- `docs/adr/ADR-AGENT-IDENTITY-002.md`：Agent Persona Model（v1.3，取代旧分支/分化设计）；
 - `docs/PLAN_ADDENDUM_v1_STAGE_SEQUENCE.md`：阶段顺序与迁移说明。
 
 **设计复审通过前不修改业务代码、不启用 Backup v2。**

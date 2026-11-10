@@ -10,7 +10,7 @@
 | 顺序 | 阶段 | 状态 | 主要范围 |
 | --- | --- | --- | --- |
 | 1 | 1a（含 1a-6.4） | 已完成并验收 | 单 Agent 本地记忆核心、Backup/Export v1、CLI |
-| 2 | **1a-7 Identity & Workspace** | 设计待复审 | workspace.json（身份 + 人格注册表）、workspace-registry、六态 Legacy 判定、卡片 schema v2、Backup v2 / Export v2；**身份分化延期** |
+| 2 | **1a-7 Identity & Workspace** | 设计已冻结 | workspace.json（身份 + 人格注册表）、workspace-registry、六态 Legacy 判定、卡片 schema v2、Backup v2 / Export v2；**身份分化延期** |
 | 3 | 1b Deletion & Recovery | 未开始 | tombstone、删除账本、事务恢复、防旧数据复活 |
 | 4 | 1c Restore & Import | 未开始 | Backup Restore、Export Import、身份/人格元数据缺失处理、恢复预览与确认 |
 | 5 | Adapter / Persona Runtime | 更后续 | 宿主接入、人格调度、运行上下文与并发协调；身份分化另立阶段 |

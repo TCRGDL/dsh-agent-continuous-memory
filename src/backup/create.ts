@@ -207,7 +207,16 @@ function collectAgent(
         `agent ${agentId} has workspace.json but is not registered in workspace-registry.json`,
       );
     }
-    const parsed = parseWorkspace(workspaceBytes, agentId);
+    const parsed = (() => {
+      try {
+        return parseWorkspace(workspaceBytes, agentId);
+      } catch (error) {
+        throw new IntegrityError(
+          `workspace.json for agent ${agentId} is invalid: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    })();
     const digest = sha256(workspaceBytes);
     if (digest !== entry.workspaceSha256) {
       throw new IntegrityError(
@@ -315,7 +324,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     try {
       registry = parseWorkspaceRegistry(registryBytes);
     } catch (error) {
-      throw new ValidationError(
+      throw new IntegrityError(
         `workspace-registry.json is invalid: ${error instanceof Error ? error.message : String(error)}`,
       );
     }

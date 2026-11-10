@@ -488,6 +488,12 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
       if (workspaceFiles.has(agentId)) {
         payload.errors.push(`backup payload has a duplicate workspace.json for ${agentId}`);
       }
+      const declaredAgent = declared.get(agentId);
+      if (declaredAgent === undefined) {
+        payload.errors.push(`backup workspace payload belongs to an agent not declared in the manifest: ${agentId}`);
+      } else if (declaredAgent.workspace?.present !== true) {
+        payload.errors.push(`backup workspace payload exists for a non-initialized agent: ${agentId}`);
+      }
       workspaceFiles.set(agentId, entry.data);
       continue;
     }
@@ -575,9 +581,13 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
             payload.errors.push(`manifest template_version for ${agent.agent_id} does not match workspace.json`);
           }
           const entry = registry?.agents.get(agent.agent_id);
-          if (registry !== null && entry === undefined) {
+          if (registry === null) {
+            payload.errors.push(
+              `initialized agent ${agent.agent_id} requires workspace-registry.json, but the manifest says it is absent`,
+            );
+          } else if (entry === undefined) {
             payload.errors.push(`workspace registry is missing initialized agent ${agent.agent_id}`);
-          } else if (entry !== undefined) {
+          } else {
             if (entry.workspaceSha256 !== sha256(bytes)) {
               payload.errors.push(`workspace registry hash does not match workspace.json for ${agent.agent_id}`);
             }

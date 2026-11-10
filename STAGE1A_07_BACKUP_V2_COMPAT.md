@@ -1,7 +1,7 @@
 # Stage 1a-7 Backup / Export v2 兼容设计（复审修订版）
 
 - **版本**：v1.3（2026-11-10，第三轮复审修订：Registry 完整性关系、Export v2 顺序、personaId 定稿）
-- **状态**：设计待复审；不实现代码
+- **状态**：已冻结（Accepted）；1a-7.1 实现依据
 - **依据**：`ADR-AGENT-IDENTITY-002` v1.3、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.3
 - **范围**：Backup v2（workspace + registry + v2 counts）与 Export v2（JSONL v2 + counts）；v1 永久可验证
 
@@ -222,12 +222,12 @@ agents/<agent_id>/
 
 | 步骤 | 内容 | 前置 |
 | --- | --- | --- |
-| 1a-7.2 | Backup v2 Creator/Verifier（workspace/registry 可读、v2 counts、v1 兼容） | 无 |
-| 1a-7.3 | workspace 初始化/迁移 + registry 写入 | 1a-7.2 已交付 |
-| 1a-7.4 | **Export v2 Creator/Verifier**（JSONL v2 记录与三计数） | 1a-7.2/7.3 已交付 |
-| 1a-7.5 | 完整 schema v2 读写支持，**启用 v2 卡片写入** | 1a-7.2 与 1a-7.4 都已交付 |
-| 1a-7.6 | CLI 只读 | — |
-| 1a-7.7 | 回归与过渡测试 | 以上全部 |
+| 1a-7.1 | Backup v2 Creator/Verifier（workspace/registry 可读、v2 counts、v1 兼容） | 无 |
+| 1a-7.2 | workspace 初始化/迁移 + registry 写入 | 1a-7.1 已交付 |
+| 1a-7.3 | **Export v2 Creator/Verifier**（JSONL v2 记录与三计数） | 1a-7.1/7.2 已交付 |
+| 1a-7.4 | 完整 schema v2 读写支持，**启用 v2 卡片写入** | 1a-7.1 与 1a-7.3 都已交付 |
+| 1a-7.5 | CLI 只读 | — |
+| 1a-7.6 | 回归与过渡测试 | 以上全部 |
 
 约束：
 
