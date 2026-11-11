@@ -230,6 +230,8 @@ function assertRootConsistent(
       continue;
     }
 
+    assertSafeWorkspaceTree(rootReal, dir, agentId);
+
     let parsed;
     try {
       parsed = parseWorkspace(bytes, agentId);
@@ -273,6 +275,28 @@ function assertSafeLegacyFile(path: string, label: string): void {
   }
 }
 
+function assertSafeWorkspaceTree(rootReal: string, agentDir: string, agentId: string): void {
+  assertSafeLegacyFile(join(agentDir, 'identity.md'), `identity.md for ${agentId}`);
+  assertSafeLegacyFile(join(agentDir, 'current.md'), `current.md for ${agentId}`);
+  let memoriesDir: string | null;
+  try {
+    memoriesDir = ensureSafeSubdir(rootReal, ['agents', agentId, 'memories'], false);
+  } catch (error) {
+    throw new IntegrityError(
+      `memories/ for ${agentId} is not a safe directory: ` +
+        `${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (memoriesDir !== null) {
+    const stat = lstatOrNull(memoriesDir);
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new IntegrityError(
+        `memories/ for ${agentId} is not a real directory; refusing to adopt unsafe workspace data`,
+      );
+    }
+  }
+}
+
 function writeWorkspaceFiles(
   rootReal: string,
   agentDir: string,
@@ -281,25 +305,7 @@ function writeWorkspaceFiles(
   preserveExisting: boolean,
 ): { workspacePath: string; workspaceBytes: Buffer; workspaceSha256: string } {
   if (preserveExisting) {
-    assertSafeLegacyFile(join(agentDir, 'identity.md'), `identity.md for ${agentId}`);
-    assertSafeLegacyFile(join(agentDir, 'current.md'), `current.md for ${agentId}`);
-    let memoriesDir: string | null;
-    try {
-      memoriesDir = ensureSafeSubdir(rootReal, ['agents', agentId, 'memories'], false);
-    } catch (error) {
-      throw new IntegrityError(
-        `memories/ for ${agentId} is not a safe directory: ` +
-          `${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    if (memoriesDir !== null) {
-      const stat = lstatOrNull(memoriesDir);
-      if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
-        throw new IntegrityError(
-          `memories/ for ${agentId} is not a real directory; refusing to migrate unsafe legacy data`,
-        );
-      }
-    }
+    assertSafeWorkspaceTree(rootReal, agentDir, agentId);
   }
 
   const workspacePath = join(agentDir, 'workspace.json');

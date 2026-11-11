@@ -12,7 +12,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `src/workspace/initialize.ts` | Workspace 初始化、legacy 迁移、Registry 读取/更新/一致性检查 |
-| `tests/workspace-init.test.ts` | 36 条初始化、迁移、Registry、TTY、安全边界、CLI、Backup 集成测试 |
+| `tests/workspace-init.test.ts` | 42 条初始化、迁移、Registry、TTY、安全边界、CLI、Backup 集成测试 |
 
 ### 1.2 初始化内容
 
@@ -80,7 +80,7 @@ agent migrate --root <dir> --agent <id>
 
 ## 二、测试
 
-`tests/workspace-init.test.ts`（36 条）：
+`tests/workspace-init.test.ts`（42 条）：
 
 初始化：`workspace_init_creates_minimal_workspace_and_registry`、`workspace_init_rejects_invalid_agent_id`、`workspace_init_rejects_existing_agent_directory`、`workspace_init_is_idempotent_for_an_initialized_agent`、`workspace_init_rejects_registry_entry_without_directory`、`workspace_init_rejects_registry_absent_with_other_workspace`、`workspace_init_does_not_write_memory_cards`、`workspace_init_rejects_registry_with_inconsistent_existing_entry`、`workspace_init_requires_held_lock`、`workspace_init_rejects_invalid_registry_without_creating_agent`、`workspace_init_main_persona_cannot_be_disabled`。
 
@@ -95,7 +95,7 @@ CLI：`cli_agent_init_creates_workspace`、`cli_agent_init_requires_explicit_age
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 331 / pass 325 / fail 0 / skipped 6
+pnpm test                        tests 337 / pass 328 / fail 0 / skipped 9
 ```
 
 ## 三、已知限制
@@ -111,7 +111,7 @@ pnpm test                        tests 331 / pass 325 / fail 0 / skipped 6
 src/workspace/initialize.ts   新增
 src/cli.ts                    agent init/migrate、锁与严格参数
 src/index.ts                  导出初始化/迁移 API
-tests/workspace-init.test.ts  新增 36 条
+tests/workspace-init.test.ts  新增 42 条
 scripts/run-tests.ts          注册新测试
 ```
 
@@ -166,4 +166,24 @@ pnpm test                        tests 327 / pass 321 / fail 0 / skipped 6
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
 pnpm test                        tests 331 / pass 325 / fail 0 / skipped 6
+```
+### P0：显式 adopt 与 no-op 的路径安全检查（第四轮复审）
+
+把既有 Workspace 的路径安全检查提取为 `assertSafeWorkspaceTree()`：identity.md / current.md 必须是普通文件、非符号链接、`nlink === 1`；memories/ 必须是经 `ensureSafeSubdir` 解析的真实目录。
+
+`assertRootConsistent()` 对每个已有 workspace 调用该检查，因此：
+
+- 显式 adopt（workspace 存在、Registry 条目缺失）在更新 Registry 前失败；
+- 已初始化 Agent 的 migrate no-op 也不会返回 `already_initialized`；
+- init 的幂等路径同样受约束；
+- 检查失败时不创建、更新或覆盖 Registry。
+
+测试：`adopt_rejects_symlinked_identity`、`adopt_rejects_symlinked_current`、`adopt_rejects_symlinked_memories`、`adopt_rejects_hardlinked_identity`、`migrate_noop_rejects_unsafe_initialized_workspace`、`migrate_noop_rejects_hardlinked_initialized_workspace`；安全的 unregistered adopt 与已初始化 no-op 由既有测试继续覆盖。
+
+### 第四轮修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 337 / pass 328 / fail 0 / skipped 9
 ```

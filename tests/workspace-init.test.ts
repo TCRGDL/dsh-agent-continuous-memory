@@ -98,6 +98,14 @@ function makeWorkspace(agentId: string): Buffer {
   );
 }
 
+
+function addUnregisteredWorkspaceFiles(root: string, agentId: string): string {
+  const dir = join(root, 'agents', agentId);
+  mkdirSync(join(dir, 'memories'), { recursive: true });
+  writeFileSync(join(dir, 'workspace.json'), makeWorkspace(agentId));
+  return dir;
+}
+
 function addUnregisteredWorkspace(root: string, agentId: string): void {
   const dir = join(root, 'agents', agentId);
   mkdirSync(join(dir, 'memories'), { recursive: true });
@@ -631,6 +639,121 @@ test('agent_commands_reject_non_tty_before_creating_files', () => {
     );
     assert.equal(existsSync(join(f.root, 'agents', 'legacy', 'workspace.json')), false);
     assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+
+  test('adopt_rejects_symlinked_identity', (t) => {
+    const f = fixture();
+    const dir = addUnregisteredWorkspaceFiles(f.root, 'agent_x');
+    const outside = join(tempDir(), 'outside.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      symlinkSync(outside, join(dir, 'identity.md'), 'file');
+    } catch {
+      return t.skip('cannot create file links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_x', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('adopt_rejects_symlinked_current', (t) => {
+    const f = fixture();
+    const dir = addUnregisteredWorkspaceFiles(f.root, 'agent_x');
+    const outside = join(tempDir(), 'outside.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      symlinkSync(outside, join(dir, 'current.md'), 'file');
+    } catch {
+      return t.skip('cannot create file links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_x', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('adopt_rejects_symlinked_memories', (t) => {
+    const f = fixture();
+    const dir = addUnregisteredWorkspaceFiles(f.root, 'agent_x');
+    rmSync(join(dir, 'memories'), { recursive: true, force: true });
+    const outside = tempDir();
+    try {
+      symlinkSync(outside, join(dir, 'memories'), 'junction');
+    } catch {
+      return t.skip('cannot create directory links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_x', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('adopt_rejects_hardlinked_identity', (t) => {
+    const f = fixture();
+    const dir = addUnregisteredWorkspaceFiles(f.root, 'agent_x');
+    const outside = join(tempDir(), 'outside.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      linkSync(outside, join(dir, 'identity.md'));
+    } catch {
+      return t.skip('cannot create hard links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_x', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_noop_rejects_unsafe_initialized_workspace', (t) => {
+    const f = fixture();
+    initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock });
+    const dir = join(f.root, 'agents', 'agent_a');
+    rmSync(join(dir, 'identity.md'), { force: true });
+    const outside = join(tempDir(), 'outside.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      symlinkSync(outside, join(dir, 'identity.md'), 'file');
+    } catch {
+      return t.skip('cannot create file links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    const registry = parseWorkspaceRegistry(registryBytes(f.root));
+    assert.equal(registry.agents.has('agent_a'), true);
+    f.lock.release();
+  });
+
+
+  test('migrate_noop_rejects_hardlinked_initialized_workspace', (t) => {
+    const f = fixture();
+    initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock });
+    const dir = join(f.root, 'agents', 'agent_a');
+    rmSync(join(dir, 'identity.md'), { force: true });
+    const outside = join(tempDir(), 'outside.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      linkSync(outside, join(dir, 'identity.md'));
+    } catch {
+      return t.skip('cannot create hard links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(parseWorkspaceRegistry(registryBytes(f.root)).agents.has('agent_a'), true);
     f.lock.release();
   });
 
