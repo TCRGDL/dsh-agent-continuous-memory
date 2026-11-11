@@ -172,10 +172,20 @@ function listAgentDirs(rootReal: string): string[] {
   const agentsDir = ensureSafeSubdir(rootReal, ['agents'], false);
   if (agentsDir === null) return [];
   const dirs: string[] = [];
-  for (const entry of readdirSync(agentsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    assertAgentId(entry.name);
-    dirs.push(entry.name);
+  for (const name of readdirSync(agentsDir)) {
+    assertAgentId(name);
+    // Never skip a non-directory Dirent: a symlink/junction reports isDirectory()
+    // as false, yet it is exactly the kind of entry the backup rejects. Resolve
+    // every entry through the shared safe-subdir primitive instead.
+    const dir = ensureSafeSubdir(rootReal, ['agents', name], false);
+    if (dir === null) {
+      throw new IntegrityError(`agent entry vanished while scanning: ${name}`);
+    }
+    const stat = lstatOrNull(dir);
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new IntegrityError(`agent entry is not a real directory: ${name}`);
+    }
+    dirs.push(name);
   }
   return dirs;
 }

@@ -567,4 +567,71 @@ test('agent_commands_reject_non_tty_before_creating_files', () => {
     f.lock.release();
   });
 
+
+  test('init_rejects_symlinked_agent_entry', (t) => {
+    const f = fixture();
+    mkdirSync(join(f.root, 'agents'), { recursive: true });
+    const outside = tempDir();
+    try {
+      symlinkSync(outside, join(f.root, 'agents', 'agent_link'), 'junction');
+    } catch {
+      return t.skip('cannot create directory links in this environment');
+    }
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_c', lock: f.lock }),
+      (error: unknown) =>
+        error instanceof Error && (error.name === 'SecurityError' || error.name === 'IntegrityError'),
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'agent_c')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_rejects_symlinked_agent_entry', (t) => {
+    const f = fixture();
+    addLegacyDir(f.root, 'legacy');
+    const outside = tempDir();
+    try {
+      symlinkSync(outside, join(f.root, 'agents', 'agent_link'), 'junction');
+    } catch {
+      return t.skip('cannot create directory links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+      (error: unknown) =>
+        error instanceof Error && (error.name === 'SecurityError' || error.name === 'IntegrityError'),
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'legacy', 'workspace.json')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('init_rejects_plain_file_agent_entry', () => {
+    const f = fixture();
+    mkdirSync(join(f.root, 'agents'), { recursive: true });
+    writeFileSync(join(f.root, 'agents', 'agent_file'), 'not a directory', 'utf8');
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_c', lock: f.lock }),
+      (error: unknown) =>
+        error instanceof Error && (error.name === 'SecurityError' || error.name === 'IntegrityError' || error.name === 'ValidationError'),
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'agent_c')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_rejects_plain_file_agent_entry', () => {
+    const f = fixture();
+    addLegacyDir(f.root, 'legacy');
+    writeFileSync(join(f.root, 'agents', 'agent_file'), 'not a directory', 'utf8');
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+      (error: unknown) =>
+        error instanceof Error && (error.name === 'SecurityError' || error.name === 'IntegrityError' || error.name === 'ValidationError'),
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'legacy', 'workspace.json')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
 });

@@ -12,7 +12,7 @@
 | 文件 | 作用 |
 | --- | --- |
 | `src/workspace/initialize.ts` | Workspace 初始化、legacy 迁移、Registry 读取/更新/一致性检查 |
-| `tests/workspace-init.test.ts` | 32 条初始化、迁移、Registry、TTY、安全边界、CLI、Backup 集成测试 |
+| `tests/workspace-init.test.ts` | 36 条初始化、迁移、Registry、TTY、安全边界、CLI、Backup 集成测试 |
 
 ### 1.2 初始化内容
 
@@ -80,7 +80,7 @@ agent migrate --root <dir> --agent <id>
 
 ## 二、测试
 
-`tests/workspace-init.test.ts`（32 条）：
+`tests/workspace-init.test.ts`（36 条）：
 
 初始化：`workspace_init_creates_minimal_workspace_and_registry`、`workspace_init_rejects_invalid_agent_id`、`workspace_init_rejects_existing_agent_directory`、`workspace_init_is_idempotent_for_an_initialized_agent`、`workspace_init_rejects_registry_entry_without_directory`、`workspace_init_rejects_registry_absent_with_other_workspace`、`workspace_init_does_not_write_memory_cards`、`workspace_init_rejects_registry_with_inconsistent_existing_entry`、`workspace_init_requires_held_lock`、`workspace_init_rejects_invalid_registry_without_creating_agent`、`workspace_init_main_persona_cannot_be_disabled`。
 
@@ -95,7 +95,7 @@ CLI：`cli_agent_init_creates_workspace`、`cli_agent_init_requires_explicit_age
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 327 / pass 321 / fail 0 / skipped 6
+pnpm test                        tests 331 / pass 325 / fail 0 / skipped 6
 ```
 
 ## 三、已知限制
@@ -111,7 +111,7 @@ pnpm test                        tests 327 / pass 321 / fail 0 / skipped 6
 src/workspace/initialize.ts   新增
 src/cli.ts                    agent init/migrate、锁与严格参数
 src/index.ts                  导出初始化/迁移 API
-tests/workspace-init.test.ts  新增 32 条
+tests/workspace-init.test.ts  新增 36 条
 scripts/run-tests.ts          注册新测试
 ```
 
@@ -147,4 +147,23 @@ scripts/run-tests.ts          注册新测试
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
 pnpm test                        tests 327 / pass 321 / fail 0 / skipped 6
+```
+### P0：根级扫描不忽略异常目录条目（第二轮复审）
+
+`listAgentDirs()` 不再用 `Dirent.isDirectory()` 过滤后跳过；现在对 `agents/` 下每个条目：
+
+- 名称必须通过 `AGENT_ID_RE`；
+- 通过 `ensureSafeSubdir()` 逐组件解析，拒绝符号链接、junction、路径别名与越界；
+- 复检为真实目录；任何异常条目直接 fail-closed，不继续创建 Workspace 或更新 Registry。
+
+这与 Backup v2 的安全判断一致。
+
+测试：`init_rejects_symlinked_agent_entry`、`migrate_rejects_symlinked_agent_entry`、`init_rejects_plain_file_agent_entry`、`migrate_rejects_plain_file_agent_entry`。
+
+### 第二轮修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 331 / pass 325 / fail 0 / skipped 6
 ```
