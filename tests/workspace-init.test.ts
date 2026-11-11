@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
   readdirSync,
 } from 'node:fs';
@@ -15,13 +17,19 @@ import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { sha256 } from '../src/core/hash.ts';
-import { initAgentWorkspace, migrateAgentWorkspace } from '../src/workspace/initialize.ts';
+import {
+  __setWorkspaceRegistryWriterForTests,
+  initAgentWorkspace,
+  migrateAgentWorkspace,
+} from '../src/workspace/initialize.ts';
 import { parseWorkspace, parseWorkspaceRegistry } from '../src/backup/workspace.ts';
+import { assertInteractiveTty } from '../src/workspace/tty.ts';
 import { createRootBackup } from '../src/backup/create.ts';
 import { verifyArchive } from '../src/backup/verify.ts';
 
 const dirs: string[] = [];
 const CLI = join(process.cwd(), 'src', 'cli.ts');
+const TTY_CLI = join(process.cwd(), 'tests', 'helpers', 'tty-cli.mjs');
 
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'acm-init-'));
@@ -31,83 +39,6 @@ function tempDir(): string {
 
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
-  test('workspace_init_requires_held_lock', () => {
-    const f = fixture();
-    f.lock.release();
-    assert.throws(
-      () => initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
-      { name: 'LockError' },
-    );
-  });
-
-  test('workspace_init_rejects_invalid_registry_without_creating_agent', () => {
-    const f = fixture();
-    writeFileSync(join(f.root, 'workspace-registry.json'), '{bad', 'utf8');
-    assert.throws(
-      () => initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
-      { name: 'IntegrityError' },
-    );
-    assert.equal(existsSync(join(f.root, 'agents', 'agent_a')), false);
-    f.lock.release();
-  });
-
-  test('workspace_init_main_persona_cannot_be_disabled', () => {
-    const bad = Buffer.from(
-      JSON.stringify({
-        format: 'agentmemory-workspace',
-        format_version: 1,
-        agent_id: 'agent_a',
-        display_name: 'agent_a',
-        created_at: '2026-11-11T00:00:00.000Z',
-        template_version: 1,
-        main_persona_id: 'main',
-        personas: [
-          {
-            persona_id: 'main',
-            display_name: 'agent_a',
-            status: 'disabled',
-            created_at: '2026-11-11T00:00:00.000Z',
-          },
-        ],
-      }),
-      'utf8',
-    );
-    assert.throws(() => parseWorkspace(bad, 'agent_a'), { name: 'ValidationError' });
-  });
-
-  test('cli_agent_init_rejects_existing_agent_directory', () => {
-    const root = tempDir();
-    const first = runCli(['agent', 'init', '--root', root, '--agent', 'agent_a']);
-    assert.equal(first.status, 0, first.stderr);
-    const second = runCli(['agent', 'init', '--root', root, '--agent', 'agent_a']);
-    assert.equal(second.status, 0, second.stderr);
-    assert.match(second.stdout, /agent already_initialized/);
-  });
-
-  test('cli_agent_init_rejects_invalid_agent_id', () => {
-    const root = tempDir();
-    const result = runCli(['agent', 'init', '--root', root, '--agent', '../escape']);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /VALIDATION/);
-    assert.equal(existsSync(join(root, 'agents', '..', 'escape')), false);
-  });
-
-  test('cli_agent_init_rejects_duplicate_flags', () => {
-    const root = tempDir();
-    const result = runCli([
-      'agent',
-      'init',
-      '--root',
-      root,
-      '--agent',
-      'agent_a',
-      '--agent',
-      'agent_b',
-    ]);
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /USAGE/);
-  });
-
 });
 
 interface Fixture {
@@ -130,13 +61,53 @@ function registryBytes(root: string): Buffer {
   return readFileSync(join(root, 'workspace-registry.json'));
 }
 
-function runCli(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI, ...args], {
+function runCli(
+  args: string[],
+  tty = true,
+): { status: number | null; stdout: string; stderr: string } {
+  const entry = tty ? TTY_CLI : CLI;
+  const result = spawnSync(process.execPath, [entry, ...args], {
     encoding: 'utf8',
     cwd: process.cwd(),
     env: { ...process.env, AGENT_MEMORY_ROOT: '' },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+
+function makeWorkspace(agentId: string): Buffer {
+  return Buffer.from(
+    JSON.stringify({
+      format: 'agentmemory-workspace',
+      format_version: 1,
+      agent_id: agentId,
+      display_name: agentId,
+      created_at: '2026-11-11T00:00:00.000Z',
+      template_version: 1,
+      main_persona_id: 'main',
+      personas: [
+        {
+          persona_id: 'main',
+          display_name: agentId,
+          status: 'active',
+          created_at: '2026-11-11T00:00:00.000Z',
+        },
+      ],
+    }),
+    'utf8',
+  );
+}
+
+function addUnregisteredWorkspace(root: string, agentId: string): void {
+  const dir = join(root, 'agents', agentId);
+  mkdirSync(join(dir, 'memories'), { recursive: true });
+  writeFileSync(join(dir, 'workspace.json'), makeWorkspace(agentId));
+}
+
+function addLegacyDir(root: string, agentId: string): string {
+  const dir = join(root, 'agents', agentId);
+  mkdirSync(join(dir, 'memories'), { recursive: true });
+  return dir;
 }
 
 describe('agent workspace initialization', () => {
@@ -373,4 +344,227 @@ describe('agent workspace initialization', () => {
     assert.equal(result.status, 2);
     assert.match(result.stderr, /USAGE/);
   });
+
+  test('workspace_init_requires_held_lock', () => {
+    const f = fixture();
+    f.lock.release();
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'LockError' },
+    );
+  });
+
+  test('workspace_init_rejects_invalid_registry_without_creating_agent', () => {
+    const f = fixture();
+    writeFileSync(join(f.root, 'workspace-registry.json'), '{bad', 'utf8');
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'agent_a')), false);
+    f.lock.release();
+  });
+
+  test('workspace_init_main_persona_cannot_be_disabled', () => {
+    const bad = Buffer.from(
+      JSON.stringify({
+        format: 'agentmemory-workspace',
+        format_version: 1,
+        agent_id: 'agent_a',
+        display_name: 'agent_a',
+        created_at: '2026-11-11T00:00:00.000Z',
+        template_version: 1,
+        main_persona_id: 'main',
+        personas: [
+          {
+            persona_id: 'main',
+            display_name: 'agent_a',
+            status: 'disabled',
+            created_at: '2026-11-11T00:00:00.000Z',
+          },
+        ],
+      }),
+      'utf8',
+    );
+    assert.throws(() => parseWorkspace(bad, 'agent_a'), { name: 'ValidationError' });
+  });
+
+  test('cli_agent_init_is_idempotent_for_initialized_agent', () => {
+    const root = tempDir();
+    const first = runCli(['agent', 'init', '--root', root, '--agent', 'agent_a']);
+    assert.equal(first.status, 0, first.stderr);
+    const second = runCli(['agent', 'init', '--root', root, '--agent', 'agent_a']);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /agent already_initialized/);
+  });
+
+  test('cli_agent_init_rejects_invalid_agent_id', () => {
+    const root = tempDir();
+    const result = runCli(['agent', 'init', '--root', root, '--agent', '../escape']);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /VALIDATION/);
+    assert.equal(existsSync(join(root, 'agents', '..', 'escape')), false);
+  });
+
+  test('cli_agent_init_rejects_duplicate_flags', () => {
+    const root = tempDir();
+    const result = runCli([
+      'agent',
+      'init',
+      '--root',
+      root,
+      '--agent',
+      'agent_a',
+      '--agent',
+      'agent_b',
+    ]);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /USAGE/);
+  });
+
+test('agent_commands_reject_non_tty_before_creating_files', () => {
+    const root = tempDir();
+    const result = runCli(['agent', 'init', '--root', root, '--agent', 'agent_a'], false);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /SECURITY/);
+    assert.equal(existsSync(join(root, 'agents')), false);
+    assert.equal(existsSync(join(root, 'workspace-registry.json')), false);
+    assert.equal(existsSync(join(root, '.lock')), false);
+  });
+
+  test('tty_guard_accepts_interactive_streams', () => {
+    assert.doesNotThrow(() =>
+      assertInteractiveTty({ stdin: { isTTY: true }, stdout: { isTTY: true } }),
+    );
+    assert.throws(
+      () => assertInteractiveTty({ stdin: { isTTY: false }, stdout: { isTTY: true } }),
+      { name: 'SecurityError' },
+    );
+  });
+
+  test('registry_consistency_rejects_unregistered_workspace_before_init', () => {
+    const f = fixture();
+    initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock });
+    addUnregisteredWorkspace(f.root, 'agent_b');
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_c', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(f.root, 'agents', 'agent_c')), false);
+    assert.equal(parseWorkspaceRegistry(registryBytes(f.root)).agents.has('agent_c'), false);
+    f.lock.release();
+  });
+
+  test('registry_consistency_rejects_idempotent_init_and_migrate', () => {
+    const f = fixture();
+    initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock });
+    addUnregisteredWorkspace(f.root, 'agent_b');
+    assert.throws(
+      () => initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    f.lock.release();
+  });
+
+  test('migrate_adopts_only_the_explicit_unregistered_agent', () => {
+    const f = fixture();
+    initAgentWorkspace({ root: f.root, agentId: 'agent_a', lock: f.lock });
+    addUnregisteredWorkspace(f.root, 'agent_b');
+    const result = migrateAgentWorkspace({ root: f.root, agentId: 'agent_b', lock: f.lock });
+    assert.equal(result.status, 'adopted');
+    const registry = parseWorkspaceRegistry(registryBytes(f.root));
+    assert.deepEqual([...registry.agents.keys()].sort(), ['agent_a', 'agent_b']);
+    f.lock.release();
+  });
+
+  test('migrate_rejects_symlinked_identity', (t) => {
+    const f = fixture();
+    const dir = addLegacyDir(f.root, 'legacy');
+    const outside = join(tempDir(), 'outside-identity.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      symlinkSync(outside, join(dir, 'identity.md'), 'file');
+    } catch {
+      return t.skip('cannot create file links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(dir, 'workspace.json')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_rejects_symlinked_memories', (t) => {
+    const f = fixture();
+    const dir = addLegacyDir(f.root, 'legacy');
+    rmSync(join(dir, 'memories'), { recursive: true, force: true });
+    const outside = tempDir();
+    try {
+      symlinkSync(outside, join(dir, 'memories'), 'junction');
+    } catch {
+      return t.skip('cannot create directory links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(dir, 'workspace.json')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_rejects_hardlinked_identity', (t) => {
+    const f = fixture();
+    const dir = addLegacyDir(f.root, 'legacy');
+    const outside = join(tempDir(), 'outside-identity.md');
+    writeFileSync(outside, 'outside', 'utf8');
+    try {
+      linkSync(outside, join(dir, 'identity.md'));
+    } catch {
+      return t.skip('cannot create hard links in this environment');
+    }
+    assert.throws(
+      () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(join(dir, 'workspace.json')), false);
+    assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+    f.lock.release();
+  });
+
+  test('migrate_registry_write_failure_leaves_unregistered_workspace', () => {
+    const f = fixture();
+    addLegacyDir(f.root, 'legacy');
+    __setWorkspaceRegistryWriterForTests(() => {
+      throw new Error('injected registry write failure');
+    });
+    try {
+      assert.throws(
+        () => migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock }),
+        /injected registry write failure/,
+      );
+      assert.equal(existsSync(join(f.root, 'agents', 'legacy', 'workspace.json')), true);
+      assert.equal(existsSync(join(f.root, 'workspace-registry.json')), false);
+      assert.throws(
+        () => createRootBackup({ root: f.root, outputPath: join(tempDir(), 'backup.zip'), lock: f.lock }),
+        { name: 'IntegrityError' },
+      );
+    } finally {
+      __setWorkspaceRegistryWriterForTests(null);
+    }
+    const adopted = migrateAgentWorkspace({ root: f.root, agentId: 'legacy', lock: f.lock });
+    assert.equal(adopted.status, 'adopted');
+    assert.equal(
+      parseWorkspaceRegistry(registryBytes(f.root)).agents.has('legacy'),
+      true,
+    );
+    f.lock.release();
+  });
+
 });

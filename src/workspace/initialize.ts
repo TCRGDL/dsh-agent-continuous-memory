@@ -67,6 +67,15 @@ const IDENTITY_SKELETON = [
 const WORKSPACE_FORMAT = 'agentmemory-workspace';
 const REGISTRY_FORMAT = 'agentmemory-workspace-registry';
 
+/** Test-only seam: fail the registry write without touching workspace writes. */
+let registryWriter: typeof writeFileAtomic = writeFileAtomic;
+
+export function __setWorkspaceRegistryWriterForTests(
+  writer: typeof writeFileAtomic | null,
+): void {
+  registryWriter = writer ?? writeFileAtomic;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -172,29 +181,117 @@ function listAgentDirs(rootReal: string): string[] {
 }
 
 /**
- * Refuse to create a registry while some other Agent already has a workspace:
- * that state is `registry_absent_with_workspace` and needs explicit adoption,
- * not a fresh registry that silently omits it.
+ * Root-level Workspace <-> Registry consistency.
+ *
+ * Rules:
+ * - every workspace has a registry entry with the same hash/template version;
+ * - every registry entry has a directory and a workspace;
+ * - a missing workspace without an entry is an uninitialized candidate (legal);
+ * - `allowUnregisteredAgentId` is only used while the operation itself is
+ *   creating/adopting exactly that one entry.
  */
-function assertNoUnregisteredWorkspaces(rootReal: string, exceptAgentId: string | null): void {
-  for (const agentId of listAgentDirs(rootReal)) {
-    if (agentId === exceptAgentId) continue;
+function assertRootConsistent(
+  rootReal: string,
+  options: { allowUnregisteredAgentId?: string } = {},
+): void {
+  const registry = readRegistry(rootReal);
+  const declared = registry?.agents ?? new Map();
+  const dirs = listAgentDirs(rootReal);
+  const dirSet = new Set(dirs);
+
+  for (const [agentId] of declared) {
+    if (!dirSet.has(agentId)) {
+      throw new IntegrityError(
+        `workspace-registry.json references ${agentId} but its agent directory is missing`,
+      );
+    }
+  }
+
+  for (const agentId of dirs) {
     const dir = agentDirOf(rootReal, agentId);
     if (dir === null) continue;
-    if (readWorkspaceFile(dir, agentId) !== null) {
+    const bytes = readWorkspaceFile(dir, agentId);
+    if (bytes === null) {
+      if (declared.has(agentId)) {
+        throw new IntegrityError(
+          `workspace-registry.json references ${agentId} but its workspace.json is missing`,
+        );
+      }
+      continue;
+    }
+
+    let parsed;
+    try {
+      parsed = parseWorkspace(bytes, agentId);
+    } catch (error) {
       throw new IntegrityError(
-        `agent ${agentId} has a workspace but workspace-registry.json is missing; ` +
-          'refusing to create a registry that would silently omit it',
+        `workspace.json for agent ${agentId} is invalid: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    const entry = declared.get(agentId);
+    if (entry === undefined) {
+      if (agentId !== options.allowUnregisteredAgentId) {
+        throw new IntegrityError(
+          `agent ${agentId} has workspace.json but no workspace-registry.json entry`,
+        );
+      }
+      continue;
+    }
+    if (entry.workspaceSha256 !== sha256(bytes)) {
+      throw new IntegrityError(
+        `workspace-registry.json entry for ${agentId} does not match its workspace.json`,
+      );
+    }
+    if (entry.templateVersion !== parsed.templateVersion) {
+      throw new IntegrityError(
+        `workspace-registry.json template_version for ${agentId} does not match its workspace.json`,
       );
     }
   }
 }
 
+function assertSafeLegacyFile(path: string, label: string): void {
+  const stat = lstatOrNull(path);
+  if (stat === null) return;
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new IntegrityError(`${label} is not a plain file; refusing to migrate unsafe legacy data`);
+  }
+  if (stat.nlink > 1n) {
+    throw new IntegrityError(`${label} has ${stat.nlink} hard links; refusing to migrate unsafe legacy data`);
+  }
+}
+
 function writeWorkspaceFiles(
+  rootReal: string,
   agentDir: string,
+  agentId: string,
   record: WorkspaceRecord,
   preserveExisting: boolean,
 ): { workspacePath: string; workspaceBytes: Buffer; workspaceSha256: string } {
+  if (preserveExisting) {
+    assertSafeLegacyFile(join(agentDir, 'identity.md'), `identity.md for ${agentId}`);
+    assertSafeLegacyFile(join(agentDir, 'current.md'), `current.md for ${agentId}`);
+    let memoriesDir: string | null;
+    try {
+      memoriesDir = ensureSafeSubdir(rootReal, ['agents', agentId, 'memories'], false);
+    } catch (error) {
+      throw new IntegrityError(
+        `memories/ for ${agentId} is not a safe directory: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (memoriesDir !== null) {
+      const stat = lstatOrNull(memoriesDir);
+      if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new IntegrityError(
+          `memories/ for ${agentId} is not a real directory; refusing to migrate unsafe legacy data`,
+        );
+      }
+    }
+  }
+
   const workspacePath = join(agentDir, 'workspace.json');
   const bytes = Buffer.from(serializeWorkspace(record), 'utf8');
   writeExclusive(workspacePath, bytes);
@@ -217,31 +314,8 @@ function updateRegistry(
   workspaceSha256: string,
   templateVersion: number,
 ): string {
+  assertRootConsistent(rootReal, { allowUnregisteredAgentId: agentId });
   const registry = readRegistry(rootReal);
-  if (registry === null) {
-    assertNoUnregisteredWorkspaces(rootReal, agentId);
-  } else {
-    for (const [existingId, entry] of registry.agents) {
-      const dir = agentDirOf(rootReal, existingId);
-      if (dir === null) {
-        throw new IntegrityError(
-          `workspace-registry.json references ${existingId} but its agent directory is missing`,
-        );
-      }
-      const bytes = readWorkspaceFile(dir, existingId);
-      if (bytes === null) {
-        throw new IntegrityError(
-          `workspace-registry.json references ${existingId} but its workspace.json is missing`,
-        );
-      }
-      if (sha256(bytes) !== entry.workspaceSha256) {
-        throw new IntegrityError(
-          `workspace-registry.json entry for ${existingId} does not match its workspace.json`,
-        );
-      }
-    }
-  }
-
   const agents = new Map(registry?.agents ?? []);
   if (agents.has(agentId)) {
     throw new IntegrityError(`workspace-registry.json already contains an entry for ${agentId}`);
@@ -253,12 +327,13 @@ function updateRegistry(
   });
   const next: WorkspaceRegistryRecord = { updatedAt: nowIso(), agents };
   const registryPath = join(rootReal, 'workspace-registry.json');
-  writeFileAtomic(rootReal, 'workspace-registry.json', serializeRegistry(next));
+  registryWriter(rootReal, 'workspace-registry.json', serializeRegistry(next));
   const written = parseWorkspaceRegistry(readFileVerified(registryPath, 'workspace-registry.json'));
   const entry = written.agents.get(agentId);
   if (entry === undefined || entry.workspaceSha256 !== workspaceSha256) {
     throw new IntegrityError('workspace-registry.json was written but does not contain the new entry');
   }
+  assertRootConsistent(rootReal);
   return registryPath;
 }
 
@@ -277,6 +352,7 @@ export function initAgentWorkspace(options: WorkspaceInitOptions): WorkspaceInit
   const rootReal = realPath(root);
   const agentId = assertAgentId(options.agentId);
   const registryPath = join(rootReal, 'workspace-registry.json');
+  assertRootConsistent(rootReal);
 
   const existingDir = agentDirOf(rootReal, agentId);
   if (existingDir !== null) {
@@ -313,7 +389,6 @@ export function initAgentWorkspace(options: WorkspaceInitOptions): WorkspaceInit
       `workspace-registry.json already contains ${agentId} but the agent directory is missing`,
     );
   }
-  if (registry === null) assertNoUnregisteredWorkspaces(rootReal, agentId);
 
   const agentsDir = ensureSafeSubdir(rootReal, ['agents'], true);
   if (agentsDir === null) throw new IntegrityError('could not create the agents directory');
@@ -322,7 +397,7 @@ export function initAgentWorkspace(options: WorkspaceInitOptions): WorkspaceInit
   let registryAttempted = false;
   try {
     const record = newWorkspaceRecord(agentId);
-    const written = writeWorkspaceFiles(agentDir, record, false);
+    const written = writeWorkspaceFiles(rootReal, agentDir, agentId, record, false);
     registryAttempted = true;
     updateRegistry(rootReal, agentId, written.workspaceSha256, record.templateVersion);
     return {
@@ -349,6 +424,7 @@ export function migrateAgentWorkspace(options: WorkspaceInitOptions): WorkspaceM
   if (agentDir === null) {
     throw new IntegrityError(`agent directory does not exist for ${agentId}; use agent init first`);
   }
+  assertRootConsistent(rootReal, { allowUnregisteredAgentId: agentId });
 
   const registry = readRegistry(rootReal);
   const entry = registry?.agents.get(agentId);
@@ -398,7 +474,7 @@ export function migrateAgentWorkspace(options: WorkspaceInitOptions): WorkspaceM
   }
 
   const record = newWorkspaceRecord(agentId);
-  const written = writeWorkspaceFiles(agentDir, record, true);
+  const written = writeWorkspaceFiles(rootReal, agentDir, agentId, record, true);
   // If the registry update fails, the new workspace stays unregistered. Backup
   // rejects that state and `agent migrate` can adopt it explicitly; deleting it
   // here could race with a registry write that actually landed.

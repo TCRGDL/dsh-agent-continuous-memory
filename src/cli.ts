@@ -17,6 +17,7 @@ import { createAgentExport } from './backup/export.ts';
 import { verifyArchive } from './backup/verify.ts';
 import { readArchiveBounded } from './backup/read-archive.ts';
 import { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
+import { assertInteractiveTty } from './workspace/tty.ts';
 import type { VerifyReport } from './backup/verify.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
@@ -366,6 +367,7 @@ function main(argv: readonly string[]): number {
     }
 
     case 'agent': {
+      assertInteractiveTty();
       const action = strictAction('agent', args);
       const agentId = requiredUsage(args, 'agent');
       const root = optional(args, 'root');
