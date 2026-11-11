@@ -993,7 +993,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1a-7.2 rev 3: strict agents/ entry scan (331 tests)
+## HISTORICAL — stage 1a-7.2 rev 3: strict agents/ entry scan (331 tests)
 
 recorded_at: 2026-11-12T07:32:19.9133930+08:00
 source_sha256: a6e6d4efafc6ead2008532032e7d38dc69f625413019d861febcf2d62a052909  (tracked files except this log)
@@ -1024,3 +1024,40 @@ skipped:
   ﹣ the policy file is owner-only on POSIX (0.1607ms) # POSIX mode bits are not meaningful on Windows
   ﹣ refuses a file link to a memory file (43.0087ms) # cannot create file links here
   ﹣ migrate_rejects_symlinked_identity (4.8871ms) # cannot create file links in this environment
+
+---
+
+## CURRENT — stage 1a-7.2 rev 4: adopt/no-op path safety (337 tests)
+
+recorded_at: 2026-11-12T07:52:52.9620673+08:00
+source_sha256: a373d7bedfb86647c9a74b42497ed6c893b1f800925e93eb02c3c07c61e18c1b  (tracked files except this log)
+commit:        857a3b32d14d492029e33f7ba45aab63fc83d002
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 337
+  ℹ suites 23
+  ℹ pass 328
+  ℹ fail 0
+  ℹ skipped 9
+  exit=0
+
+skipped:
+  ﹣ backup_rejects_linked_policy_file (16.0467ms) # cannot create file links
+  ﹣ cli_verify_rejects_symlinked_archive (207.4761ms) # cannot create file links in this environment
+  ﹣ memory directories and files are owner-only on POSIX (0.3624ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.2041ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (37.3582ms) # cannot create file links here
+  ﹣ migrate_rejects_symlinked_identity (4.868ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_identity (5.3054ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_current (5.0445ms) # cannot create file links in this environment
+  ﹣ migrate_noop_rejects_unsafe_initialized_workspace (27.0798ms) # cannot create file links in this environment
