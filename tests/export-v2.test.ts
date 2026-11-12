@@ -154,6 +154,58 @@ function rezipWithManifest(f: Fixture, transform: (manifest: Record<string, unkn
   manifestEntry.data = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   return createZip(entries);
 }
+
+function rezipWithManifestText(f: Fixture, manifestText: string): Buffer {
+  const archive = readStoredZip(readFileSync(f.output));
+  const entries = archive.entries.map((entry) => ({ name: entry.name, data: entry.data }));
+  const manifestEntry = entries.find((entry) => entry.name === 'manifest.json')!;
+  manifestEntry.data = Buffer.from(manifestText, 'utf8');
+  return createZip(entries);
+}
+
+function buildLegacyV1Export(): Buffer {
+  const empty = Buffer.alloc(0);
+  const line = JSON.stringify({
+    record_format: 'v1',
+    id: 'mem-20260101-000001-aaaaaa',
+    agent_id: 'agent_a',
+    meta: {
+      schemaVersion: 1,
+      id: 'mem-20260101-000001-aaaaaa',
+      agentId: 'agent_a',
+      kind: 'event',
+      status: 'active',
+    },
+    body: 'v1 body',
+    source_record_sha256: 'a'.repeat(64),
+  });
+  const memories = Buffer.from(line + '\n', 'utf8');
+  const manifest = {
+    format: 'agentmemory-export',
+    format_version: 1,
+    created_at: '2026-01-01T00:00:00.000Z',
+    source_agent_id: 'agent_a',
+    snapshot_mode: 'optimistic_double_scan',
+    memory_count: 1,
+    legacy_count: 0,
+    v1_count: 1,
+    status_counts: { active: 1, superseded: 0, archived: 0 },
+    files: [
+      { path: 'memories.jsonl', bytes: memories.length, sha256: sha256(memories) },
+      { path: 'tombstones.jsonl', bytes: empty.length, sha256: sha256(empty) },
+    ],
+    deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
+    attachments: 'not_supported_in_1a',
+    relationships: 'not_supported_in_1a',
+    policy: 'not_exported',
+  };
+  return createZip([
+    { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8') },
+    { name: 'memories.jsonl', data: memories },
+    { name: 'tombstones.jsonl', data: empty },
+  ]);
+}
+
 function rezipWithJsonl(f: Fixture, transform: (text: string) => string): Buffer {
   const archive = readStoredZip(readFileSync(f.output));
   const entries = archive.entries.map((entry) => ({ name: entry.name, data: entry.data }));
@@ -371,6 +423,164 @@ describe('export v2', () => {
       manifest['memory_count'] = manifest['legacy_count'] as number + (manifest['v1_count'] as number);
     });
     assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+
+  test('export_v2_verifier_rejects_unknown_manifest_field', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000001-aaaaaa.md'),
+      v2Card('mem-20261113-000001-aaaaaa', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const tampered = rezipWithManifest(f, (manifest) => {
+      manifest['unexpected'] = 'x';
+    });
+    assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_verifier_rejects_duplicate_manifest_json_key', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000002-bbbbbb.md'),
+      v2Card('mem-20261113-000002-bbbbbb', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const archive = readStoredZip(readFileSync(f.output));
+    const manifestEntry = archive.entries.find((entry) => entry.name === 'manifest.json')!;
+    const original = manifestEntry.data.toString('utf8');
+    const duplicated = original.replace(
+      '"format": "agentmemory-export",',
+      '"format": "agentmemory-export",\n  "format": "agentmemory-export",',
+    );
+    assert.notEqual(duplicated, original);
+    assert.equal(verifyArchive(rezipWithManifestText(f, duplicated), 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_verifier_rejects_duplicate_json_key', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000003-cccccc.md'),
+      v2Card('mem-20261113-000003-cccccc', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const tampered = rezipWithJsonl(f, (value) =>
+      value.replace('"body":', '"body":"duplicate","body":'),
+    );
+    assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_verifier_rejects_meta_agent_id_mismatch', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000004-dddddd.md'),
+      v2Card('mem-20261113-000004-dddddd', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const tampered = rezipWithJsonl(f, (value) => {
+      const line = JSON.parse(value.trimEnd()) as Record<string, unknown>;
+      (line['meta'] as Record<string, unknown>)['agentId'] = 'agent_b';
+      return JSON.stringify(line) + '\n';
+    });
+    assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_verifier_rejects_invalid_persona_id', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000005-eeeeee.md'),
+      v2Card('mem-20261113-000005-eeeeee', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const tampered = rezipWithJsonl(f, (value) => {
+      const line = JSON.parse(value.trimEnd()) as Record<string, unknown>;
+      (line['meta'] as Record<string, unknown>)['personaId'] = 'Invalid Persona';
+      return JSON.stringify(line) + '\n';
+    });
+    assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_verifier_rejects_status_counts_mismatch', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000006-ffffff.md'),
+      v2Card('mem-20261113-000006-ffffff', 'main'),
+      'utf8',
+    );
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const tampered = rezipWithManifest(f, (manifest) => {
+      manifest['status_counts'] = { active: 0, superseded: 1, archived: 0 };
+    });
+    assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v2_creator_rejects_missing_persona_id', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    const withoutPersona = v2Card('mem-20261113-000007-gggggg', 'main').replace(
+      'persona_id: "main"\n',
+      '',
+    );
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000007-gggggg.md'),
+      withoutPersona,
+      'utf8',
+    );
+    assert.throws(
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      { name: 'IntegrityError' },
+    );
+  });
+
+  test('export_v2_creator_rejects_unknown_schema_version', () => {
+    const f = fixture();
+    installWorkspace(f.root, 'agent_a');
+    const unknown = v2Card('mem-20261113-000008-hhhhhh', 'main').replace(
+      'schema_version: "2"',
+      'schema_version: "3"',
+    );
+    writeFileSync(
+      join(f.root, 'agents', 'agent_a', 'memories', 'mem-20261113-000008-hhhhhh.md'),
+      unknown,
+      'utf8',
+    );
+    assert.throws(
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      { name: 'IntegrityError' },
+    );
+  });
+
+  test('export_v2_zero_records_has_empty_jsonl_and_zero_counts', () => {
+    const f = fixture();
+    const manifest = createAgentExport({
+      root: f.root,
+      agentId: 'agent_a',
+      outputPath: f.output,
+    });
+    assert.equal(manifest.memory_count, 0);
+    assert.equal(manifest.legacy_count, 0);
+    assert.equal(manifest.v1_count, 0);
+    assert.equal(manifest.v2_count, 0);
+    assert.deepEqual(manifest.status_counts, { active: 0, superseded: 0, archived: 0 });
+    const memories = entriesOf(f.output).find((entry) => entry.name === 'memories.jsonl')!;
+    assert.equal(memories.data.length, 0);
+    assert.equal(verifyArchive(readFileSync(f.output), 'agentmemory-export').valid, true);
+  });
+
+  test('export_v1_archive_remains_valid', () => {
+    const archive = buildLegacyV1Export();
+    assert.equal(verifyArchive(archive, 'agentmemory-export').valid, true);
   });
 
 });

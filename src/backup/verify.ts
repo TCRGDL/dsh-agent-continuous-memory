@@ -177,8 +177,12 @@ export function parseArchiveManifest(
     if (raw['relationships'] !== 'not_supported_in_1a') {
       errors.push('manifest.relationships must be "not_supported_in_1a"');
     }
-    if (version === 2) parseExportCountsV2(raw, errors);
-    else parseExportCounts(raw, errors);
+    if (version === 2) {
+      assertExportV2ManifestKeys(raw, errors);
+      parseExportCountsV2(raw, errors);
+    } else {
+      parseExportCounts(raw, errors);
+    }
   }
 
   return errors.length === 0 ? { manifest: raw as unknown as ArchiveManifest, errors } : { errors };
@@ -409,6 +413,32 @@ function parseStatusCounts(value: unknown, label: string, errors: string[]): num
     if (!(status in value)) errors.push(`${label}.${status} is missing`);
   }
   return total;
+}
+
+const EXPORT_V2_MANIFEST_KEYS = new Set([
+  'format',
+  'format_version',
+  'created_at',
+  'source_agent_id',
+  'snapshot_mode',
+  'memory_count',
+  'legacy_count',
+  'v1_count',
+  'v2_count',
+  'status_counts',
+  'files',
+  'deletion_ledger',
+  'attachments',
+  'relationships',
+  'policy',
+]);
+
+function assertExportV2ManifestKeys(raw: Record<string, unknown>, errors: string[]): void {
+  for (const key of Object.keys(raw)) {
+    if (!EXPORT_V2_MANIFEST_KEYS.has(key)) {
+      errors.push(`manifest has an unknown field: ${key}`);
+    }
+  }
 }
 
 function parseExportCountsV2(raw: Record<string, unknown>, errors: string[]): void {

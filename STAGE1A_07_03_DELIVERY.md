@@ -1,6 +1,6 @@
 # Stage 1a-7.3 交付：Export v2 Creator / Verifier
 
-- **版本**：v1.0（2026-11-12）
+- **版本**：v1.1（2026-11-13，复审定向修复）
 - **依据**：`AgentMemory_STAGE1A_07_03_Coding_Taskbook.md`、`AgentMemory_STAGE1A_07_03_Export_V2_Spec_Addendum.md`、冻结的 Stage 1a-7 设计 v1.3
 - **范围**：Export v2 创建器与验证器、只读 v2 卡片解析、JSONL v2 行级校验；保留 Export v1
 - **未做**：Memory Card Schema v2 生产写入、Restore/Import、身份分化、CLI 新功能
@@ -38,12 +38,13 @@
 
 ### 1.4 Export v1
 
-- 现有 Creator/Verifier/测试保持原样；v1 包仍按 v1 规则验证；
+- **旧 v1 归档的验证能力保留**，仍按 v1 规则验证；
+- `createAgentExport()` 现在只生成 Export v2，**不再提供生成新 v1 Export 的 Creator**；
 - 不重写、不升级、不补造 Persona。
 
 ## 二、测试
 
-新增 `tests/export-v2.test.ts`（13 条）：
+新增 `tests/export-v2.test.ts`（23 条）：
 
 `export_v2_writes_v2_records_and_counts`、`export_v2_requires_workspace_for_v2_record`、`export_v2_rejects_unknown_persona`、`export_v2_allows_disabled_persona_on_historical_card`、`export_v2_rejects_unknown_card_frontmatter_field`、`export_v2_verifier_rejects_wrong_record_format`、`export_v2_verifier_rejects_persona_on_v1_record`、`export_v2_verifier_rejects_duplicate_memory_id`、`export_v2_verifier_rejects_unknown_top_level_field`、`export_v2_verifier_rejects_missing_trailing_newline`、`export_v2_verifier_rejects_crlf_and_blank_lines`、`export_v2_verifier_rejects_missing_persona_id`、`export_v2_verifier_rejects_manifest_count_mismatch`。
 
@@ -54,7 +55,7 @@
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 350 / pass 341 / fail 0 / skipped 9
+pnpm test                        tests 360 / pass 351 / fail 0 / skipped 9
 ```
 
 ## 三、已知限制
@@ -73,4 +74,26 @@ src/backup/export.ts            Export v2 Creator
 src/backup/verify.ts            Export v2 Verifier 分支
 tests/export-v2.test.ts         新增 13 条
 scripts/run-tests.ts            注册新测试
+```
+
+## 五、复审定向修复（v1.1）
+
+### P1：Export v2 Manifest 顶层 allowlist
+
+Export v2 分支新增独立顶层字段集合：`format`、`format_version`、`created_at`、`source_agent_id`、`snapshot_mode`、`memory_count`、`legacy_count`、`v1_count`、`v2_count`、`status_counts`、`files`、`deletion_ledger`、`attachments`、`relationships`、`policy`。未知字段在 `format_version === 2` 时验证失败；v1 历史分支行为不变；Backup v2 规则未改。
+
+测试：`export_v2_verifier_rejects_unknown_manifest_field`、`export_v1_archive_remains_valid`。
+
+### 补齐的反向测试
+
+`export_v2_verifier_rejects_duplicate_manifest_json_key`、`export_v2_verifier_rejects_duplicate_json_key`、`export_v2_verifier_rejects_meta_agent_id_mismatch`、`export_v2_verifier_rejects_invalid_persona_id`、`export_v2_verifier_rejects_status_counts_mismatch`、`export_v2_creator_rejects_missing_persona_id`、`export_v2_creator_rejects_unknown_schema_version`、`export_v2_zero_records_has_empty_jsonl_and_zero_counts`。
+
+所有通过修改 JSONL 构造的用例都会同步更新 `manifest.files[]` 的 bytes 与 SHA-256；零记录用例明确检查 `memories.jsonl` 为 0 字节、三类计数与 `memory_count`、三个 `status_counts` 全为 0，并通过 Verifier。
+
+### 修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 360 / pass 351 / fail 0 / skipped 9
 ```
