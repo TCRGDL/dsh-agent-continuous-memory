@@ -28,4 +28,5 @@ import '../tests/backup-v2.test.ts';
 import '../tests/workspace-init.test.ts';
 import '../tests/backup-create.test.ts';
 import '../tests/export-create.test.ts';
+import '../tests/export-v2.test.ts';
 import '../tests/cli-backup-export.test.ts';

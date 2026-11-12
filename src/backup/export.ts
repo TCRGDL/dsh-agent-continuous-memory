@@ -16,7 +16,7 @@
  */
 
 import { readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import {
   assertAgentId,
   assertMemoryId,
@@ -26,16 +26,18 @@ import {
   ensureSafeSubdir,
   fileIdentity,
   lstatOrNull,
+  readFileVerified,
   realPath,
 } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import { lockStatus } from '../core/lock.ts';
 import type { LockStatus } from '../core/lock.ts';
-import { statusOf } from '../core/meta.ts';
-import type { StoredMeta } from '../core/memory-types.ts';
+import type { StoredMeta, V2Meta } from '../core/memory-types.ts';
+import { parseStoredCard } from '../storage/frontmatter.ts';
+import { parseWorkspace, parseWorkspaceRegistry } from './workspace.ts';
+import type { WorkspaceRecord } from './workspace.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
 import { readDeletionJournalFile } from '../storage/deletion.ts';
-import { scanMemories } from '../storage/scan.ts';
 import { createZip } from '../review/zip.ts';
 import { publishArchive } from './publish.ts';
 import { verifyArchive } from './verify.ts';
@@ -47,10 +49,12 @@ export interface CreateExportOptions {
   outputPath: string;
 }
 
+type CardMeta = StoredMeta | V2Meta;
+
 interface SnapshotRecord {
   id: string;
-  format: 'legacy' | 'v1';
-  meta: StoredMeta;
+  format: 'legacy' | 'v1' | 'v2';
+  meta: CardMeta;
   body: string;
   digest: string;
   dev: bigint;
@@ -132,6 +136,62 @@ function listMemoryFiles(memoriesDir: string, agentId: string): string[] {
   return files;
 }
 
+function cardStatus(meta: CardMeta): string {
+  return meta.schemaVersion === 0 ? 'active' : meta.status;
+}
+
+interface WorkspaceCache {
+  value: WorkspaceRecord | null;
+}
+
+function loadWorkspaceForV2(
+  rootReal: string,
+  agentId: string,
+  cache: WorkspaceCache,
+): WorkspaceRecord {
+  if (cache.value !== null) return cache.value;
+  const agentDir = ensureSafeSubdir(rootReal, ['agents', agentId], false);
+  if (agentDir === null) {
+    throw new IntegrityError(`agent ${agentId} has a v2 record but no workspace directory`);
+  }
+  const workspacePath = join(agentDir, 'workspace.json');
+  if (lstatOrNull(workspacePath) === null) {
+    throw new IntegrityError(`agent ${agentId} has a v2 record but no workspace.json`);
+  }
+  const workspace = (() => {
+    try {
+      return parseWorkspace(readFileVerified(workspacePath, `workspace.json for ${agentId}`), agentId);
+    } catch (error) {
+      throw new IntegrityError(
+        `workspace.json for ${agentId} is invalid: ` +
+          `${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  })();
+  const registryPath = join(rootReal, 'workspace-registry.json');
+  if (lstatOrNull(registryPath) === null) {
+    throw new IntegrityError(`agent ${agentId} has a v2 record but no workspace-registry.json`);
+  }
+  const registry = (() => {
+    try {
+      return parseWorkspaceRegistry(readFileVerified(registryPath, 'workspace-registry.json'));
+    } catch (error) {
+      throw new IntegrityError(
+        `workspace-registry.json is invalid: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  })();
+  const entry = registry.agents.get(agentId);
+  if (entry === undefined) {
+    throw new IntegrityError(`agent ${agentId} has a v2 record but is not registered`);
+  }
+  if (entry.workspaceSha256 !== sha256(readFileVerified(workspacePath, 'workspace.json'))) {
+    throw new IntegrityError(`workspace.json for ${agentId} does not match workspace-registry.json`);
+  }
+  cache.value = workspace;
+  return workspace;
+}
+
 function snapshotAgent(rootReal: string, agentId: string): SnapshotRecord[] {
   const agentPath = ensureSafeSubdir(rootReal, ['agents', agentId], false);
   if (agentPath === null) {
@@ -143,34 +203,60 @@ function snapshotAgent(rootReal: string, agentId: string): SnapshotRecord[] {
   if (memoriesDir === null) return []; // legitimate zero-memory agent
 
   const files = listMemoryFiles(memoriesDir, agentId);
-  const scan = scanMemories(memoriesDir, agentId);
-  if (scan.issues.length > 0) {
-    throw new IntegrityError(
-      `agent ${agentId} has ${scan.issues.length} unreadable or untrusted card(s); ` +
-        'refusing to export a store whose contents cannot be proven',
-      scan.issues.map((issue) => `${issue.file}: ${issue.reason} (${issue.severity})`),
-    );
-  }
-  if (scan.records.length !== files.length) {
-    throw new IntegrityError(
-      `agent ${agentId}: ${files.length} card file(s) on disk but only ${scan.records.length} ` +
-        'could be read; refusing to export an incomplete snapshot',
-    );
-  }
+  const workspaceCache: WorkspaceCache = { value: null };
+  const records: SnapshotRecord[] = [];
 
-  return scan.records.map((record) => {
-    const identity = fileIdentity(record.filePath);
-    if (identity === null) throw new IntegrityError(`memory file vanished: ${record.filePath}`);
-    return {
-      id: record.meta.id,
-      format: record.meta.schemaVersion === 1 ? 'v1' : 'legacy',
-      meta: record.meta,
-      body: record.body,
-      digest: record.digest,
+  for (const filePath of files) {
+    const bytes = readFileVerified(filePath, `card ${basename(filePath)}`);
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new IntegrityError(`memory card is not valid UTF-8: ${filePath}`);
+    }
+    const parsed = (() => {
+      try {
+        return parseStoredCard(text, filePath);
+      } catch (error) {
+        throw new IntegrityError(
+          `memory card is not readable for export: ${filePath}: ` +
+            `${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    })();
+    const meta = parsed.meta;
+    const fileId = basename(filePath, '.md');
+    if (meta.id !== fileId) {
+      throw new IntegrityError(`memory card id ${meta.id} does not match its file name ${fileId}`);
+    }
+    if (meta.agentId !== agentId) {
+      throw new IntegrityError(`memory card ${meta.id} belongs to ${meta.agentId}, not ${agentId}`);
+    }
+    let format: SnapshotRecord['format'];
+    if (meta.schemaVersion === 0) format = 'legacy';
+    else if (meta.schemaVersion === 1) format = 'v1';
+    else {
+      format = 'v2';
+      const workspace = loadWorkspaceForV2(rootReal, agentId, workspaceCache);
+      if (!workspace.personas.some((persona) => persona.personaId === meta.personaId)) {
+        throw new IntegrityError(
+          `memory card ${meta.id} references unknown persona ${meta.personaId}`,
+        );
+      }
+    }
+    const identity = fileIdentity(filePath);
+    if (identity === null) throw new IntegrityError(`memory file vanished: ${filePath}`);
+    records.push({
+      id: meta.id,
+      format,
+      meta,
+      body: parsed.body,
+      digest: sha256(bytes),
       dev: identity.dev,
       ino: identity.ino,
-    };
-  });
+    });
+  }
+  return records;
 }
 
 function sameSnapshot(left: readonly SnapshotRecord[], right: readonly SnapshotRecord[]): string | null {
@@ -228,10 +314,12 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
   const statusCounts: Record<string, number> = { active: 0, superseded: 0, archived: 0 };
   let legacy = 0;
   let v1 = 0;
+  let v2 = 0;
   for (const record of first) {
-    const status = statusOf(record.meta);
+    const status = cardStatus(record.meta);
     statusCounts[status] = (statusCounts[status] ?? 0) + 1;
-    if (record.format === 'v1') v1 += 1;
+    if (record.format === 'v2') v2 += 1;
+    else if (record.format === 'v1') v1 += 1;
     else legacy += 1;
   }
 
@@ -241,13 +329,14 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
   ];
   const manifest: ExportManifest = {
     format: 'agentmemory-export',
-    format_version: 1,
+    format_version: 2,
     created_at: new Date().toISOString(),
     source_agent_id: agentId,
     snapshot_mode: 'optimistic_double_scan',
     memory_count: first.length,
     legacy_count: legacy,
     v1_count: v1,
+    v2_count: v2,
     status_counts: statusCounts,
     files: payload.map((entry) => ({
       path: entry.path,

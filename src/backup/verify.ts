@@ -55,13 +55,14 @@ export interface BackupManifest {
 
 export interface ExportManifest {
   format: 'agentmemory-export';
-  format_version: 1;
+  format_version: 1 | 2;
   created_at: string;
   source_agent_id: string;
   snapshot_mode: 'optimistic_double_scan';
   memory_count: number;
   legacy_count: number;
   v1_count: number;
+  v2_count?: number;
   status_counts: Record<string, number>;
   files: ArchiveFileRecord[];
   deletion_ledger: DeletionLedger;
@@ -162,7 +163,9 @@ export function parseArchiveManifest(
     if (version === 2) parseBackupV2(raw, errors);
     else parseBackupAgents(raw['agents'], errors);
   } else {
-    if (version !== 1) errors.push('export manifest.format_version must be 1 in this stage');
+    if (version !== 1 && version !== 2) {
+      errors.push('export manifest.format_version must be 1 or 2');
+    }
     if (raw['snapshot_mode'] !== 'optimistic_double_scan') {
       errors.push('manifest.snapshot_mode must be "optimistic_double_scan"');
     }
@@ -174,7 +177,8 @@ export function parseArchiveManifest(
     if (raw['relationships'] !== 'not_supported_in_1a') {
       errors.push('manifest.relationships must be "not_supported_in_1a"');
     }
-    parseExportCounts(raw, errors);
+    if (version === 2) parseExportCountsV2(raw, errors);
+    else parseExportCounts(raw, errors);
   }
 
   return errors.length === 0 ? { manifest: raw as unknown as ArchiveManifest, errors } : { errors };
@@ -407,13 +411,38 @@ function parseStatusCounts(value: unknown, label: string, errors: string[]): num
   return total;
 }
 
-function parseExportCounts(raw: Record<string, unknown>, errors: string[]): void {  const memory = nonNegativeInt(raw['memory_count'], 'manifest.memory_count', errors);
+function parseExportCountsV2(raw: Record<string, unknown>, errors: string[]): void {
+  const memory = nonNegativeInt(raw['memory_count'], 'manifest.memory_count', errors);
+  const legacy = nonNegativeInt(raw['legacy_count'], 'manifest.legacy_count', errors);
+  const v1 = nonNegativeInt(raw['v1_count'], 'manifest.v1_count', errors);
+  const v2 = nonNegativeInt(raw['v2_count'], 'manifest.v2_count', errors);
+  if (
+    memory !== null &&
+    legacy !== null &&
+    v1 !== null &&
+    v2 !== null &&
+    memory !== legacy + v1 + v2
+  ) {
+    errors.push('manifest.memory_count must equal legacy_count + v1_count + v2_count');
+  }
+  parseExportStatusCounts(raw, memory, errors);
+}
+
+function parseExportCounts(raw: Record<string, unknown>, errors: string[]): void {
+  const memory = nonNegativeInt(raw['memory_count'], 'manifest.memory_count', errors);
   const legacy = nonNegativeInt(raw['legacy_count'], 'manifest.legacy_count', errors);
   const v1 = nonNegativeInt(raw['v1_count'], 'manifest.v1_count', errors);
   if (memory !== null && legacy !== null && v1 !== null && memory !== legacy + v1) {
     errors.push('manifest.memory_count must equal legacy_count + v1_count');
   }
+  parseExportStatusCounts(raw, memory, errors);
+}
 
+function parseExportStatusCounts(
+  raw: Record<string, unknown>,
+  memory: number | null,
+  errors: string[],
+): void {
   if (!isRecord(raw['status_counts'])) {
     errors.push('manifest.status_counts must be an object');
     return;
@@ -631,6 +660,146 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
   }
 }
 
+function checkExportJsonlV2(
+  payload: PayloadCheck,
+  manifest: ExportManifest,
+): void {
+  const file = payload.entries.find((entry) => entry.name === 'memories.jsonl');
+  if (file === undefined) return;
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(file.data);
+  } catch {
+    payload.errors.push('memories.jsonl is not valid UTF-8');
+    return;
+  }
+
+  const errors = payload.errors;
+  if (text.startsWith('\uFEFF')) {
+    errors.push('memories.jsonl must not start with a UTF-8 BOM');
+  }
+  if (text.includes('\r')) {
+    errors.push('memories.jsonl must use LF line endings only');
+  }
+  if (text !== '' && !text.endsWith('\n')) {
+    errors.push('memories.jsonl must end every record with a LF');
+  }
+  const lines = text === '' ? [] : text.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const seen = new Set<string>();
+  const formats: Record<'legacy' | 'v1' | 'v2', number> = { legacy: 0, v1: 0, v2: 0 };
+  const statuses: Record<string, number> = { active: 0, superseded: 0, archived: 0 };
+  const allowedTop = new Set(['record_format', 'id', 'agent_id', 'meta', 'body', 'source_record_sha256']);
+  const personaRe = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+  const hex = /^[0-9a-f]{64}$/;
+
+  lines.forEach((line, index) => {
+    const label = `memories.jsonl line ${index + 1}`;
+    if (line === '') {
+      errors.push(`${label} is empty`);
+      return;
+    }
+    const duplicate = findDuplicateJsonKey(line);
+    if (duplicate !== null) {
+      errors.push(`${label} has a duplicate key: ${duplicate}`);
+      return;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      errors.push(`${label} is not valid JSON`);
+      return;
+    }
+    if (!isRecord(raw)) {
+      errors.push(`${label} must be an object`);
+      return;
+    }
+    for (const key of Object.keys(raw)) {
+      if (!allowedTop.has(key)) errors.push(`${label} has an unknown top-level field: ${key}`);
+    }
+    const format = raw['record_format'];
+    if (format !== 'legacy' && format !== 'v1' && format !== 'v2') {
+      errors.push(`${label}.record_format is invalid`);
+      return;
+    }
+    const id = raw['id'];
+    if (typeof id !== 'string') {
+      errors.push(`${label}.id must be a string`);
+      return;
+    }
+    try {
+      assertMemoryId(id);
+    } catch {
+      errors.push(`${label}.id is not a valid memory id`);
+    }
+    if (seen.has(id)) errors.push(`${label} repeats memory id ${id}`);
+    seen.add(id);
+
+    const agentId = raw['agent_id'];
+    if (typeof agentId !== 'string' || agentId !== manifest.source_agent_id) {
+      errors.push(`${label}.agent_id must equal manifest.source_agent_id`);
+    }
+    const body = raw['body'];
+    if (typeof body !== 'string') errors.push(`${label}.body must be a string`);
+    const digest = raw['source_record_sha256'];
+    if (typeof digest !== 'string' || !hex.test(digest)) {
+      errors.push(`${label}.source_record_sha256 is invalid`);
+    }
+
+    const meta = raw['meta'];
+    if (!isRecord(meta)) {
+      errors.push(`${label}.meta must be an object`);
+      return;
+    }
+    if (meta['id'] !== id) errors.push(`${label}.meta.id must equal the top-level id`);
+    if (meta['agentId'] !== agentId) errors.push(`${label}.meta.agentId must equal the top-level agent_id`);
+    const schemaVersion = meta['schemaVersion'];
+    const expected = format === 'legacy' ? 0 : format === 'v1' ? 1 : 2;
+    if (schemaVersion !== expected) {
+      errors.push(`${label}.meta.schemaVersion must be ${expected} for record_format ${format}`);
+    }
+    if (format === 'v2') {
+      const personaId = meta['personaId'];
+      if (typeof personaId !== 'string' || !personaRe.test(personaId)) {
+        errors.push(`${label}.meta.personaId is required and must be a valid persona id`);
+      }
+    } else if ('personaId' in meta) {
+      errors.push(`${label}.meta.personaId must not appear on a ${format} record`);
+    }
+
+    formats[format] += 1;
+    if (format === 'legacy') {
+      statuses['active'] = (statuses['active'] ?? 0) + 1;
+    } else {
+      const status = meta['status'];
+      if (status !== 'active' && status !== 'superseded' && status !== 'archived') {
+        errors.push(`${label}.meta.status is invalid`);
+      } else {
+        statuses[status] = (statuses[status] ?? 0) + 1;
+      }
+    }
+  });
+
+  if (lines.length !== manifest.memory_count) {
+    errors.push(
+      `manifest.memory_count ${manifest.memory_count} does not match ${lines.length} JSONL line(s)`,
+    );
+  }
+  if (manifest.legacy_count !== formats.legacy || manifest.v1_count !== formats.v1 || manifest.v2_count !== formats.v2) {
+    errors.push('manifest legacy/v1/v2 counts do not match the JSONL record formats');
+  }
+  const statusTotal = statuses['active']! + statuses['superseded']! + statuses['archived']!;
+  if (statusTotal !== manifest.memory_count) {
+    errors.push('JSONL status counts do not match manifest.memory_count');
+  }
+  for (const status of STATUSES) {
+    if ((statuses[status] ?? 0) !== manifest.status_counts[status]) {
+      errors.push(`manifest.status_counts.${status} does not match the JSONL records`);
+    }
+  }
+}
+
 function checkRequiredPayload(
   kind: ArchiveKind,
   payload: PayloadCheck,
@@ -652,6 +821,10 @@ function checkRequiredPayload(
     const tombstones = payload.entries.find((entry) => entry.name === 'tombstones.jsonl');
     if (tombstones && tombstones.data.length !== 0) {
       payload.errors.push('tombstones.jsonl must be empty in 1a; deletion history is unavailable');
+    }
+    const exportManifest = manifest as ExportManifest;
+    if (exportManifest.format_version === 2) {
+      checkExportJsonlV2(payload, exportManifest);
     }
     return;
   }

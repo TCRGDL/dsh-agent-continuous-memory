@@ -107,6 +107,16 @@ export interface V1Meta {
   tags: string[];
 }
 
+/**
+ * Card schema v2: the v1 fields plus the mandatory persona that recorded the
+ * card. It is a read-side type for the export path; production v2 writes are
+ * not enabled in 1a-7.3.
+ */
+export type V2Meta = Omit<V1Meta, 'schemaVersion'> & {
+  schemaVersion: 2;
+  personaId: string;
+};
+
 export type StoredMeta = LegacyMeta | V1Meta;
 
 export interface MemoryRecord {
