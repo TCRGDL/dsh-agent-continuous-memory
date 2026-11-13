@@ -344,14 +344,6 @@ export function parseMemory(text: string, sourcePath: string): ParsedMemory {
   return parseStoredCard(text, sourcePath);
 }
 
-function parseMemoryLegacyEntry(text: string, sourcePath: string): ParsedMemory {
-  const { fields, body } = splitFrontMatter(text, sourcePath);
-  const meta = fields.has('schema_version')
-    ? parseV1(fields, sourcePath)
-    : parseLegacy(fields, sourcePath);
-  return { meta, body };
-}
-
 // ---------------------------------------------------------------------------
 // Serialisation
 // ---------------------------------------------------------------------------
