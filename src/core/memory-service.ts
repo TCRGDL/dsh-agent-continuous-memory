@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import {
   IntegrityError,
+  LockError,
   PartialCommitError,
   PolicyError,
   RecoveryIncompleteError,
@@ -40,9 +41,11 @@ import {
 } from '../storage/deletion.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
+import type { AgentLock } from './lock.ts';
 import type { FileIdentity } from './fs-safe.ts';
 import type { FsOps } from './fsops.ts';
 import { writeCardStatus } from '../storage/card-update.ts';
+import { issueStoreWriteCapability } from '../storage/write-authorization.ts';
 import { normalizeCreateInput } from './create-input.ts';
 import { contentClassOf, statusOf } from './meta.ts';
 import { assertTrustedSession, createTrustedSession } from './trusted-session.ts';
@@ -93,6 +96,8 @@ const MAX_BODY_CHARS = 64 * 1024;
 
 /** Test-only seam for the legacy v1 maintenance path; not a public API. */
 export const LEGACY_MAINTENANCE = Symbol('agentmemory-legacy-maintenance');
+/** Test-only seam so old suites can omit the host lock; not a public API. */
+export const TEST_SKIP_WRITE_LOCK = Symbol('agentmemory-test-skip-write-lock');
 
 export interface MemoryServiceOptions {
   /** Memory root; defaults to `AGENT_MEMORY_ROOT` or `~/AgentMemory`. */
@@ -102,6 +107,10 @@ export interface MemoryServiceOptions {
   fsOps?: FsOps;
   /** Trusted host binding; required for v2 creation and updates. */
   trustedSession?: TrustedSession;
+  /** Root lock acquired by the host/CLI; required for every write. */
+  lock?: AgentLock;
+  /** Test-only: skip the root-lock assertion in isolated unit fixtures. */
+  [TEST_SKIP_WRITE_LOCK]?: true;
   /** Explicit local v1 maintenance; tests only, never set by the model path. */
   [LEGACY_MAINTENANCE]?: true;
 }
@@ -132,9 +141,13 @@ export class MemoryService {
   readonly store: LocalMemoryStore;
   private readonly trustedSession: TrustedSession | null;
   private readonly legacyMaintenance: boolean;
+  private readonly writeLock: AgentLock | null;
+  private readonly skipWriteLock: boolean;
 
   constructor(options: MemoryServiceOptions) {
     this.trustedSession = options.trustedSession ?? null;
+    this.writeLock = options.lock ?? null;
+    this.skipWriteLock = options[TEST_SKIP_WRITE_LOCK] === true;
     if (this.trustedSession !== null) assertTrustedSession(this.trustedSession);
     if (this.trustedSession !== null && this.trustedSession.agentId !== options.agentId) {
       throw new ValidationError('trusted session agent does not match this memory service');
@@ -159,6 +172,16 @@ export class MemoryService {
    * a deletion that failed halfway leaves a journal record, and the next call
    * must see it instead of a memoized "all clear".
    */
+  private assertWriteLock(): void {
+    if (this.skipWriteLock) return;
+    if (this.writeLock === null) {
+      throw new LockError(
+        'memory writes require the root AgentLock; acquire it in the host and pass the same handle to MemoryService',
+      );
+    }
+    this.writeLock.assertHeldFor(this.root);
+  }
+
   private ensureRecovered(): RecoveryReport {
     const report = recoverDeletions(this.store);
 
@@ -173,11 +196,13 @@ export class MemoryService {
   }
 
   init(): RecoveryReport {
+    this.assertWriteLock();
     this.store.init();
     return this.ensureRecovered();
   }
 
   create(input: CreateMemoryInput): MemoryRecord {
+    this.assertWriteLock();
     this.ensureRecovered();
     const title = assertSingleLine(input.title, 'title', MAX_TITLE);
     const body = typeof input.body === 'string' ? input.body.replace(/\r\n/g, '\n').trim() : '';
@@ -262,7 +287,7 @@ export class MemoryService {
 
       let written: { filePath: string; identity: FileIdentity | null };
       try {
-        written = this.store.write(meta, body);
+        written = this.store.write(meta, body, issueStoreWriteCapability());
       } catch (error) {
         // A collision is a retry, not an error: ids are exclusive-created.
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
@@ -321,6 +346,7 @@ export class MemoryService {
   }
 
   private setStatus(memoryId: string, next: 'archived' | 'active'): MemoryRecord {
+    this.assertWriteLock();
     this.ensureRecovered();
     // A store that cannot be verified must not receive an in-place rewrite.
     this.assertStoreHealthy();
@@ -391,6 +417,7 @@ export class MemoryService {
   }
 
   remove(memoryId: string): void {
+    this.assertWriteLock();
     this.ensureRecovered();
     // Deleting first and failing to rebuild afterwards would leave a card gone
     // while the old index still lists it.

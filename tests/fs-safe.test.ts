@@ -25,7 +25,7 @@ import {
   writeFileAtomic,
 } from '../src/core/fs-safe.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 
 const dirs: string[] = [];
 

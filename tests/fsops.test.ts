@@ -6,7 +6,7 @@ import { after, describe, test } from 'node:test';
 import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { readFileVerified, writeExclusive, writeFileAtomic } from '../src/core/fs-safe.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { LocalMemoryStore } from '../src/storage/local-store.ts';
 import { loadIndex } from '../src/indexing/indexer.ts';
 

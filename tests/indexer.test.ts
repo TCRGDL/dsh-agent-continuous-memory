@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { IntegrityError } from '../src/core/errors.ts';
 import { readFileVerified } from '../src/core/fs-safe.ts';
 import { rebuildIndexWith } from '../src/indexing/rebuild-internal.ts';

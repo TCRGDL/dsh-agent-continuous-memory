@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { projectMemory } from '../src/core/memory-view.ts';
 import type { LegacyKind } from '../src/core/memory-types.ts';
 

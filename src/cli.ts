@@ -117,7 +117,11 @@ function optional(args: Args, name: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function serviceFrom(args: Args, legacyMaintenance = false): MemoryService {
+function serviceFrom(
+  args: Args,
+  legacyMaintenance = false,
+  lock: AgentLock | null = null,
+): MemoryService {
   if (legacyMaintenance) {
     if (args['legacy-maintenance'] !== true) {
       throw new UsageError('legacy maintenance requires --legacy-maintenance');
@@ -126,10 +130,15 @@ function serviceFrom(args: Args, legacyMaintenance = false): MemoryService {
     return new MemoryService({
       root: optional(args, 'root'),
       agentId: required(args, 'agent'),
+      ...(lock === null ? {} : { lock }),
       [LEGACY_MAINTENANCE]: true,
     });
   }
-  return new MemoryService({ root: optional(args, 'root'), agentId: required(args, 'agent') });
+  return new MemoryService({
+    root: optional(args, 'root'),
+    agentId: required(args, 'agent'),
+    ...(lock === null ? {} : { lock }),
+  });
 }
 
 function requiredUsage(args: Args, name: string): string {
@@ -204,7 +213,7 @@ function main(argv: readonly string[]): number {
     }
 
     case 'write': {
-      const service = serviceFrom(args);
+      const service = serviceFrom(args, args['legacy-maintenance'] === true, lock);
       const bodyFile = optional(args, 'body-file');
       const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : optional(args, 'body');
       if (!body) throw new ValidationError('provide --body or --body-file');
@@ -284,7 +293,7 @@ function main(argv: readonly string[]): number {
 
     case 'archive':
     case 'unarchive': {
-      const service = serviceFrom(args, args['legacy-maintenance'] === true);
+      const service = serviceFrom(args, args['legacy-maintenance'] === true, lock);
       const id = required(args, 'id');
       const record = command === 'archive' ? service.archive(id) : service.unarchive(id);
       console.log(`${command}d ${id} (status: ${statusOf(record.meta)})`);

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { readArchiveBounded } from '../src/backup/read-archive.ts';

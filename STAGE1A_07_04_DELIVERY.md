@@ -1,6 +1,6 @@
-# Stage 1a-7.4 交付：Memory Card Schema v2 完整读写
+﻿# Stage 1a-7.4 交付：Memory Card Schema v2 完整读写
 
-- **版本**：v1.0（2026-11-13）
+- **版本**：v1.1（2026-11-13，复审定向修复）
 - **依据**：`AgentMemory_STAGE1A_07_04_Coding_Taskbook.md`、冻结设计 v1.3、ADR-002 v1.3
 - **范围**：v2 生产读取/创建/状态更新、可信 Persona 上下文、索引/视图/搜索保留来源、Backup v2 统计、Export v2 集成
 - **未做**：Adapter / Session Binding 持久化、人格切换、Restore/Import、身份分化
@@ -31,20 +31,25 @@
 - `serializeV2()` 写 v1 全部字段 + `persona_id`，非法 Persona 拒绝；
 - `serializeMemory()` 按 `schemaVersion` 分派，v1/Legacy serializer 原样保留。
 
-### 2.2 可信 Persona 上下文
+### 2.2 可信 Persona 上下文与底层写入授权
 
 - `createTrustedSession({ root, agentId, personaId, sessionId })` 读取真实 Workspace/Registry 后签发；
 - 校验：Workspace 合法、Registry 条目存在、workspace SHA-256 一致、Agent 一致、`main` active、目标 Persona 存在且 active；
 - 返回对象带不可伪造的运行时 brand；`MemoryService` 拒绝普通对象冒充；
 - `session_id` 只存内存，不写入卡片/Workspace/Backup/Export；
-- `MemoryService.create()` 无 trusted session 直接 `SecurityError`，不写 v1、不伪造 `main`。
+- `MemoryService.create()` 无 trusted session 直接 `SecurityError`，不写 v1、不伪造 `main`；
+- `LocalMemoryStore.write()` / `remove()` 需要模块内部运行时 capability；公开的 `store` 无法绕过服务层直接写任何 schema 版本的卡；
+- capability 由符号校验，伪造普通对象无效；`src/index.ts` 不导出 capability 签发函数。
 
-### 2.3 写入与状态更新
+### 2.3 写入、状态更新与根锁
 
 - 新卡在可信上下文下写 `schema_version: "2"` + `persona_id`；
 - `archive()` / `unarchive()`：v2 必须携带有效 trusted session；v1 可用 trusted session 或显式本地维护；Legacy 只读；
 - `writeCardStatus()` 保留原 `schema_version` 与 `persona_id`，只改 status；
-- 通用 `CreateMemoryInput` 不接受 `personaId`（测试中传入会被忽略，来源只取 trusted session）。
+- 通用 `CreateMemoryInput` 不接受 `personaId`（测试中传入会被忽略，来源只取 trusted session）；
+- 生产写操作（create / archive / unarchive / remove / init）要求调用方传入有效的根级 `AgentLock`，并调用 `lock.assertHeldFor(root)`；
+- 锁缺失、属于其他 root、已释放或锁文件身份变化时，在写文件前抛 `LockError`；CLI 复用外层已持有的同一锁句柄；
+- 读取操作不要求写锁；测试夹具用隔离的 skip-lock seam，生产 API 不暴露该 seam。
 
 ### 2.4 读取、索引、搜索、视图
 
@@ -74,14 +79,16 @@
 
 `v2_create_writes_schema_v2_and_persona`、`v2_create_requires_trusted_session`、`v2_create_rejects_disabled_persona`、`v2_archive_preserves_persona_and_schema`、`v2_status_update_requires_trusted_session`、`v1_update_with_trusted_session_stays_v1`、`v2_serializer_roundtrips_persona`、`v2_parser_rejects_unknown_field_and_missing_persona`、`backup_counts_v2_cards`、`v2_export_includes_persona_and_count`、`cli_write_without_legacy_maintenance_is_rejected`、`plain_object_session_is_not_trusted`、`backup_verifier_rejects_tampered_v2_count`。
 
-原有 v1/Legacy、Backup v2、Export v2、Workspace/Registry 回归继续通过。
+新增 `tests/write-authorization.test.ts`（9 条）：`public_local_store_cannot_write_v2_without_authorization`、`public_memory_service_store_cannot_bypass_trusted_session`、`unauthorized_store_write_rejects_all_schema_versions`、`memory_service_create_requires_root_lock`、`memory_service_status_update_requires_root_lock`、`memory_service_rejects_lock_for_other_root`、`memory_service_rejects_released_or_replaced_lock`、`memory_service_writes_with_valid_root_lock`、`v1_maintenance_write_also_requires_root_lock`。
+
+原有 v1/Legacy、Backup v2、Export v2、Workspace/Registry 回归继续通过。单进程入口与标准 `node --test` 现在都是 382 项；测试辅助文件移出自动发现目录。
 
 ### 实测（Windows 11 / Node 24.21.0 / pnpm 11.28.5）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 373 / pass 364 / fail 0 / skipped 9
+pnpm test                        tests 382 / pass 373 / fail 0 / skipped 9
 ```
 
 ## 四、已知限制
@@ -110,7 +117,31 @@ src/backup/create.ts            v2_count / memory_count
 src/cli.ts                      --legacy-maintenance + TTY
 src/index.ts                    导出 isV2/personaIdOf/createTrustedSession/V2Meta
 tests/schema-v2.test.ts         新增 13 条
-tests/helpers/test-service.ts   测试用 v1 维护 seam
+support/service-fixture.ts     测试用 v1 维护 / skip-lock seam
+src/storage/write-authorization.ts  Store 写入 capability
 tests/*.test.ts                 既有服务改由 testService 构造
 scripts/run-tests.ts            注册新测试
+```
+
+## 六、复审定向修复（v1.1）
+
+### P0：底层 Store 写入 capability
+
+`LocalMemoryStore.write(meta, body, capability)` 与 `remove(id, capability)` 现在要求运行时 capability；没有 capability、或传入伪造对象，都在触碰文件前抛 `SecurityError`。capability 只由 `src/storage/write-authorization.ts` 内部签发，`MemoryService` 的授权写入路径调用；`src/index.ts` 不导出签发函数。公开的 `MemoryService.store` 仍可用于读取/诊断，但不能直接写卡。
+
+### P1：MemoryService 根锁契约
+
+`MemoryServiceOptions.lock` 接收 CLI/宿主已获取的 `AgentLock`；`create` / `archive` / `unarchive` / `remove` / `init` 在恢复、扫描或写文件之前调用 `assertHeldFor(root)`。锁缺失、属于其他 root、已释放或锁文件被替换时 fail-closed。CLI 将外层同一锁句柄传入服务，不重复获取；读取路径不受影响。
+
+### P1：统一测试入口
+
+测试辅助文件从 `tests/helpers/` / `test-support/` 移到 `support/service-fixture.ts`，避免 `node --test` 把它当作空测试文件；`tty-cli.mjs` 同步移入 `support/`。单进程入口 `scripts/run-tests.ts` 与标准 `node --test` 现在覆盖同一集合，均为 382 项。
+
+### 复审修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 382 / pass 373 / fail 0 / skipped 9
+node --test                      tests 382 / pass 373 / fail 0 / skipped 9
 ```

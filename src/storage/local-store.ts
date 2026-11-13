@@ -29,6 +29,8 @@ import { parseStoredCard, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
 import { sha256 } from '../core/hash.ts';
+import { assertStoreWriteCapability } from './write-authorization.ts';
+import type { StoreWriteCapability } from './write-authorization.ts';
 import type { MemoryRecord, StoredMeta } from '../core/memory-types.ts';
 
 export type { ScanResult, StoreIssue } from './scan.ts';
@@ -120,7 +122,12 @@ export class LocalMemoryStore {
    * Returns the file's identity so a failed follow-up step can roll it back
    * without ever deleting by path alone.
    */
-  write(meta: StoredMeta, body: string): { filePath: string; identity: FileIdentity | null } {
+  write(
+    meta: StoredMeta,
+    body: string,
+    capability: StoreWriteCapability,
+  ): { filePath: string; identity: FileIdentity | null } {
+    assertStoreWriteCapability(capability);
     this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
     const identity = writeExclusive(filePath, serializeMemory(meta, body), this.fsOps);
@@ -168,7 +175,8 @@ export class LocalMemoryStore {
    * Deletion always reads the record first: ownership is verified before
    * anything leaves the disk, and the read path itself rejects links.
    */
-  remove(memoryId: string): void {
+  remove(memoryId: string, capability: StoreWriteCapability): void {
+    assertStoreWriteCapability(capability);
     assertMemoryId(memoryId);
     const record = this.read(memoryId);
     const expected = memoryFilePath(this.root, this.agentId, memoryId);

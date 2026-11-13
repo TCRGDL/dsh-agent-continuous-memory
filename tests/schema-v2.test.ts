@@ -93,7 +93,13 @@ function installWorkspace(
 
 function fixture(researchStatus: 'active' | 'disabled' | null = null) {
   const root = tempDir();
-  const legacy = new MemoryService({ root, agentId: 'agent_a', [LEGACY_MAINTENANCE]: true });
+  const lock = AgentLock.acquire(root);
+  const legacy = new MemoryService({
+    root,
+    agentId: 'agent_a',
+    [LEGACY_MAINTENANCE]: true,
+    lock,
+  });
   legacy.init();
   installWorkspace(root, 'agent_a', researchStatus);
   const session = createTrustedSession({
@@ -102,8 +108,8 @@ function fixture(researchStatus: 'active' | 'disabled' | null = null) {
     personaId: 'main',
     sessionId: 'session-test',
   });
-  const service = new MemoryService({ root, agentId: 'agent_a', trustedSession: session });
-  return { root, service, legacy, session };
+  const service = new MemoryService({ root, agentId: 'agent_a', trustedSession: session, lock });
+  return { root, service, legacy, session, lock };
 }
 
 function create(service: MemoryService, title: string) {
@@ -137,13 +143,14 @@ describe('memory card schema v2', () => {
 
   test('v2_create_requires_trusted_session', () => {
     const root = tempDir();
-    const service = new MemoryService({ root, agentId: 'agent_a' });
-    service.init();
+    const lock = AgentLock.acquire(root);
+    const service = new MemoryService({ root, agentId: 'agent_a', lock });
     assert.throws(
       () => create(service, 'blocked'),
       { name: 'SecurityError' },
     );
     assert.equal(service.store.scan().records.length, 0);
+    lock.release();
   });
 
   test('v2_create_rejects_disabled_persona', () => {
@@ -162,6 +169,7 @@ describe('memory card schema v2', () => {
       root: f.root,
       agentId: 'agent_a',
       trustedSession: f.session,
+      lock: f.lock,
     }).create({
       contentClass: 'distilled',
       kind: 'event',
@@ -189,7 +197,7 @@ describe('memory card schema v2', () => {
   test('v2_status_update_requires_trusted_session', () => {
     const f = fixture();
     const record = create(f.service, 'no session');
-    const noSession = new MemoryService({ root: f.root, agentId: 'agent_a' });
+    const noSession = new MemoryService({ root: f.root, agentId: 'agent_a', lock: f.lock });
     assert.throws(() => noSession.archive(record.meta.id), { name: 'SecurityError' });
     const reread = f.service.read(record.meta.id);
     assert.equal(reread.meta.schemaVersion, 2);
@@ -236,6 +244,7 @@ describe('memory card schema v2', () => {
     const f = fixture();
     create(f.legacy, 'legacy-era v1');
     create(f.service, 'v2 card');
+    f.lock.release();
     const lock = AgentLock.acquire(f.root);
     try {
       const output = join(tempDir(), 'backup.zip');
@@ -253,6 +262,7 @@ describe('memory card schema v2', () => {
   test('v2_export_includes_persona_and_count', () => {
     const f = fixture();
     create(f.service, 'export v2');
+    f.lock.release();
     const output = join(tempDir(), 'export.zip');
     const manifest = createAgentExport({
       root: f.root,
@@ -314,6 +324,7 @@ describe('memory card schema v2', () => {
     const f = fixture();
     create(f.legacy, 'v1 card');
     create(f.service, 'v2 card');
+    f.lock.release();
     const lock = AgentLock.acquire(f.root);
     try {
       const output = join(tempDir(), 'backup.zip');

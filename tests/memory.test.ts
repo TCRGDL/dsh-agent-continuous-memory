@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { contentClassOf, sourceRefsOf } from '../src/core/meta.ts';
 import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
 import { agentIndexPath, memoryFilePath } from '../src/core/paths.ts';

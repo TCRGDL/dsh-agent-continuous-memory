@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { fileIdentity } from '../src/core/fs-safe.ts';
 import { writeCardStatus } from '../src/storage/card-update.ts';
@@ -417,7 +417,7 @@ describe('archive lifecycle', () => {
   test('cli_archive_unarchive_and_filtering', (t) => {
     const card = makeCard(service, 'cli card');
     const cli = join(process.cwd(), 'src', 'cli.ts');
-    const ttyCli = join(process.cwd(), 'tests', 'helpers', 'tty-cli.mjs');
+    const ttyCli = join(process.cwd(), 'support', 'tty-cli.mjs');
     const run = (...args: string[]) =>
       spawnSync(process.execPath, [cli, ...args, '--root', root, '--agent', 'agent_a'], {
         encoding: 'utf8',

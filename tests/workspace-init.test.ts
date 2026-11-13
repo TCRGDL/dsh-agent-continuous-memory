@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
-import { testService } from './helpers/test-service.ts';
+import { testService } from '../support/service-fixture.ts';
 import { sha256 } from '../src/core/hash.ts';
 import {
   __setWorkspaceRegistryWriterForTests,
@@ -30,7 +30,7 @@ import { verifyArchive } from '../src/backup/verify.ts';
 
 const dirs: string[] = [];
 const CLI = join(process.cwd(), 'src', 'cli.ts');
-const TTY_CLI = join(process.cwd(), 'tests', 'helpers', 'tty-cli.mjs');
+const TTY_CLI = join(process.cwd(), 'support', 'tty-cli.mjs');
 
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'acm-init-'));
