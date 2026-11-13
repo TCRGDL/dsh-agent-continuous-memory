@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { __setExportLockProbeForTests, createAgentExport } from '../src/backup/export.ts';
@@ -42,7 +43,7 @@ interface Fixture {
 
 function fixture(agentId = 'agent_a'): Fixture {
   const root = tempDir();
-  const service = new MemoryService({ root, agentId });
+  const service = testService({ root, agentId });
   service.init();
   return { root, service, output: join(tempDir(), 'export.zip') };
 }
@@ -105,7 +106,7 @@ function readdirSnapshot(dir: string): Array<[string, string]> {
 describe('agent export creator', () => {
   test('export_is_scoped_to_one_agent', () => {
     const f = fixture();
-    const other = new MemoryService({ root: f.root, agentId: 'agent_b' });
+    const other = testService({ root: f.root, agentId: 'agent_b' });
     other.init();
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
     other.create({ contentClass: 'distilled', kind: 'event', title: 'b', body: 'b' });

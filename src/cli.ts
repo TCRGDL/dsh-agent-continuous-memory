@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * Small CLI over the library. Dependency-free and boring on purpose: every
  * command maps to one service call, so tests and humans exercise the same code.
@@ -11,6 +11,7 @@ import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { UsageError, ValidationError } from './core/errors.ts';
+import { LEGACY_MAINTENANCE } from './core/memory-service.ts';
 import { AgentLock, breakLock, lockStatus } from './core/lock.ts';
 import { createRootBackup } from './backup/create.ts';
 import { createAgentExport } from './backup/export.ts';
@@ -27,7 +28,7 @@ interface Args {
   [key: string]: string | boolean | undefined;
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force', 'legacy-maintenance']);
 
 /** Commands that bypass the generic lock wrapper and manage locking themselves. */
 const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent']);
@@ -116,7 +117,18 @@ function optional(args: Args, name: string): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function serviceFrom(args: Args): MemoryService {
+function serviceFrom(args: Args, legacyMaintenance = false): MemoryService {
+  if (legacyMaintenance) {
+    if (args['legacy-maintenance'] !== true) {
+      throw new UsageError('legacy maintenance requires --legacy-maintenance');
+    }
+    assertInteractiveTty();
+    return new MemoryService({
+      root: optional(args, 'root'),
+      agentId: required(args, 'agent'),
+      [LEGACY_MAINTENANCE]: true,
+    });
+  }
   return new MemoryService({ root: optional(args, 'root'), agentId: required(args, 'agent') });
 }
 
@@ -272,7 +284,7 @@ function main(argv: readonly string[]): number {
 
     case 'archive':
     case 'unarchive': {
-      const service = serviceFrom(args);
+      const service = serviceFrom(args, args['legacy-maintenance'] === true);
       const id = required(args, 'id');
       const record = command === 'archive' ? service.archive(id) : service.unarchive(id);
       console.log(`${command}d ${id} (status: ${statusOf(record.meta)})`);

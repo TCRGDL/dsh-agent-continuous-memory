@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { kindOf, certaintyOf, originOf, sourceRefsOf } from '../src/core/meta.ts';
 import { rebuildIndex, searchIndex } from '../src/indexing/indexer.ts';
@@ -56,7 +57,7 @@ describe('v1 format', () => {
 
   beforeEach(() => {
     root = tempRoot();
-    service = new MemoryService({ root, agentId: 'agent_a' });
+    service = testService({ root, agentId: 'agent_a' });
     service.init();
   });
 

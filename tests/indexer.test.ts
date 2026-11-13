@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { IntegrityError } from '../src/core/errors.ts';
 import { readFileVerified } from '../src/core/fs-safe.ts';
 import { rebuildIndexWith } from '../src/indexing/rebuild-internal.ts';
@@ -42,7 +43,7 @@ describe('index', () => {
   let service: MemoryService;
 
   beforeEach(() => {
-    service = new MemoryService({ root: tempRoot(), agentId: 'agent_a' });
+    service = testService({ root: tempRoot(), agentId: 'agent_a' });
   });
 
   test('rebuild scans Markdown files and records sha256 per entry', () => {

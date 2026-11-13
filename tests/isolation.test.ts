@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { isInside, setPolicyFlag } from '../src/core/access-policy.ts';
 import { agentDir, agentMemoriesDir, memoryFilePath } from '../src/core/paths.ts';
 import { rebuildIndex } from '../src/indexing/indexer.ts';
@@ -32,8 +33,8 @@ after(() => {
 describe('agent isolation', () => {
   test('agent B cannot read a memory id that belongs to agent A', () => {
     const root = tempRoot();
-    const a = new MemoryService({ root, agentId: 'agent_a' });
-    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const a = testService({ root, agentId: 'agent_a' });
+    const b = testService({ root, agentId: 'agent_b' });
 
     const card = a.create({
         contentClass: 'distilled', kind: 'lesson', title: 'A only', sourceId: 'conv-a', body: 'secret' });
@@ -45,7 +46,7 @@ describe('agent isolation', () => {
 
   test('path traversal in a memory id is rejected before hitting the filesystem', () => {
     const root = tempRoot();
-    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const b = testService({ root, agentId: 'agent_b' });
     const evilIds = [
       '../agent_a/memories/mem-20260101-000000-abcd',
       '..\\agent_a',
@@ -59,8 +60,8 @@ describe('agent isolation', () => {
 
   test('a file copied into B directory that claims to belong to A is rejected as tampering', () => {
     const root = tempRoot();
-    const a = new MemoryService({ root, agentId: 'agent_a' });
-    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const a = testService({ root, agentId: 'agent_a' });
+    const b = testService({ root, agentId: 'agent_b' });
 
     const card = a.create({
         contentClass: 'distilled', kind: 'fact', title: 'A card', sourceId: 'conv-a', body: 'x' });
@@ -86,7 +87,7 @@ describe('agent isolation', () => {
 
   test('a linked agent directory is refused instead of crossing into another agent', (t) => {
     const root = tempRoot();
-    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const b = testService({ root, agentId: 'agent_b' });
     const card = b.create({
         contentClass: 'distilled', kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
 
@@ -101,7 +102,7 @@ describe('agent isolation', () => {
       return t.skip('cannot create directory links here');
     }
 
-    const a = new MemoryService({ root, agentId: 'agent_a' });
+    const a = testService({ root, agentId: 'agent_a' });
     assert.throws(() => a.remove(card.meta.id), { name: 'SecurityError' });
     assert.throws(() => a.list(), { name: 'SecurityError' });
     assert.throws(() => a.create({
@@ -115,10 +116,10 @@ describe('agent isolation', () => {
 
   test('a foreign file hard-linked into the agent directory is refused', (t) => {
     const root = tempRoot();
-    const b = new MemoryService({ root, agentId: 'agent_b' });
+    const b = testService({ root, agentId: 'agent_b' });
     const card = b.create({
         contentClass: 'distilled', kind: 'fact', title: 'B only', sourceId: 'c', body: 'secret' });
-    const a = new MemoryService({ root, agentId: 'agent_a' });
+    const a = testService({ root, agentId: 'agent_a' });
     a.init();
 
     const planted = memoryFilePath(root, 'agent_a', 'mem-20260101-000000-aaaa00');
@@ -134,7 +135,7 @@ describe('agent isolation', () => {
 
   test('cross-agent sharing stays closed until the user enables it', () => {
     const root = tempRoot();
-    const a = new MemoryService({ root, agentId: 'agent_a' });
+    const a = testService({ root, agentId: 'agent_a' });
     assert.throws(() => a.assertCanShare(), { name: 'PolicyError' });
 
     setPolicyFlag(root, 'allowCrossAgentShare', true);
@@ -143,7 +144,7 @@ describe('agent isolation', () => {
 
   test('a file whose name disagrees with its front matter id is reported, not indexed', () => {
     const root = tempRoot();
-    const a = new MemoryService({ root, agentId: 'agent_a' });
+    const a = testService({ root, agentId: 'agent_a' });
     const card = a.create({
         contentClass: 'distilled', kind: 'fact', title: 'real', sourceId: 'c', body: 'x' });
 

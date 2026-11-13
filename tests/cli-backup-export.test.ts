@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { readArchiveBounded } from '../src/backup/read-archive.ts';
@@ -53,7 +54,7 @@ interface Fixture {
 
 function fixture(withCard = true): Fixture {
   const root = tempDir();
-  const service = new MemoryService({ root, agentId: 'agent_a' });
+  const service = testService({ root, agentId: 'agent_a' });
   service.init();
   if (withCard) {
     service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });

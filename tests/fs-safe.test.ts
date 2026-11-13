@@ -25,6 +25,7 @@ import {
   writeFileAtomic,
 } from '../src/core/fs-safe.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 
 const dirs: string[] = [];
 
@@ -200,7 +201,7 @@ describe('permissions', () => {
     }
 
     const root = join(tempDir(), 'memory-root');
-    const service = new MemoryService({ root, agentId: 'agent_a' });
+    const service = testService({ root, agentId: 'agent_a' });
     const card = service.create({
       contentClass: 'distilled',
       kind: 'fact',

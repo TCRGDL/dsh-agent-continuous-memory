@@ -1,9 +1,10 @@
 /**
- * Accessors that normalise legacy and v1 cards.
+ * Accessors that normalise legacy, v1 and v2 cards.
  *
- * Callers must not read `meta.kind` / `meta.sourceId` directly: a v1 card has
- * neither a single `sourceId` nor a legacy kind. Everything read-side goes
- * through these helpers, which keeps the compatibility inference in one place.
+ * Callers must not read `meta.kind` / `meta.sourceId` / `meta.personaId`
+ * directly: a v1 card has neither a single `sourceId` nor a legacy kind, and
+ * only v2 has a persona source. Everything read-side goes through these
+ * helpers, which keeps the compatibility inference in one place.
  */
 
 import type {
@@ -18,16 +19,9 @@ import type {
   StoredMeta,
   V1Kind,
   V1Meta,
+  V2Meta,
 } from './memory-types.ts';
 
-/**
- * Frozen legacy mapping (see STAGE1A_02_DESIGN.md §4).
- *
- * `confirmed` below is a *strategic compatibility interpretation*, not evidence
- * stored in the old card. In particular `relationship` never recorded that the
- * narrator experienced the event or that the claim was verified — the mapping
- * keeps the stronger reading only to avoid drifting from the frozen 1a-1 table.
- */
 export const LEGACY_KIND_MAP: Readonly<
   Record<LegacyKind, { kind: V1Kind; origin: MemoryOrigin; certainty: Certainty }>
 > = {
@@ -38,6 +32,10 @@ export const LEGACY_KIND_MAP: Readonly<
   fact: { kind: 'event', origin: 'learned', certainty: 'inferred' },
 };
 
+export function isV2(meta: StoredMeta): meta is V2Meta {
+  return meta.schemaVersion === 2;
+}
+
 export function isV1(meta: StoredMeta): meta is V1Meta {
   return meta.schemaVersion === 1;
 }
@@ -47,38 +45,44 @@ export function isLegacy(meta: StoredMeta): meta is LegacyMeta {
 }
 
 export function kindOf(meta: StoredMeta): V1Kind {
-  return isV1(meta) ? meta.kind : LEGACY_KIND_MAP[meta.kind].kind;
+  return isLegacy(meta) ? LEGACY_KIND_MAP[meta.kind].kind : meta.kind;
 }
 
 export function originOf(meta: StoredMeta): MemoryOrigin {
-  return isV1(meta) ? meta.origin : LEGACY_KIND_MAP[meta.kind].origin;
+  return isLegacy(meta) ? LEGACY_KIND_MAP[meta.kind].origin : meta.origin;
 }
 
 export function certaintyOf(meta: StoredMeta): Certainty {
-  return isV1(meta) ? meta.certainty : LEGACY_KIND_MAP[meta.kind].certainty;
+  return isLegacy(meta) ? LEGACY_KIND_MAP[meta.kind].certainty : meta.certainty;
 }
 
 export function contentClassOf(meta: StoredMeta): ContentClass {
-  return isV1(meta) ? meta.contentClass : meta.containsRawConversation ? 'raw_conversation' : 'distilled';
+  if (isLegacy(meta)) return meta.containsRawConversation ? 'raw_conversation' : 'distilled';
+  return meta.contentClass;
 }
 
 export function classifiedByOf(meta: StoredMeta): ClassifiedBy {
-  return isV1(meta) ? meta.classifiedBy : 'legacy';
+  return isLegacy(meta) ? 'legacy' : meta.classifiedBy;
 }
 
 export function statusOf(meta: StoredMeta): MemoryStatus {
-  return isV1(meta) ? meta.status : 'active';
+  return isLegacy(meta) ? 'active' : meta.status;
 }
 
 export function sensitivityOf(meta: StoredMeta): Sensitivity {
-  return isV1(meta) ? meta.sensitivity : 'normal';
+  return isLegacy(meta) ? 'normal' : meta.sensitivity;
 }
 
 export function sourceRefsOf(meta: StoredMeta): string[] {
-  if (isV1(meta)) return [...meta.sourceRefs];
-  return meta.sourceId === '' ? [] : [meta.sourceId];
+  if (isLegacy(meta)) return meta.sourceId === '' ? [] : [meta.sourceId];
+  return [...meta.sourceRefs];
 }
 
 export function supersedesOf(meta: StoredMeta): string[] {
-  return isV1(meta) ? [...meta.supersedes] : [];
+  return isLegacy(meta) ? [] : [...meta.supersedes];
+}
+
+/** Persona source of a v2 card; legacy/v1 stay undefined (never inferred). */
+export function personaIdOf(meta: StoredMeta): string | undefined {
+  return isV2(meta) ? meta.personaId : undefined;
 }

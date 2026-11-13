@@ -189,6 +189,7 @@ function collectAgent(
   assertNoPendingDeletions(rootReal, agentId, agentPath);
 
   let workspace: BackupManifest['agents'][number]['workspace'];
+  let workspacePersonas: Set<string> | null = null;
   if (registry === null) {
     // Pre-workspace root: no agent may already have a workspace file. The caller
     // checks this before calling us, so the state is a safe transition marker.
@@ -224,6 +225,7 @@ function collectAgent(
       );
     }
     workspace = workspaceSummary(parsed);
+    workspacePersonas = new Set(parsed.personas.map((persona) => persona.personaId));
     sources.push({
       name: `snapshot/agents/${agentId}/workspace.json`,
       data: workspaceBytes,
@@ -234,6 +236,7 @@ function collectAgent(
 
   let legacy = 0;
   let v1 = 0;
+  let v2 = 0;
   const statusCounts: Record<string, number> = { active: 0, superseded: 0, archived: 0 };
   const memoriesDir = existingDir(rootReal, ['agents', agentId, 'memories'], `memories ${agentId}`);
   if (memoriesDir !== null) {
@@ -260,7 +263,15 @@ function collectAgent(
         sourcePath: record.filePath,
         sha256: sha256(bytes),
       });
-      if (record.meta.schemaVersion === 1) v1 += 1;
+      if (record.meta.schemaVersion === 2) {
+        if (workspacePersonas === null || !workspacePersonas.has(record.meta.personaId)) {
+          throw new IntegrityError(
+            `v2 card ${record.meta.id} references persona ${record.meta.personaId}, ` +
+              `which is not present in the workspace of ${agentId}`,
+          );
+        }
+        v2 += 1;
+      } else if (record.meta.schemaVersion === 1) v1 += 1;
       else legacy += 1;
       const status = statusOf(record.meta);
       statusCounts[status] = (statusCounts[status] ?? 0) + 1;
@@ -282,10 +293,10 @@ function collectAgent(
 
   return {
     agent_id: agentId,
-    memory_count: legacy + v1,
+    memory_count: legacy + v1 + v2,
     legacy_count: legacy,
     v1_count: v1,
-    v2_count: 0,
+    v2_count: v2,
     status_counts: statusCounts,
     workspace,
   };

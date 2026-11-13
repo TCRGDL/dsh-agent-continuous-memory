@@ -117,7 +117,7 @@ export type V2Meta = Omit<V1Meta, 'schemaVersion'> & {
   personaId: string;
 };
 
-export type StoredMeta = LegacyMeta | V1Meta;
+export type StoredMeta = LegacyMeta | V1Meta | V2Meta;
 
 export interface MemoryRecord {
   meta: StoredMeta;
@@ -155,6 +155,8 @@ export interface CreateMemoryInput {
 /** One row of the derived, rebuildable index (normalised across both formats). */
 export interface IndexEntry {
   id: string;
+  /** v2 only: the persona that recorded the card; absent for legacy/v1. */
+  personaId?: string;
   kind: V1Kind;
   title: string;
   /** v1: the stored array; legacy: `[sourceId]` (empty string → `[]`). */

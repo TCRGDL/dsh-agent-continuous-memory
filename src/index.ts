@@ -12,6 +12,8 @@
 
 export { MemoryService, timestampPrefix } from './core/memory-service.ts';
 export type { MemoryServiceOptions } from './core/memory-service.ts';
+export { createTrustedSession } from './core/trusted-session.ts';
+export type { TrustedSession, TrustedSessionInput } from './core/trusted-session.ts';
 
 export {
   assertAgentId,
@@ -54,8 +56,10 @@ export {
   classifiedByOf,
   contentClassOf,
   isV1,
+  isV2,
   kindOf,
   originOf,
+  personaIdOf,
   sensitivityOf,
   sourceRefsOf,
   statusOf,
@@ -100,6 +104,7 @@ export type {
   StoredMeta,
   V1Kind,
   V1Meta,
+  V2Meta,
   LegacyMeta,
 } from './core/memory-types.ts';
 

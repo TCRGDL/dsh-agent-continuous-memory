@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { createRootBackup } from '../src/backup/create.ts';
@@ -51,7 +52,7 @@ interface Fixture {
 function fixture(agentId = 'agent_a'): Fixture {
   const root = tempDir();
   const lock = AgentLock.acquire(root, { command: 'backup create' });
-  const service = new MemoryService({ root, agentId });
+  const service = testService({ root, agentId });
   service.init();
   return { root, lock, service, output: join(tempDir(), 'backup.zip') };
 }
@@ -86,7 +87,7 @@ function writeLegacyCard(fixture: Fixture, id: string, kind = 'experience'): str
 describe('root backup creator', () => {
   test('backup_includes_all_agents_in_root', () => {
     const f = fixture();
-    const other = new MemoryService({ root: f.root, agentId: 'agent_b' });
+    const other = testService({ root: f.root, agentId: 'agent_b' });
     other.init();
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'a card', body: 'a' });
     other.create({ contentClass: 'distilled', kind: 'event', title: 'b card', body: 'b' });
@@ -294,7 +295,7 @@ describe('root backup creator', () => {
 
   test('backup_supports_zero_memory_agent_and_empty_root', () => {
     const f = fixture();
-    const emptyAgent = new MemoryService({ root: f.root, agentId: 'agent_b' });
+    const emptyAgent = testService({ root: f.root, agentId: 'agent_b' });
     emptyAgent.init();
 
     const manifest = createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock });

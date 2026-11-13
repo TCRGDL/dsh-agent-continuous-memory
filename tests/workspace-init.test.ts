@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { sha256 } from '../src/core/hash.ts';
 import {
   __setWorkspaceRegistryWriterForTests,
@@ -200,7 +201,7 @@ describe('agent workspace initialization', () => {
 
   test('workspace_migrate_preserves_legacy_data', () => {
     const f = fixture();
-    const service = new MemoryService({ root: f.root, agentId: 'legacy' });
+    const service = testService({ root: f.root, agentId: 'legacy' });
     service.init();
     const card = service.create({
       contentClass: 'distilled',

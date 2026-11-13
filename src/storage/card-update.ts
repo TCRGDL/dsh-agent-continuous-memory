@@ -29,20 +29,20 @@ import {
   type FileIdentity,
 } from '../core/fs-safe.ts';
 import { serializeMemory } from './frontmatter.ts';
-import type { MemoryRecord, MemoryStatus, V1Meta } from '../core/memory-types.ts';
+import type { MemoryRecord, MemoryStatus, StoredMeta } from '../core/memory-types.ts';
 
 export function writeCardStatus(
   record: MemoryRecord,
   nextStatus: MemoryStatus,
   expected: FileIdentity,
 ): void {
-  if (record.meta.schemaVersion !== 1) {
+  if (record.meta.schemaVersion === 0) {
     throw new ValidationError(
       `card ${record.meta.id} is a legacy card; legacy cards are read-only and cannot change status`,
     );
   }
 
-  const meta: V1Meta = { ...record.meta, status: nextStatus };
+  const meta: StoredMeta = { ...record.meta, status: nextStatus };
   const text = serializeMemory(meta, record.body);
 
   const dir = dirname(record.filePath);

@@ -20,7 +20,7 @@ import { MEMORY_ID_RE } from '../core/access-policy.ts';
 import { readFileVerified } from '../core/fs-safe.ts';
 import { UntrustedFileError, ValidationError } from '../core/errors.ts';
 import { sha256 } from '../core/hash.ts';
-import { parseMemory } from './frontmatter.ts';
+import { parseStoredCard } from './frontmatter.ts';
 import type { MemoryRecord } from '../core/memory-types.ts';
 
 export interface StoreIssue {
@@ -66,7 +66,7 @@ export function scanMemories(
     const filePath = join(memoriesDir, name);
     try {
       const bytes = read(filePath);
-      const { meta, body } = parseMemory(bytes.toString('utf8'), filePath);
+      const { meta, body } = parseStoredCard(bytes.toString('utf8'), filePath);
 
       if (meta.agentId !== agentId) {
         throw new UntrustedFileError(

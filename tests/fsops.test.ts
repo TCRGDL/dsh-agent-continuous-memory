@@ -6,6 +6,7 @@ import { after, describe, test } from 'node:test';
 import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { readFileVerified, writeExclusive, writeFileAtomic } from '../src/core/fs-safe.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { LocalMemoryStore } from '../src/storage/local-store.ts';
 import { loadIndex } from '../src/indexing/indexer.ts';
 
@@ -96,7 +97,7 @@ describe('FsOps seam', () => {
     const ops = createFaultFsOps(nodeFsOps, [
       { op: 'openExclusive', at: 1, error: ioError('injected open failure') },
     ]);
-    const service = new MemoryService({ root, agentId: 'agent_a', fsOps: ops });
+    const service = testService({ root, agentId: 'agent_a', fsOps: ops });
     service.init();
 
     assert.throws(
@@ -126,7 +127,7 @@ describe('FsOps seam', () => {
     const ops = createFaultFsOps(nodeFsOps, [
       { op: 'rename', at: 1, error: ioError('injected index replace failure') },
     ]);
-    const service = new MemoryService({ root, agentId: 'agent_a', fsOps: ops });
+    const service = testService({ root, agentId: 'agent_a', fsOps: ops });
     service.init();
 
     assert.throws(
@@ -152,7 +153,7 @@ describe('FsOps seam', () => {
 
   test('index_read_failure_propagates_from_injected_open_read', () => {
     const root = tempDir();
-    const service = new MemoryService({ root, agentId: 'agent_a' });
+    const service = testService({ root, agentId: 'agent_a' });
     service.init();
     service.create({
       contentClass: 'distilled',

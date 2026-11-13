@@ -341,6 +341,10 @@ export function parseStoredCard(
 }
 
 export function parseMemory(text: string, sourcePath: string): ParsedMemory {
+  return parseStoredCard(text, sourcePath);
+}
+
+function parseMemoryLegacyEntry(text: string, sourcePath: string): ParsedMemory {
   const { fields, body } = splitFrontMatter(text, sourcePath);
   const meta = fields.has('schema_version')
     ? parseV1(fields, sourcePath)
@@ -398,7 +402,9 @@ function v1Text(meta: V1Meta, body: string): string {
 }
 
 export function serializeMemory(meta: StoredMeta, body: string): string {
-  return meta.schemaVersion === 1 ? v1Text(meta, body) : legacyText(meta, body);
+  if (meta.schemaVersion === 2) return v2Text(meta, body);
+  if (meta.schemaVersion === 1) return v1Text(meta, body);
+  return legacyText(meta, body);
 }
 
 export function serializeLegacy(meta: LegacyMeta, body: string): string {
@@ -407,4 +413,40 @@ export function serializeLegacy(meta: LegacyMeta, body: string): string {
 
 export function serializeV1(meta: V1Meta, body: string): string {
   return v1Text(meta, body);
+}
+
+export function serializeV2(meta: V2Meta, body: string): string {
+  if (!PERSONA_ID_RE.test(meta.personaId)) {
+    throw new ValidationError(
+      `cannot serialize v2 card: invalid persona_id ${JSON.stringify(meta.personaId)}`,
+    );
+  }
+  return v2Text(meta, body);
+}
+
+function v2Text(meta: V2Meta, body: string): string {
+  return [
+    '---',
+    'schema_version: "2"',
+    `id: ${JSON.stringify(meta.id)}`,
+    `agent_id: ${JSON.stringify(meta.agentId)}`,
+    `kind: ${JSON.stringify(meta.kind)}`,
+    `origin: ${JSON.stringify(meta.origin)}`,
+    `content_class: ${JSON.stringify(meta.contentClass)}`,
+    `classified_by: ${JSON.stringify(meta.classifiedBy)}`,
+    `certainty: ${JSON.stringify(meta.certainty)}`,
+    `source_refs: ${JSON.stringify(meta.sourceRefs)}`,
+    `status: ${JSON.stringify(meta.status)}`,
+    `supersedes: ${JSON.stringify(meta.supersedes)}`,
+    `sensitivity: ${JSON.stringify(meta.sensitivity)}`,
+    `title: ${JSON.stringify(meta.title)}`,
+    `event_time: ${meta.eventTime === null ? 'null' : JSON.stringify(meta.eventTime)}`,
+    `recorded_at: ${JSON.stringify(meta.recordedAt)}`,
+    `tags: ${JSON.stringify(meta.tags)}`,
+    `persona_id: ${JSON.stringify(meta.personaId)}`,
+    '---',
+    '',
+    body.replace(/\r\n/g, '\n').replace(/\s+$/, ''),
+    '',
+  ].join('\n');
 }

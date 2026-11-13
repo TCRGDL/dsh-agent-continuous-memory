@@ -16,6 +16,7 @@ import {
   PartialCommitError,
   PolicyError,
   RecoveryIncompleteError,
+  SecurityError,
   UntrustedFileError,
   ValidationError,
 } from './errors.ts';
@@ -44,13 +45,17 @@ import type { FsOps } from './fsops.ts';
 import { writeCardStatus } from '../storage/card-update.ts';
 import { normalizeCreateInput } from './create-input.ts';
 import { contentClassOf, statusOf } from './meta.ts';
+import { assertTrustedSession, createTrustedSession } from './trusted-session.ts';
+import type { TrustedSession } from './trusted-session.ts';
 import type { MemoryStatus } from './memory-types.ts';
 import type {
   CreateMemoryInput,
   MemoryIndex,
   MemoryRecord,
   Policy,
+  StoredMeta,
   V1Meta,
+  V2Meta,
 } from './memory-types.ts';
 
 export interface ListOptions {
@@ -86,12 +91,19 @@ const MAX_TAG = 48;
 /** 64 Ki characters ≈ 64–192 KiB of UTF-8; enough for a long narrative card. */
 const MAX_BODY_CHARS = 64 * 1024;
 
+/** Test-only seam for the legacy v1 maintenance path; not a public API. */
+export const LEGACY_MAINTENANCE = Symbol('agentmemory-legacy-maintenance');
+
 export interface MemoryServiceOptions {
   /** Memory root; defaults to `AGENT_MEMORY_ROOT` or `~/AgentMemory`. */
   root?: string;
   agentId: string;
   /** Filesystem seam (stage 1a-4); tests inject faults, production omits it. */
   fsOps?: FsOps;
+  /** Trusted host binding; required for v2 creation and updates. */
+  trustedSession?: TrustedSession;
+  /** Explicit local v1 maintenance; tests only, never set by the model path. */
+  [LEGACY_MAINTENANCE]?: true;
 }
 
 function pad(value: number, width = 2): string {
@@ -118,8 +130,16 @@ export class MemoryService {
   readonly agentId: string;
   readonly root: string;
   readonly store: LocalMemoryStore;
+  private readonly trustedSession: TrustedSession | null;
+  private readonly legacyMaintenance: boolean;
 
   constructor(options: MemoryServiceOptions) {
+    this.trustedSession = options.trustedSession ?? null;
+    if (this.trustedSession !== null) assertTrustedSession(this.trustedSession);
+    if (this.trustedSession !== null && this.trustedSession.agentId !== options.agentId) {
+      throw new ValidationError('trusted session agent does not match this memory service');
+    }
+    this.legacyMaintenance = options[LEGACY_MAINTENANCE] === true;
     this.store = new LocalMemoryStore(options.root, options.agentId, {
       ...(options.fsOps === undefined ? {} : { fsOps: options.fsOps }),
     });
@@ -200,11 +220,26 @@ export class MemoryService {
     // must not receive new data, and a filesystem error here aborts too.
     this.assertStoreHealthy();
 
+    const personaId = (() => {
+      if (this.trustedSession !== null) {
+        return createTrustedSession({
+          root: this.root,
+          agentId: this.agentId,
+          personaId: this.trustedSession.personaId,
+          sessionId: this.trustedSession.sessionId,
+        }).personaId;
+      }
+      if (this.legacyMaintenance) return null;
+      throw new SecurityError(
+        'creating a memory card requires a trusted persona session; ' +
+          'the model path cannot supply or infer one, and v1 fallback is disabled',
+      );
+    })();
+
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const suffix = randomBytes(3).toString('hex').slice(0, 6);
       const id = `mem-${timestampPrefix(now)}-${suffix}`;
-      const meta: V1Meta = {
-        schemaVersion: 1,
+      const common = {
         id,
         agentId: this.agentId,
         kind: normalized.kind,
@@ -221,6 +256,9 @@ export class MemoryService {
         recordedAt: now.toISOString(),
         tags: [...tags, ...normalized.tags.filter((tag) => !tags.includes(tag))],
       };
+      const meta: StoredMeta = personaId === null
+        ? { schemaVersion: 1, ...common }
+        : { schemaVersion: 2, personaId, ...common };
 
       let written: { filePath: string; identity: FileIdentity | null };
       try {
@@ -288,10 +326,28 @@ export class MemoryService {
     this.assertStoreHealthy();
 
     const record = this.store.read(memoryId);
-    if (record.meta.schemaVersion !== 1) {
+    if (record.meta.schemaVersion === 0) {
       throw new ValidationError(
         `card ${memoryId} is a legacy card; legacy cards are read-only and cannot be ` +
           `${next === 'archived' ? 'archived' : 'unarchived'}`,
+      );
+    }
+    if (record.meta.schemaVersion === 2) {
+      if (this.trustedSession === null) {
+        throw new SecurityError(
+          `changing the status of v2 card ${memoryId} requires a trusted persona session`,
+        );
+      }
+      createTrustedSession({
+        root: this.root,
+        agentId: this.agentId,
+        personaId: this.trustedSession.personaId,
+        sessionId: this.trustedSession.sessionId,
+      });
+    } else if (this.trustedSession === null && !this.legacyMaintenance) {
+      throw new SecurityError(
+        `changing the status of v1 card ${memoryId} requires a trusted session or an ` +
+          'explicit local legacy-maintenance authorization',
       );
     }
 

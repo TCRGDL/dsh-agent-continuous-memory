@@ -12,7 +12,7 @@ import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import type { IndexEntry, MemoryIndex, MemoryRecord, MemoryStatus } from '../core/memory-types.ts';
-import { kindOf, sourceRefsOf, statusOf } from '../core/meta.ts';
+import { kindOf, personaIdOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 import type { ScanResult } from '../storage/scan.ts';
 
@@ -60,6 +60,7 @@ export function writeIndex(
 ): MemoryIndex {
   const entries: IndexEntry[] = records.map((record) => ({
     id: record.meta.id,
+    ...(personaIdOf(record.meta) === undefined ? {} : { personaId: personaIdOf(record.meta) }),
     kind: kindOf(record.meta),
     title: record.meta.title,
     sourceRefs: sourceRefsOf(record.meta),
@@ -144,6 +145,7 @@ function matchesScan(
     return (
       entry.sha256 === record.digest &&
       entry.title === record.meta.title &&
+      entry.personaId === personaIdOf(record.meta) &&
       entry.kind === kindOf(record.meta) &&
       sameRefs(entry.sourceRefs, sourceRefsOf(record.meta)) &&
       entry.status === statusOf(record.meta) &&

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { sha256 } from '../src/core/hash.ts';
 import { createAgentExport } from '../src/backup/export.ts';
 import { verifyArchive } from '../src/backup/verify.ts';
@@ -120,7 +121,7 @@ interface Fixture {
 
 function fixture(): Fixture {
   const root = tempDir();
-  const service = new MemoryService({ root, agentId: 'agent_a' });
+  const service = testService({ root, agentId: 'agent_a' });
   service.init();
   return { root, service, output: join(tempDir(), 'export.zip') };
 }

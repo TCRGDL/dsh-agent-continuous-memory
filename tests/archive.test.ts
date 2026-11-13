@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { fileIdentity } from '../src/core/fs-safe.ts';
 import { writeCardStatus } from '../src/storage/card-update.ts';
@@ -86,7 +87,7 @@ describe('archive lifecycle', () => {
 
   beforeEach(() => {
     root = tempRoot();
-    service = new MemoryService({ root, agentId: 'agent_a' });
+    service = testService({ root, agentId: 'agent_a' });
     service.init();
   });
 
@@ -416,20 +417,26 @@ describe('archive lifecycle', () => {
   test('cli_archive_unarchive_and_filtering', (t) => {
     const card = makeCard(service, 'cli card');
     const cli = join(process.cwd(), 'src', 'cli.ts');
+    const ttyCli = join(process.cwd(), 'tests', 'helpers', 'tty-cli.mjs');
     const run = (...args: string[]) =>
       spawnSync(process.execPath, [cli, ...args, '--root', root, '--agent', 'agent_a'], {
         encoding: 'utf8',
         env: { ...process.env, AGENT_MEMORY_ROOT: root },
       });
+    const runTty = (...args: string[]) =>
+      spawnSync(process.execPath, [ttyCli, ...args, '--root', root, '--agent', 'agent_a'], {
+        encoding: 'utf8',
+        env: { ...process.env, AGENT_MEMORY_ROOT: root },
+      });
 
-    const archived = run('archive', '--id', card.meta.id);
+    const archived = runTty('archive', '--id', card.meta.id, '--legacy-maintenance');
     if (archived.error) return t.skip(`cannot spawn node here: ${archived.error.message}`);
     assert.equal(archived.status, 0, String(archived.stderr));
 
     assert.equal(run('list').stdout.includes(card.meta.id), false);
     assert.equal(run('list', '--include-archived').stdout.includes(card.meta.id), true);
 
-    const restored = run('unarchive', '--id', card.meta.id);
+    const restored = runTty('unarchive', '--id', card.meta.id, '--legacy-maintenance');
     assert.equal(restored.status, 0, String(restored.stderr));
     assert.equal(run('list').stdout.includes(card.meta.id), true);
   });

@@ -11,7 +11,7 @@
  * Neither path writes to disk.
  */
 
-import { LEGACY_KIND_MAP, isV1 } from './meta.ts';
+import { LEGACY_KIND_MAP, isV1, isV2 } from './meta.ts';
 import type {
   Certainty,
   ClassifiedBy,
@@ -23,6 +23,7 @@ import type {
   Sensitivity,
   V1Kind,
   V1Meta,
+  V2Meta,
 } from './memory-types.ts';
 
 export type ProjectedKind = V1Kind;
@@ -32,7 +33,9 @@ export interface MemoryView {
   id: string;
   agentId: string;
   /** Contract version this projection targets. */
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
+  /** v2 only: the persona that recorded the card. */
+  personaId?: string;
   kind: ProjectedKind;
   origin: MemoryOrigin;
   contentClass: ContentClass;
@@ -57,6 +60,30 @@ function viewFromV1(meta: V1Meta, body: string): MemoryView {
     id: meta.id,
     agentId: meta.agentId,
     schemaVersion: 1,
+    kind: meta.kind,
+    origin: meta.origin,
+    contentClass: meta.contentClass,
+    classifiedBy: meta.classifiedBy,
+    certainty: meta.certainty,
+    sourceRefs: [...meta.sourceRefs],
+    status: meta.status,
+    supersedes: [...meta.supersedes],
+    sensitivity: meta.sensitivity,
+    title: meta.title,
+    eventTime: meta.eventTime,
+    recordedAt: meta.recordedAt,
+    tags: [...meta.tags],
+    body,
+  };
+}
+
+
+function viewFromV2(meta: V2Meta, body: string): MemoryView {
+  return {
+    id: meta.id,
+    agentId: meta.agentId,
+    schemaVersion: 2,
+    personaId: meta.personaId,
     kind: meta.kind,
     origin: meta.origin,
     contentClass: meta.contentClass,
@@ -102,6 +129,7 @@ export function projectLegacyRecord(record: MemoryRecord & { meta: LegacyMeta })
 }
 
 export function projectMemory(record: MemoryRecord): MemoryView {
+  if (isV2(record.meta)) return viewFromV2(record.meta, record.body);
   if (isV1(record.meta)) return viewFromV1(record.meta, record.body);
   return projectLegacyRecord(record as MemoryRecord & { meta: LegacyMeta });
 }

@@ -12,6 +12,7 @@ import { ARCHIVE_LIMITS, readStoredZip } from './archive.ts';
 import type { ArchiveLimits, ArchiveReadResult } from './archive.ts';
 import { findDuplicateJsonKey, isCanonicalUtc, isRecord } from './json.ts';
 import { parseWorkspace, parseWorkspaceRegistry } from './workspace.ts';
+import { parseStoredCard } from '../storage/frontmatter.ts';
 import type { WorkspaceSummary } from './workspace.ts';
 
 export type ArchiveKind = 'agentmemory-backup' | 'agentmemory-export';
@@ -506,6 +507,7 @@ const AGENT_FILE = /^(identity|current)\.md$/;
 function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): void {
   const declared = new Map(backup.agents.map((agent) => [agent.agent_id, agent]));
   const cards = new Map<string, number>();
+  const cardFormats = new Map<string, { legacy: number; v1: number; v2: number }>();
   const workspaceFiles = new Map<string, Buffer>();
   let registryBytes: Buffer | null = null;
   let policySeen = false;
@@ -582,6 +584,18 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
         payload.errors.push(`backup payload has an invalid memory id ${JSON.stringify(memoryId)}`);
       }
       cards.set(agentId, (cards.get(agentId) ?? 0) + 1);
+      const formats = cardFormats.get(agentId) ?? { legacy: 0, v1: 0, v2: 0 };
+      try {
+        const parsed = parseStoredCard(entry.data.toString('utf8'), name);
+        if (parsed.meta.schemaVersion === 2) formats.v2 += 1;
+        else if (parsed.meta.schemaVersion === 1) formats.v1 += 1;
+        else formats.legacy += 1;
+      } catch (error) {
+        payload.errors.push(
+          `backup card ${name} is not readable: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      cardFormats.set(agentId, formats);
     }
   }
 
@@ -675,6 +689,19 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
         `manifest agent ${agent.agent_id} declares memory_count ${agent.memory_count} ` +
           `but the archive contains ${actual} card(s)`,
       );
+    }
+    const formats = cardFormats.get(agent.agent_id) ?? { legacy: 0, v1: 0, v2: 0 };
+    if (
+      formats.legacy !== agent.legacy_count ||
+      formats.v1 !== agent.v1_count ||
+      formats.v2 !== (agent.v2_count ?? 0)
+    ) {
+      payload.errors.push(
+        `manifest legacy/v1/v2 counts for ${agent.agent_id} do not match the archived cards`,
+      );
+    }
+    if (formats.v2 > 0 && workspace?.present !== true) {
+      payload.errors.push(`agent ${agent.agent_id} has v2 cards but no initialized workspace`);
     }
   }
 

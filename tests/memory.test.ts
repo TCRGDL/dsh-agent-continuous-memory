@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { contentClassOf, sourceRefsOf } from '../src/core/meta.ts';
 import { MEMORY_ID_RE, setPolicyFlag } from '../src/core/access-policy.ts';
 import { agentIndexPath, memoryFilePath } from '../src/core/paths.ts';
@@ -34,7 +35,7 @@ describe('MemoryService', () => {
 
   beforeEach(() => {
     root = tempRoot();
-    service = new MemoryService({ root, agentId: 'agent_a' });
+    service = testService({ root, agentId: 'agent_a' });
   });
 
   test('creates a Markdown card with front matter and reads it back', () => {
@@ -139,9 +140,9 @@ describe('MemoryService', () => {
   });
 
   test('refuses an invalid agent id at construction time', () => {
-    assert.throws(() => new MemoryService({ root, agentId: 'Agent A' }), { name: 'ValidationError' });
-    assert.throws(() => new MemoryService({ root, agentId: '../agent_a' }), { name: 'ValidationError' });
-    assert.throws(() => new MemoryService({ root, agentId: 'a' }), { name: 'ValidationError' });
+    assert.throws(() => testService({ root, agentId: 'Agent A' }), { name: 'ValidationError' });
+    assert.throws(() => testService({ root, agentId: '../agent_a' }), { name: 'ValidationError' });
+    assert.throws(() => testService({ root, agentId: 'a' }), { name: 'ValidationError' });
   });
 
   test('model context is blocked until the user allows cloud egress', () => {
@@ -156,7 +157,7 @@ describe('MemoryService', () => {
 
   test('revoking a permission takes effect on the very next call', () => {
     setPolicyFlag(root, 'allowCloudContext', true);
-    const live = new MemoryService({ root, agentId: 'agent_a' });
+    const live = testService({ root, agentId: 'agent_a' });
     const card = live.create({
         contentClass: 'distilled', kind: 'fact', title: 't', sourceId: 's', body: 'body' });
 
@@ -345,7 +346,7 @@ describe('MemoryService', () => {
     const previous = process.env.AGENT_MEMORY_ROOT;
     delete process.env.AGENT_MEMORY_ROOT;
     try {
-      const defaultService = new MemoryService({ agentId: 'agent_a' });
+      const defaultService = testService({ agentId: 'agent_a' });
       assert.equal(defaultService.root.toLowerCase().includes('agentmemory'), true);
     } finally {
       if (previous !== undefined) process.env.AGENT_MEMORY_ROOT = previous;

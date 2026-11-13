@@ -25,7 +25,7 @@ import {
 import type { FileIdentity } from '../core/fs-safe.ts';
 import { nodeFsOps } from '../core/fsops.ts';
 import type { FsOps } from '../core/fsops.ts';
-import { parseMemory, serializeMemory } from './frontmatter.ts';
+import { parseStoredCard, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
 import { sha256 } from '../core/hash.ts';
@@ -184,7 +184,7 @@ export class LocalMemoryStore {
    */
   parseRecord(filePath: string): MemoryRecord {
     const bytes = readFileVerified(filePath, filePath, this.fsOps);
-    const { meta, body } = parseMemory(bytes.toString('utf8'), filePath);
+    const { meta, body } = parseStoredCard(bytes.toString('utf8'), filePath);
     if (meta.agentId !== this.agentId) {
       throw new UntrustedFileError(
         `memory file belongs to agent ${meta.agentId}, but store is for ${this.agentId}`,

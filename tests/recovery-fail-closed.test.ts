@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { testService } from './helpers/test-service.ts';
 import { fileIdentity } from '../src/core/fs-safe.ts';
 import { rebuildIndex } from '../src/indexing/indexer.ts';
 import { markIndexed, readDeletionJournal, stageDeletion } from '../src/storage/deletion.ts';
@@ -42,7 +43,7 @@ interface Fixture {
 
 function fixture(): Fixture {
   const root = tempDir();
-  const service = new MemoryService({ root, agentId: 'agent_a' });
+  const service = testService({ root, agentId: 'agent_a' });
   const card = service.create({
     contentClass: 'distilled',
     kind: 'fact',
