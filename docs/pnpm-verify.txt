@@ -1101,7 +1101,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1a-7.3 rev 2: manifest allowlist and review tests (360 tests)
+## HISTORICAL — stage 1a-7.3 rev 2: manifest allowlist and review tests (360 tests)
 
 recorded_at: 2026-11-13T07:47:33.0708478+08:00
 source_sha256: 1b05bf02b22a884d68c44f579c2fc1a4d28800c5e3a775961306ed7505d0e391  (tracked files except this log)
@@ -1135,3 +1135,40 @@ skipped:
   ﹣ adopt_rejects_symlinked_identity (5.393ms) # cannot create file links in this environment
   ﹣ adopt_rejects_symlinked_current (5.4911ms) # cannot create file links in this environment
   ﹣ migrate_noop_rejects_unsafe_initialized_workspace (33.0611ms) # cannot create file links in this environment
+
+---
+
+## CURRENT — stage 1a-7.4: schema v2 production reads/writes (373 tests)
+
+recorded_at: 2026-11-13T08:31:38.1876411+08:00
+source_sha256: bec7498c16fba8f15fc75c14edf6a2fd1f541fc3bea0e24ae4f4d7f42668e5a0  (tracked files except this log)
+commit:        b47990c03edc739df48543c9186af7ac98f2900f
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 374
+  ℹ suites 25
+  ℹ pass 365
+  ℹ fail 0
+  ℹ skipped 9
+  exit=0
+
+skipped:
+  ﹣ backup_rejects_linked_policy_file (10.6318ms) # cannot create file links
+  ﹣ cli_verify_rejects_symlinked_archive (217.222ms) # cannot create file links in this environment
+  ﹣ memory directories and files are owner-only on POSIX (0.3361ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.1727ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ refuses a file link to a memory file (51.6128ms) # cannot create file links here
+  ﹣ migrate_rejects_symlinked_identity (4.7775ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_identity (5.7413ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_current (5.146ms) # cannot create file links in this environment
+  ﹣ migrate_noop_rejects_unsafe_initialized_workspace (24.766ms) # cannot create file links in this environment
