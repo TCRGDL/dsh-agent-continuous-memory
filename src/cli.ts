@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Small CLI over the library. Dependency-free and boring on purpose: every
  * command maps to one service call, so tests and humans exercise the same code.
@@ -19,6 +19,7 @@ import { verifyArchive } from './backup/verify.ts';
 import { readArchiveBounded } from './backup/read-archive.ts';
 import { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
 import { assertInteractiveTty } from './workspace/tty.ts';
+import { inspectAgent, inspectRoot, personasOf } from './workspace/inspect.ts';
 import type { VerifyReport } from './backup/verify.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
@@ -31,15 +32,16 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force', 'legacy-maintenance']);
 
 /** Commands that bypass the generic lock wrapper and manage locking themselves. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent', 'persona']);
 
 /** Commands with strict subcommand parsing (1a-6.4 / 1a-7.2). */
-const STRICT_COMMANDS = new Set(['backup', 'export', 'agent']);
+const STRICT_COMMANDS = new Set(['backup', 'export', 'agent', 'persona']);
 
 const STRICT_ACTIONS: Record<string, readonly string[]> = {
   backup: ['create', 'verify'],
   export: ['create', 'verify'],
-  agent: ['init', 'migrate'],
+  agent: ['list', 'status', 'init', 'migrate'],
+  persona: ['list', 'create', 'disable'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -52,8 +54,15 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     verify: ['action', 'file'],
   },
   agent: {
+    list: ['action', 'root', 'json'],
+    status: ['action', 'root', 'agent', 'json'],
     init: ['action', 'root', 'agent'],
     migrate: ['action', 'root', 'agent'],
+  },
+  persona: {
+    list: ['action', 'root', 'agent', 'json'],
+    create: ['action', 'root', 'agent', 'json'],
+    disable: ['action', 'root', 'agent', 'json'],
   },
 };
 
@@ -139,6 +148,23 @@ function serviceFrom(
     agentId: required(args, 'agent'),
     ...(lock === null ? {} : { lock }),
   });
+}
+
+function agentJson(agent: ReturnType<typeof inspectRoot>['agents'][number]) {
+  return {
+    agentId: agent.agentId,
+    state: agent.state,
+    directoryPresent: agent.directoryPresent,
+    workspacePresent: agent.workspacePresent,
+    ...(agent.workspace === null
+      ? {}
+      : {
+          displayName: agent.workspace.displayName,
+          templateVersion: agent.workspace.templateVersion,
+          personaCount: agent.workspace.personas.length,
+        }),
+    diagnostics: [...agent.diagnostics],
+  };
 }
 
 function requiredUsage(args: Args, name: string): string {
@@ -388,10 +414,78 @@ function main(argv: readonly string[]): number {
     }
 
     case 'agent': {
-      assertInteractiveTty();
       const action = strictAction('agent', args);
-      const agentId = requiredUsage(args, 'agent');
       const root = optional(args, 'root');
+      if (action === 'list') {
+        const report = inspectRoot(root);
+        if (args['json']) {
+          console.log(
+            JSON.stringify(
+              {
+                rootExists: report.rootExists,
+                rootState: report.rootState,
+                registryPresent: report.registryPresent,
+                agents: report.agents.map(agentJson),
+              },
+              null,
+              2,
+            ),
+          );
+          return 0;
+        }
+        console.log(`root: ${report.rootState}`);
+        if (report.agents.length === 0) {
+          console.log('(no Agent entries observed)');
+          return 0;
+        }
+        for (const agent of report.agents) {
+          console.log(`${agent.agentId}\t${agent.state}${agent.diagnostics.length ? '  !' : ''}`);
+          for (const diagnostic of agent.diagnostics) console.log(`  ! ${diagnostic}`);
+        }
+        return 0;
+      }
+
+      if (action === 'status') {
+        const agentId = requiredUsage(args, 'agent');
+        const report = inspectAgent(root, agentId);
+        const agent = report.agent;
+        if (args['json']) {
+          console.log(
+            JSON.stringify(
+              {
+                rootExists: report.rootExists,
+                rootState: report.rootState,
+                registryPresent: report.registryPresent,
+                agent: agentJson(agent),
+              },
+              null,
+              2,
+            ),
+          );
+          return 0;
+        }
+        console.log(`agent: ${agent.agentId}`);
+        console.log(`root: ${report.rootState}`);
+        console.log(`directory: ${agent.directoryPresent ? 'present' : 'absent'}`);
+        console.log(`workspace: ${agent.workspacePresent ? agent.state : 'absent'}`);
+        console.log(`state: ${agent.state}`);
+        console.log(`registry: ${report.registryPresent ? 'present' : 'absent'}`);
+        if (agent.workspace) {
+          console.log(`display name: ${agent.workspace.displayName}`);
+          console.log(`template version: ${agent.workspace.templateVersion}`);
+          console.log(`personas: ${agent.workspace.personas.length}`);
+        }
+        for (const diagnostic of agent.diagnostics) console.log(`diagnostic: ${diagnostic}`);
+        if (agent.state === 'uninitialized') {
+          console.log(
+            'note: no registration was observed now; this does not prove the Agent was never initialized',
+          );
+        }
+        return 0;
+      }
+
+      assertInteractiveTty();
+      const agentId = requiredUsage(args, 'agent');
       const lock = AgentLock.acquire(root, { command: `agent ${action}` });
       let code = 0;
       try {
@@ -413,6 +507,48 @@ function main(argv: readonly string[]): number {
         }
       }
       return code;
+    }
+
+    case 'persona': {
+      const action = strictAction('persona', args);
+      if (action !== 'list') {
+        throw new UsageError(`persona ${action} is not implemented in 1a-7`);
+      }
+      const agentId = requiredUsage(args, 'agent');
+      const report = inspectAgent(optional(args, 'root'), agentId);
+      const personas = personasOf(report.agent);
+      if (args['json']) {
+        console.log(
+          JSON.stringify(
+            {
+              agentId,
+              displayName: report.agent.workspace?.displayName ?? null,
+              mainPersonaId: 'main',
+              personas: personas.map((persona) => ({
+                personaId: persona.personaId,
+                displayName: persona.displayName,
+                status: persona.status,
+                createdAt: persona.createdAt,
+                ...(persona.configRef === undefined ? {} : { configRef: persona.configRef }),
+                main: persona.personaId === 'main',
+              })),
+            },
+            null,
+            2,
+          ),
+        );
+        return 0;
+      }
+      console.log(`agent: ${agentId}${report.agent.workspace ? ` (${report.agent.workspace.displayName})` : ''}`);
+      console.log(`template version: ${report.agent.workspace?.templateVersion ?? '?'}`);
+      for (const persona of personas) {
+        const marker = persona.personaId === 'main' ? '  [main]' : '';
+        console.log(
+          `${persona.personaId}\t${persona.displayName}\t${persona.status}\t${persona.createdAt}${marker}`,
+        );
+        if (persona.configRef !== undefined) console.log(`  config_ref: ${persona.configRef}`);
+      }
+      return 0;
     }
 
     case 'backup': {
