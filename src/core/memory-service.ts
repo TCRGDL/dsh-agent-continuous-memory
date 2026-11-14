@@ -96,8 +96,6 @@ const MAX_BODY_CHARS = 64 * 1024;
 
 /** Test-only seam for the legacy v1 maintenance path; not a public API. */
 export const LEGACY_MAINTENANCE = Symbol('agentmemory-legacy-maintenance');
-/** Test-only seam so old suites can omit the host lock; not a public API. */
-export const TEST_SKIP_WRITE_LOCK = Symbol('agentmemory-test-skip-write-lock');
 
 export interface MemoryServiceOptions {
   /** Memory root; defaults to `AGENT_MEMORY_ROOT` or `~/AgentMemory`. */
@@ -109,8 +107,6 @@ export interface MemoryServiceOptions {
   trustedSession?: TrustedSession;
   /** Root lock acquired by the host/CLI; required for every write. */
   lock?: AgentLock;
-  /** Test-only: skip the root-lock assertion in isolated unit fixtures. */
-  [TEST_SKIP_WRITE_LOCK]?: true;
   /** Explicit local v1 maintenance; tests only, never set by the model path. */
   [LEGACY_MAINTENANCE]?: true;
 }
@@ -142,12 +138,10 @@ export class MemoryService {
   private readonly trustedSession: TrustedSession | null;
   private readonly legacyMaintenance: boolean;
   private readonly writeLock: AgentLock | null;
-  private readonly skipWriteLock: boolean;
 
   constructor(options: MemoryServiceOptions) {
     this.trustedSession = options.trustedSession ?? null;
     this.writeLock = options.lock ?? null;
-    this.skipWriteLock = options[TEST_SKIP_WRITE_LOCK] === true;
     if (this.trustedSession !== null) assertTrustedSession(this.trustedSession);
     if (this.trustedSession !== null && this.trustedSession.agentId !== options.agentId) {
       throw new ValidationError('trusted session agent does not match this memory service');
@@ -173,7 +167,6 @@ export class MemoryService {
    * must see it instead of a memoized "all clear".
    */
   private assertWriteLock(): void {
-    if (this.skipWriteLock) return;
     if (this.writeLock === null) {
       throw new LockError(
         'memory writes require the root AgentLock; acquire it in the host and pass the same handle to MemoryService',
@@ -182,7 +175,27 @@ export class MemoryService {
     this.writeLock.assertHeldFor(this.root);
   }
 
+  private canWriteUnderLock(): boolean {
+    if (this.writeLock === null) return false;
+    try {
+      this.writeLock.assertHeldFor(this.root);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private ensureRecovered(): RecoveryReport {
+    const pending = readDeletionJournal(this.store);
+    if (pending.length === 0) {
+      return { restored: [], purged: [], cleared: [], needsAttention: [] };
+    }
+    if (!this.canWriteUnderLock()) {
+      throw new RecoveryIncompleteError(
+        'pending deletion transaction(s) require root-lock recovery; acquire the AgentLock and call recoverDeletions()',
+        pending.map((record) => `${record.memoryId}: ${record.phase}`),
+      );
+    }
     const report = recoverDeletions(this.store);
 
     if (report.needsAttention.length > 0) {
@@ -287,7 +300,7 @@ export class MemoryService {
 
       let written: { filePath: string; identity: FileIdentity | null };
       try {
-        written = this.store.write(meta, body, issueStoreWriteCapability());
+        written = this.store.write(meta, body, issueStoreWriteCapability(this.store, this.root, this.agentId));
       } catch (error) {
         // A collision is a retry, not an error: ids are exclusive-created.
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
@@ -462,6 +475,7 @@ export class MemoryService {
 
   /** Finish or roll back deletions interrupted by a crash. Call at startup. */
   recoverDeletions(): RecoveryReport {
+    this.assertWriteLock();
     return recoverDeletions(this.store);
   }
 
@@ -481,13 +495,14 @@ export class MemoryService {
   }
 
   reindex(): MemoryIndex {
+    this.assertWriteLock();
     this.ensureRecovered();
     return rebuildIndex(this.store);
   }
 
   search(query: string, options: SearchOptions = {}): SearchHit[] {
     this.ensureRecovered();
-    return searchStore(this.store, query, options);
+    return searchStore(this.store, query, options, this.canWriteUnderLock());
   }
 
   /**

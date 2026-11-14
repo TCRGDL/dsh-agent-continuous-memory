@@ -221,6 +221,10 @@ export class AgentLock {
   release(): boolean {
     if (this.released) return false;
     this.released = true;
+    // The inode may have been reused by a replacement lock. Only remove when
+    // the file still carries this handle's nonce; otherwise the new lock stays.
+    const current = inspect(this.root, this.ops);
+    if (!current.status.held || current.status.info?.nonce !== this.info.nonce) return false;
     return removeIfSameFile(this.path, this.identity, this.ops);
   }
 
@@ -246,15 +250,44 @@ export class AgentLock {
     if (this.released) {
       throw new LockError('the provided lock has already been released');
     }
-    const current = fileIdentity(this.path, this.ops);
+    const before = fileIdentity(this.path, this.ops);
     if (
-      current === null ||
+      before === null ||
       this.identity === null ||
-      current.dev !== this.identity.dev ||
-      current.ino !== this.identity.ino
+      before.dev !== this.identity.dev ||
+      before.ino !== this.identity.ino
     ) {
       throw new LockError(
         'the lock file changed since it was acquired; the caller no longer holds this root',
+        [`lock file: ${this.path}`],
+      );
+    }
+    // Linux may reuse the inode immediately after a delete. dev/ino alone is
+    // therefore not proof of ownership: the recorded nonce must still match.
+    let text: string;
+    try {
+      text = readFileVerified(this.path, 'lock file', this.ops).toString('utf8');
+    } catch (error) {
+      throw new LockError(
+        `the lock file cannot be re-read: ${error instanceof Error ? error.message : String(error)}`,
+        [`lock file: ${this.path}`],
+      );
+    }
+    const info = parseInfo(text);
+    if (info === null || info.nonce !== this.info.nonce) {
+      throw new LockError(
+        'the lock file was replaced by a different holder (nonce mismatch); the caller no longer holds this root',
+        [`lock file: ${this.path}`],
+      );
+    }
+    const after = fileIdentity(this.path, this.ops);
+    if (
+      after === null ||
+      after.dev !== before.dev ||
+      after.ino !== before.ino
+    ) {
+      throw new LockError(
+        'the lock file changed while it was being verified; the caller no longer holds this root',
         [`lock file: ${this.path}`],
       );
     }

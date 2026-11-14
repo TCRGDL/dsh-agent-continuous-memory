@@ -1,4 +1,4 @@
-/**
+﻿/**
  * File-level storage for one agent.
  *
  * This layer knows nothing about kinds, validation or semantics — but it does
@@ -127,7 +127,7 @@ export class LocalMemoryStore {
     body: string,
     capability: StoreWriteCapability,
   ): { filePath: string; identity: FileIdentity | null } {
-    assertStoreWriteCapability(capability);
+    assertStoreWriteCapability(this, this.root, this.agentId, capability);
     this.layout(true);
     const filePath = memoryFilePath(this.root, this.agentId, meta.id);
     const identity = writeExclusive(filePath, serializeMemory(meta, body), this.fsOps);
@@ -176,7 +176,7 @@ export class LocalMemoryStore {
    * anything leaves the disk, and the read path itself rejects links.
    */
   remove(memoryId: string, capability: StoreWriteCapability): void {
-    assertStoreWriteCapability(capability);
+    assertStoreWriteCapability(this, this.root, this.agentId, capability);
     assertMemoryId(memoryId);
     const record = this.read(memoryId);
     const expected = memoryFilePath(this.root, this.agentId, memoryId);

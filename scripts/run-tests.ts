@@ -31,4 +31,5 @@ import '../tests/export-create.test.ts';
 import '../tests/export-v2.test.ts';
 import '../tests/schema-v2.test.ts';
 import '../tests/write-authorization.test.ts';
+import '../tests/recovery-lock.test.ts';
 import '../tests/cli-backup-export.test.ts';

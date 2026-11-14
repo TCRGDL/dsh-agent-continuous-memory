@@ -79,16 +79,16 @@
 
 `v2_create_writes_schema_v2_and_persona`、`v2_create_requires_trusted_session`、`v2_create_rejects_disabled_persona`、`v2_archive_preserves_persona_and_schema`、`v2_status_update_requires_trusted_session`、`v1_update_with_trusted_session_stays_v1`、`v2_serializer_roundtrips_persona`、`v2_parser_rejects_unknown_field_and_missing_persona`、`backup_counts_v2_cards`、`v2_export_includes_persona_and_count`、`cli_write_without_legacy_maintenance_is_rejected`、`plain_object_session_is_not_trusted`、`backup_verifier_rejects_tampered_v2_count`。
 
-新增 `tests/write-authorization.test.ts`（9 条）：`public_local_store_cannot_write_v2_without_authorization`、`public_memory_service_store_cannot_bypass_trusted_session`、`unauthorized_store_write_rejects_all_schema_versions`、`memory_service_create_requires_root_lock`、`memory_service_status_update_requires_root_lock`、`memory_service_rejects_lock_for_other_root`、`memory_service_rejects_released_or_replaced_lock`、`memory_service_writes_with_valid_root_lock`、`v1_maintenance_write_also_requires_root_lock`。
+新增 `tests/write-authorization.test.ts`（17 条）：`public_local_store_cannot_write_v2_without_authorization`、`public_memory_service_store_cannot_bypass_trusted_session`、`unauthorized_store_write_rejects_all_schema_versions`、`memory_service_create_requires_root_lock`、`memory_service_status_update_requires_root_lock`、`memory_service_rejects_lock_for_other_root`、`memory_service_rejects_released_or_replaced_lock`、`memory_service_writes_with_valid_root_lock`、`v1_maintenance_write_also_requires_root_lock`、`assert_held_rejects_same_inode_different_nonce`、`release_preserves_same_inode_replacement_lock`、`memory_service_rejects_replaced_lock_even_if_inode_reused`、`public_api_cannot_retrieve_store_write_capability`、`deep_internal_writer_is_not_a_supported_package_entry`、`production_api_does_not_expose_test_skip_write_lock`、`legacy_maintenance_cannot_bypass_tty_and_root_lock`、`authorized_memory_service_still_writes_v2`。
 
-原有 v1/Legacy、Backup v2、Export v2、Workspace/Registry 回归继续通过。单进程入口与标准 `node --test` 现在都是 382 项；测试辅助文件移出自动发现目录。
+原有 v1/Legacy、Backup v2、Export v2、Workspace/Registry 回归继续通过。单进程入口与标准 `node --test` 现在都是 397 项；测试辅助文件移出自动发现目录。
 
 ### 实测（Windows 11 / Node 24.21.0 / pnpm 11.28.5）
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 382 / pass 373 / fail 0 / skipped 9
+pnpm test                        tests 397 / pass 388 / fail 0 / skipped 9
 ```
 
 ## 四、已知限制
@@ -135,13 +135,47 @@ scripts/run-tests.ts            注册新测试
 
 ### P1：统一测试入口
 
-测试辅助文件从 `tests/helpers/` / `test-support/` 移到 `support/service-fixture.ts`，避免 `node --test` 把它当作空测试文件；`tty-cli.mjs` 同步移入 `support/`。单进程入口 `scripts/run-tests.ts` 与标准 `node --test` 现在覆盖同一集合，均为 382 项。
+测试辅助文件从 `tests/helpers/` / `test-support/` 移到 `support/service-fixture.ts`，避免 `node --test` 把它当作空测试文件；`tty-cli.mjs` 同步移入 `support/`。单进程入口 `scripts/run-tests.ts` 与标准 `node --test` 现在覆盖同一集合，均为 397 项。
 
 ### 复审修正后实测
 
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 382 / pass 373 / fail 0 / skipped 9
-node --test                      tests 382 / pass 373 / fail 0 / skipped 9
+pnpm test                        tests 397 / pass 388 / fail 0 / skipped 9
+node --test                      tests 397 / pass 388 / fail 0 / skipped 9
 ```
+
+## 七、第二轮复审定向修复（v1.2）
+
+### P0-1：公共写入边界
+
+- `package.json` 增加 `exports: { ".": "./src/index.ts" }`；深层 `src/storage/...` 不是受支持的包入口。
+- Store capability 绑定到具体 store / root / agent，不再是全局通用令牌；`LocalMemoryStore.write/remove` 对 capability、store、root、agent 四者同时校验。
+- `src/index.ts` 不导出 capability 签发器；`TEST_SKIP_WRITE_LOCK` 已从生产源码移除。
+- 测试写夹具改为每次写操作获取真实 `AgentLock`，不再有跳过锁的生产/测试开关。
+- `LEGACY_MAINTENANCE` 仍仅由受控 CLI 本地维护路径和隔离测试夹具使用；不能绕过 TTY 或根锁。
+
+### P0-2：锁 nonce 与 inode 重用
+
+- `assertHeldFor()` 在 dev/ino 之外重新读取锁文件并比对原锁 nonce；同 inode、不同 nonce 的替换锁被拒绝。
+- `release()` 只在当前锁仍带原 nonce 时删除；旧句柄不会删除同 inode 的新锁。
+- 读取前后均核对文件身份，避免替换竞态。
+
+### P1-3：恢复与索引持久化
+
+- `recoverDeletions()` / `reindex()` 必须持根锁；`read/list/readView/listViews/contextForModel` 遇到 pending deletion 但没有锁时抛 `RecoveryIncompleteError`，不静默恢复或删除 quarantine。
+- `search()` 无锁时只构建临时索引，不写 `index.json`；持锁时才持久化重建。
+- `ensureIndex()` / `rebuildIndex()` 不再从公共 `src/index.ts` 导出；`reindex()` 是需要锁的受支持写入入口。
+
+### 第二轮修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 397 / pass 388 / fail 0 / skipped 9
+node --test                      tests 397 / pass 388 / fail 0 / skipped 9
+```
+
+Windows 11 / Node 24.21.0：9 个跳过项仍为平台能力（符号链接/硬链接/POSIX 权限等）。
+Linux 独立运行由复审环境执行；本机无 WSL，未在本轮自行声称 Linux 结果。

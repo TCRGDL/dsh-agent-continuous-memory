@@ -54,10 +54,7 @@ function assertNoIntegrityIssues(scan: ScanResult): void {
 }
 
 /** Build and persist an index from records that were already scanned. */
-export function writeIndex(
-  store: LocalMemoryStore,
-  records: readonly MemoryRecord[],
-): MemoryIndex {
+function buildIndex(store: LocalMemoryStore, records: readonly MemoryRecord[]): MemoryIndex {
   const entries: IndexEntry[] = records.map((record) => ({
     id: record.meta.id,
     ...(personaIdOf(record.meta) === undefined ? {} : { personaId: personaIdOf(record.meta) }),
@@ -71,13 +68,19 @@ export function writeIndex(
     path: toIndexPath(store, record.filePath),
   }));
 
-  const index: MemoryIndex = {
+  return {
     version: 1,
     agentId: store.agentId,
     generatedAt: new Date().toISOString(),
     entries,
   };
+}
 
+export function writeIndex(
+  store: LocalMemoryStore,
+  records: readonly MemoryRecord[],
+): MemoryIndex {
+  const index = buildIndex(store, records);
   const dir = store.agentDirPath();
   // Index writes go through the same seam as the cards, so a service-level
   // fault injection can prove the atomic-replace path really is the one used.
@@ -161,14 +164,14 @@ function matchesScan(
  * integrity problems. In that case the old index file is left untouched and the
  * caller gets an `IntegrityError` listing what could not be trusted.
  */
-export function ensureIndex(store: LocalMemoryStore): MemoryIndex {
+export function ensureIndex(store: LocalMemoryStore, persist = true): MemoryIndex {
   const scan = store.scan();
   const existing = loadIndex(store);
   if (!hasIntegrityIssues(scan) && existing && matchesScan(store, scan.records, existing)) {
     return existing;
   }
   assertNoIntegrityIssues(scan);
-  return writeIndex(store, scan.records);
+  return persist ? writeIndex(store, scan.records) : buildIndex(store, scan.records);
 }
 
 /**
@@ -235,12 +238,13 @@ export function searchStore(
   store: LocalMemoryStore,
   query: string,
   options: SearchOptions = {},
+  persistIndex = true,
 ): SearchHit[] {
   const needle = query.trim().toLowerCase();
   if (needle === '') return [];
 
   const hits: SearchHit[] = [];
-  for (const entry of recallable(ensureIndex(store).entries, options)) {
+  for (const entry of recallable(ensureIndex(store, persistIndex).entries, options)) {
     const record = store.read(entry.id);
     const metaText = [
       record.meta.title,

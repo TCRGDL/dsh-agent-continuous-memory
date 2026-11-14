@@ -1,5 +1,6 @@
-import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+﻿import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -12,6 +13,7 @@ import { createTrustedSession } from '../src/core/trusted-session.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { sha256 } from '../src/core/hash.ts';
 import type { LegacyMeta, V1Meta, V2Meta } from '../src/core/memory-types.ts';
+import * as publicApi from '../src/index.ts';
 
 const dirs: string[] = [];
 
@@ -294,4 +296,124 @@ describe('store write authorization and service root lock', () => {
       lock.release();
     }
   });
+  test('assert_held_rejects_same_inode_different_nonce', () => {
+    const root = tempDir();
+    const lock = AgentLock.acquire(root);
+    writeFileSync(lock.path, JSON.stringify({ ...lock.info, nonce: 'deadbeefdeadbeef' }) + '\n', 'utf8');
+    assert.throws(() => lock.assertHeldFor(root), { name: 'LockError' });
+    lock.release();
+  });
+
+  test('release_preserves_same_inode_replacement_lock', () => {
+    const root = tempDir();
+    const lock = AgentLock.acquire(root);
+    const replacement = JSON.stringify({ ...lock.info, nonce: 'deadbeefdeadbeef' }) + '\n';
+    writeFileSync(lock.path, replacement, 'utf8');
+    assert.equal(lock.release(), false);
+    assert.equal(readFileSync(lock.path, 'utf8'), replacement);
+  });
+
+  test('memory_service_rejects_replaced_lock_even_if_inode_reused', () => {
+    const root = readyRoot();
+    const lock = AgentLock.acquire(root);
+    const replacement = JSON.stringify({ ...lock.info, nonce: 'deadbeefdeadbeef' }) + '\n';
+    writeFileSync(lock.path, replacement, 'utf8');
+    assert.throws(
+      () =>
+        new MemoryService({
+          root,
+          agentId: 'agent_a',
+          lock,
+          trustedSession: trusted(root),
+        }).create({ contentClass: 'distilled', kind: 'event', title: 'replaced', body: 'b' }),
+      { name: 'LockError' },
+    );
+    assert.equal(readFileSync(lock.path, 'utf8'), replacement);
+  });
+
+  test('public_api_cannot_retrieve_store_write_capability', async () => {
+    const pkg = JSON.parse(
+      readFileSync(join(process.cwd(), 'package.json'), 'utf8'),
+    ) as { exports?: Record<string, string> };
+    assert.deepEqual(Object.keys(pkg.exports ?? {}), ['.']);
+    await assert.rejects(
+      import('agent-continuous-memory/src/storage/write-authorization.ts' as string),
+      (error: unknown) =>
+        error instanceof Error &&
+        /not exported|not defined by|ERR_PACKAGE_PATH_NOT_EXPORTED|Cannot find|ERR_MODULE_NOT_FOUND/.test(error.message),
+    );
+  });
+
+  test('deep_internal_writer_is_not_a_supported_package_entry', () => {
+    const pkg = JSON.parse(
+      readFileSync(join(process.cwd(), 'package.json'), 'utf8'),
+    ) as { exports?: Record<string, string> };
+    assert.equal(pkg.exports?.['.'], './src/index.ts');
+    assert.equal(Object.keys(pkg.exports ?? {}).length, 1);
+  });
+
+  test('production_api_does_not_expose_test_skip_write_lock', () => {
+    assert.equal('TEST_SKIP_WRITE_LOCK' in publicApi, false);
+    const source = readFileSync(
+      join(process.cwd(), 'src', 'core', 'memory-service.ts'),
+      'utf8',
+    );
+    assert.doesNotMatch(source, /TEST_SKIP_WRITE_LOCK/);
+  });
+
+  test('legacy_maintenance_cannot_bypass_tty_and_root_lock', () => {
+    const root = tempDir();
+    const cli = join(process.cwd(), 'src', 'cli.ts');
+    const result = spawnSync(
+      process.execPath,
+      [
+        cli,
+        'write',
+        '--root',
+        root,
+        '--agent',
+        'agent_a',
+        '--kind',
+        'event',
+        '--title',
+        'blocked',
+        '--source',
+        's1',
+        '--content-class',
+        'distilled',
+        '--body',
+        'body',
+        '--legacy-maintenance',
+      ],
+      { encoding: 'utf8', env: { ...process.env, AGENT_MEMORY_ROOT: root } },
+    );
+    assert.equal(result.status, 1);
+    assert.match(String(result.stderr), /SECURITY|TTY/);
+    assert.throws(
+      () =>
+        new MemoryService({
+          root,
+          agentId: 'agent_a',
+          [LEGACY_MAINTENANCE]: true,
+        }).create({ contentClass: 'distilled', kind: 'event', title: 'no lock', body: 'b' }),
+      { name: 'LockError' },
+    );
+  });
+
+  test('authorized_memory_service_still_writes_v2', () => {
+    const root = readyRoot();
+    const lock = AgentLock.acquire(root);
+    try {
+      const record = new MemoryService({
+        root,
+        agentId: 'agent_a',
+        lock,
+        trustedSession: trusted(root),
+      }).create({ contentClass: 'distilled', kind: 'event', title: 'authorized', body: 'b' });
+      assert.equal(record.meta.schemaVersion, 2);
+    } finally {
+      lock.release();
+    }
+  });
+
 });

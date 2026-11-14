@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { AgentLock } from '../src/core/lock.ts';
 import { testService } from '../support/service-fixture.ts';
 import { setPolicyFlag } from '../src/core/access-policy.ts';
 import { fileIdentity } from '../src/core/fs-safe.ts';
@@ -332,21 +333,27 @@ describe('archive lifecycle', () => {
     // Clearing the fault must be enough: search() calls ensureIndex(), which
     // rebuilds a stale or missing index from the cards themselves.
     rmSync(indexPath, { recursive: true, force: true });
-    assert.equal(
-      service.search('archive me').length,
-      0,
-      'the repaired index still hides the archived card by default',
-    );
-    assert.equal(
-      service.search('archive me', { includeArchived: true }).length,
-      1,
-      'the card is still findable in the explicit management view',
-    );
+    const lock = AgentLock.acquire(root);
+    const locked = new MemoryService({ root, agentId: 'agent_a', lock });
+    try {
+      assert.equal(
+        locked.search('archive me').length,
+        0,
+        'the repaired index still hides the archived card by default',
+      );
+      assert.equal(
+        locked.search('archive me', { includeArchived: true }).length,
+        1,
+        'the card is still findable in the explicit management view',
+      );
 
-    const repaired = loadIndex(service.store);
-    assert.ok(repaired, 'search must have rebuilt the index');
-    assert.equal(repaired.entries[0]!.status, 'archived');
-    assert.equal(indexIsFresh(service.store, repaired), true);
+      const repaired = loadIndex(locked.store);
+      assert.ok(repaired, 'search must have rebuilt the index');
+      assert.equal(repaired.entries[0]!.status, 'archived');
+      assert.equal(indexIsFresh(locked.store, repaired), true);
+    } finally {
+      lock.release();
+    }
   });
 
   test('archive_rejects_replaced_target_without_overwriting_it', () => {

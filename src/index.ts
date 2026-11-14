@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Public entry point — the only file that may know about the host runtime.
  *
  * Everything below this layer (core, storage, indexing, review) is plain Node

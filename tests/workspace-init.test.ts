@@ -201,7 +201,7 @@ describe('agent workspace initialization', () => {
 
   test('workspace_migrate_preserves_legacy_data', () => {
     const f = fixture();
-    const service = testService({ root: f.root, agentId: 'legacy' });
+    const service = testService({ root: f.root, agentId: 'legacy', lock: f.lock });
     service.init();
     const card = service.create({
       contentClass: 'distilled',

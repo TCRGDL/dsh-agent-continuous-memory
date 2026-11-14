@@ -95,7 +95,7 @@ interface Fixture {
 function fixture(withCard = true): Fixture {
   const root = tempDir();
   const lock = AgentLock.acquire(root);
-  const service = testService({ root, agentId: 'agent_a' });
+  const service = testService({ root, agentId: 'agent_a', lock });
   service.init();
   if (withCard) {
     service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
