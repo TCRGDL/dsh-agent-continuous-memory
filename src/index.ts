@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Public entry point — the only file that may know about the host runtime.
  *
  * Everything below this layer (core, storage, indexing, review) is plain Node
@@ -67,12 +67,9 @@ export {
 } from './core/meta.ts';
 export type { MemoryView, ProjectedKind } from './core/memory-view.ts';
 export {
-  ensureIndex,
   indexIsFresh,
   loadIndex,
-  rebuildIndex,
   searchIndex,
-  searchStore,
   summarizeIndex,
 } from './indexing/indexer.ts';
 export type { SearchHit } from './indexing/indexer.ts';

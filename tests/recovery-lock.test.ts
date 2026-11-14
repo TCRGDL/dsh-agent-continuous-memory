@@ -112,3 +112,31 @@ describe('recovery and index persistence require the root lock', () => {
     }
   });
 });
+  test('public_search_without_lock_does_not_persist_index', () => {
+    const root = tempDir();
+    const writer = testService({ root, agentId: 'agent_a' });
+    writer.init();
+    writer.create({ contentClass: 'distilled', kind: 'event', title: 'needle', body: 'needle' });
+    rmSync(agentIndexPath(root, 'agent_a'), { force: true });
+    const reader = new MemoryService({ root, agentId: 'agent_a' });
+    assert.equal(reader.search('needle').length, 1);
+    assert.equal(existsSync(agentIndexPath(root, 'agent_a')), false);
+  });
+
+  test('memory_service_reindex_with_valid_root_lock_persists_index', () => {
+    const root = tempDir();
+    const writer = testService({ root, agentId: 'agent_a' });
+    writer.init();
+    writer.create({ contentClass: 'distilled', kind: 'event', title: 'reindex', body: 'body' });
+    rmSync(agentIndexPath(root, 'agent_a'), { force: true });
+    const lock = AgentLock.acquire(root);
+    try {
+      const reader = new MemoryService({ root, agentId: 'agent_a', lock });
+      const index = reader.reindex();
+      assert.equal(index.entries.length, 1);
+      assert.equal(existsSync(agentIndexPath(root, 'agent_a')), true);
+    } finally {
+      lock.release();
+    }
+  });
+

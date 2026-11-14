@@ -417,3 +417,15 @@ describe('store write authorization and service root lock', () => {
   });
 
 });
+  test('public_api_does_not_export_ensure_index', () => {
+    assert.equal('ensureIndex' in publicApi, false);
+  });
+
+  test('public_api_does_not_export_rebuild_index', () => {
+    assert.equal('rebuildIndex' in publicApi, false);
+  });
+
+  test('public_api_does_not_export_persisting_search_store', () => {
+    assert.equal('searchStore' in publicApi, false);
+  });
+
