@@ -484,3 +484,11 @@ describe('read-only agent/persona CLI', () => {
     }
   });
 
+  test('persona_list_rejects_invalid_config_ref', () => {
+    const root = tempDir();
+    writeWorkspace(root, 'agent_a', [persona('main'), persona('bad', 'active', '../escape')]);
+    const result = run(root, ['persona', 'list', '--agent', 'agent_a']);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /config_ref/);
+  });
+

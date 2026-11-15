@@ -33,4 +33,5 @@ import '../tests/schema-v2.test.ts';
 import '../tests/write-authorization.test.ts';
 import '../tests/recovery-lock.test.ts';
 import '../tests/cli-readonly.test.ts';
+import '../tests/e2e-system.test.ts';
 import '../tests/cli-backup-export.test.ts';
