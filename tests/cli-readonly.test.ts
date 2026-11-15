@@ -384,7 +384,7 @@ describe('read-only agent/persona CLI', () => {
     mkdirSync(join(root, 'agents', 'candidate'), { recursive: true });
     const pre = json(run(root, ['agent', 'status', '--agent', 'candidate', '--json']));
     assert.equal(pre['rootState'], 'pre_workspace_root');
-    assert.equal((pre['agent'] as Record<string, unknown>)['state'], 'pre_workspace_root');
+    assert.equal((pre['agent'] as Record<string, unknown>)['state'], 'uninitialized');
 
     init(root, 'agent_a');
     rmSync(join(root, 'workspace-registry.json'));
@@ -434,5 +434,53 @@ describe('read-only agent/persona CLI', () => {
     const result = run(root, ['agent', 'list']);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /not a real directory|linked directory/);
+  });
+
+  test('agent_status_root_state_is_independent_of_target_agent', () => {
+    const root = tempDir();
+    init(root, 'agent_a');
+    rmSync(join(root, 'workspace-registry.json'));
+
+    const absent = json(run(root, ['agent', 'status', '--agent', 'agent_b', '--json']));
+    assert.equal(absent['rootState'], 'registry_absent_with_workspace');
+    assert.equal((absent['agent'] as Record<string, unknown>)['state'], 'uninitialized');
+    assert.equal((absent['agent'] as Record<string, unknown>)['directoryPresent'], false);
+
+    mkdirSync(join(root, 'agents', 'agent_b'), { recursive: true });
+    const emptyDir = json(run(root, ['agent', 'status', '--agent', 'agent_b', '--json']));
+    assert.equal(emptyDir['rootState'], 'registry_absent_with_workspace');
+    assert.equal((emptyDir['agent'] as Record<string, unknown>)['state'], 'uninitialized');
+    assert.equal((emptyDir['agent'] as Record<string, unknown>)['directoryPresent'], true);
+
+    const ownWorkspace = json(run(root, ['agent', 'status', '--agent', 'agent_a', '--json']));
+    assert.equal(ownWorkspace['rootState'], 'registry_absent_with_workspace');
+    assert.equal(
+      (ownWorkspace['agent'] as Record<string, unknown>)['state'],
+      'registry_absent_with_workspace',
+    );
+  });
+
+  test('agent_status_pre_workspace_root_with_target_candidate', () => {
+    const root = tempDir();
+    mkdirSync(join(root, 'agents', 'candidate'), { recursive: true });
+    const candidate = json(run(root, ['agent', 'status', '--agent', 'candidate', '--json']));
+    assert.equal(candidate['rootState'], 'pre_workspace_root');
+    assert.equal((candidate['agent'] as Record<string, unknown>)['state'], 'uninitialized');
+
+    const absent = json(run(root, ['agent', 'status', '--agent', 'missing', '--json']));
+    assert.equal(absent['rootState'], 'pre_workspace_root');
+    assert.equal((absent['agent'] as Record<string, unknown>)['state'], 'uninitialized');
+  });
+
+  test('agent_status_root_state_fix_is_zero_write', () => {
+    const root = tempDir();
+    init(root, 'agent_a');
+    rmSync(join(root, 'workspace-registry.json'));
+    mkdirSync(join(root, 'agents', 'agent_b'), { recursive: true });
+    const before = snapshot(root);
+    for (const id of ['agent_a', 'agent_b', 'missing']) {
+      run(root, ['agent', 'status', '--agent', id, '--json']);
+      assert.equal(snapshot(root), before, id);
+    }
   });
 

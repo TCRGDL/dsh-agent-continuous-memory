@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Pure read-only Workspace / Registry inspection for the CLI.
  *
  * Nothing in this module creates directories, locks, indexes or repairs state.
@@ -226,20 +226,14 @@ export function inspectAgent(root: string | undefined, agentId: string): RootIns
   const rootReal = realPath(resolved);
   const registry = readRegistry(rootReal);
   const agent = inspectOne(rootReal, id, registry);
-  const rootState: RootInspection['rootState'] =
-    registry === null && agent.workspacePresent
-      ? 'registry_absent_with_workspace'
-      : registry === null
-        ? 'pre_workspace_root'
-        : 'initialized';
-  if (registry === null && agent.workspacePresent && agent.state !== 'corrupt_workspace') {
-    agent.state = 'registry_absent_with_workspace';
-  }
-  else if (registry === null && agent.state === 'uninitialized') agent.state = 'pre_workspace_root';
+  // Root state is a property of the whole root, not of the queried Agent.
+  // Reuse the same read-only scan as `agent list`; this may throw on an unsafe
+  // unrelated entry, which is the intended fail-closed behaviour.
+  const whole = inspectRoot(resolved);
   return {
     rootExists: true,
-    rootState,
-    registryPresent: registry !== null,
+    rootState: whole.rootState,
+    registryPresent: whole.registryPresent,
     agents: [agent],
     agent,
   };

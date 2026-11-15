@@ -1,6 +1,6 @@
-# Stage 1a-7.5 交付：CLI 只读接口
+﻿# Stage 1a-7.5 交付：CLI 只读接口
 
-- **版本**：v1.0（2026-11-14）
+- **版本**：v1.1（2026-11-15，复审定向修复）
 - **依据**：`AgentMemory_STAGE1A_07_05_Coding_Taskbook.md`、冻结 Workspace/Registry 设计
 - **范围**：`agent list`、`agent status`、`persona list` 及参数/只读安全测试
 - **未做**：Persona 写命令、Session Binding、Adapter、恢复/索引写入、身份分化
@@ -39,7 +39,7 @@ CLI：
 
 ## 三、测试
 
-新增 `tests/cli-readonly.test.ts`（22 条），覆盖：
+新增 `tests/cli-readonly.test.ts`（25 条），覆盖：
 
 - `agent list`：initialized + uninitialized、missing + unregistered、pre_workspace_root、registry_absent_with_workspace、corrupt hash、root/agents 不存在不创建、稳定排序、JSON；
 - `agent status`：initialized、uninitialized 说明、pre、unregistered、missing、corrupt（非法 JSON/重复 key/hash/template）、registry absent、root absent、非法 Registry 重复 key、非法 Agent ID/未知参数；
@@ -54,8 +54,8 @@ CLI：
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 424 / pass 415 / fail 0 / skipped 9
-node --test                      tests 424 / pass 415 / fail 0 / skipped 9
+pnpm test                        tests 427 / pass 418 / fail 0 / skipped 9
+node --test                      tests 427 / pass 418 / fail 0 / skipped 9
 ```
 
 跳过项为 Windows 平台无法执行的符号链接/硬链接/POSIX 权限语义；符号链接 Agent 目录用例在本机实际执行通过。
@@ -73,7 +73,32 @@ node --test                      tests 424 / pass 415 / fail 0 / skipped 9
 ```text
 src/workspace/inspect.ts       纯只读 Workspace/Registry inspection
 src/cli.ts                     agent list/status、persona list、严格参数与帮助
-tests/cli-readonly.test.ts     新增 22 条
+tests/cli-readonly.test.ts     新增 25 条
 scripts/run-tests.ts           注册新测试
 docs/CLI_READONLY.md           输出与只读契约文档
+```
+
+## 六、复审定向修复（v1.1）
+
+### P1：`rootState` 必须来自根级整体状态
+
+`inspectAgent()` 不再用目标 Agent 的 `workspacePresent` 推断根状态；它复用 `inspectRoot()` 的纯只读全根扫描计算 `rootState`，目标 Agent 状态仍由 `inspectOne()` 独立计算。
+
+修复后的边界：
+
+- Registry 缺失、其他 Agent 有 Workspace、目标 Agent 不存在/无 Workspace → root `registry_absent_with_workspace`，目标 `uninitialized`；
+- Registry 缺失、全根无 Workspace → root `pre_workspace_root`，目标按自身状态为 `uninitialized`；
+- 目标 Agent 自己有 Workspace 且 Registry 缺失 → root 与目标都为 `registry_absent_with_workspace`；
+- root 不存在 → `root_absent`；Registry 存在 → `initialized`；
+- 全根扫描遇到非法目录/符号链接仍 fail-closed。
+
+新增测试：`agent_status_root_state_is_independent_of_target_agent`、`agent_status_pre_workspace_root_with_target_candidate`、`agent_status_root_state_fix_is_zero_write`；既有 pre/registry-absent 测试同步改为目标 `uninitialized`。
+
+### 修正后实测
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 427 / pass 418 / fail 0 / skipped 9
+node --test                      tests 427 / pass 418 / fail 0 / skipped 9
 ```
