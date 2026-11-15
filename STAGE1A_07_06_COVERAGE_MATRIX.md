@@ -1,11 +1,11 @@
-﻿# Stage 1a-7.6 覆盖矩阵
+# Stage 1a-7.6 覆盖矩阵
 
 **状态说明**：`PASS_EXISTING` = 已有测试覆盖；`PASS_E2E` = 1a-7.6 新增系统级测试覆盖；`DEFERRED_BY_SCOPE` = 当前阶段明确不实现/无历史可执行件；`NEEDS_DECISION` = 待用户决定。
 
 | ID | 对应断言 | 测试文件 / 名称 | 证据 | 状态 | 备注 |
 |---|---|---|---|---|---|
 | I1 | 初始化结构 / agent_id / main | `workspace-init.test.ts` `workspace_init_creates_minimal_workspace_and_registry` | workspace.json + registry + main | PASS_EXISTING | |
-| I2 | 子 Persona 不产生新 Agent | `e2e-system.test.ts` `e2e3_persona_sessions_keep_sources_separate` + `persona_list_lists_main_active_and_disabled` | 同一 agent_a 下 research/writer；无新 Agent 目录 | PASS_E2E | fixture 直接注册 Persona，不代表已实现 persona create |
+| I2 | 子 Persona 不产生新 Agent | `e2e-system.test.ts` `e2e3_persona_sessions_keep_sources_separate`（fixture） | fixture 在同一 agent_a 下注册 research/writer，未创建新 Agent 目录 | DEFERRED_BY_SCOPE | 生产 Persona 创建未实现；fixture 仅验证结构性不变量 |
 | I3 | 非法/重复 Persona 拒绝 | `workspace-init.test.ts` `workspace_init_main_persona_cannot_be_disabled`；`cli-readonly.test.ts` `persona_list_rejects_duplicate_or_invalid_persona` | parser + CLI 拒绝 | PASS_EXISTING | |
 | I4 | 两 Agent 同模型仍独立 | `backup-create.test.ts` `backup_includes_all_agents_in_root` | 两个 agent 目录与独立计数 | PASS_EXISTING | |
 | I5 | 普通写入不改 Workspace | `schema-v2.test.ts` `v2_create_writes_schema_v2_and_persona` | 创建只写卡；Workspace 仍为原字节 | PASS_EXISTING | |
@@ -19,10 +19,10 @@
 | M1 | v2 写入记录 personaId | `schema-v2.test.ts` `v2_create_writes_schema_v2_and_persona` | meta/personaId | PASS_EXISTING | |
 | M2 | Legacy/v1 无 personaId | `e2e-system.test.ts` `e2e2_legacy_v1_v2_mixed_backup_export_and_updates` | view.personaId undefined | PASS_E2E | |
 | M3 | 更新不得改 personaId | `schema-v2.test.ts` `v2_archive_preserves_persona_and_schema` | status 更新保留 | PASS_EXISTING | 无通用 persona 更新接口 |
-| M4 | 无显式写入不生成长期记忆 | 无 session-end 写入路径 | 源码无会话结束自动写卡路径 | PASS_EXISTING | 结构性约束，非运行测试 |
+| M4 | 无显式写入不生成长期记忆 | 无 session-end 写入路径 | 源码无会话结束自动写卡路径，未构造运行时测试 | DEFERRED_BY_SCOPE | 结构性约束；缺少 session-end 运行时测试 |
 | M5 | Export meta.personaId 与源卡一致 | `e2e-system.test.ts` `e2e1...`、`e2e2...` | JSONL personaId | PASS_E2E | |
 | M6 | View/list/search 保留来源 | `e2e-system.test.ts` `e2e1...` | view/search personaId | PASS_E2E | |
-| M7 | Persona 配置变化不改历史来源 | `schema-v2.test.ts` `v2_archive_preserves_persona_and_schema` | 归档后重读 persona | PASS_EXISTING | 未测试显示名变化，来源字段不可由 update API 改写 |
+| M7 | Persona 配置变化不改历史来源 | `schema-v2.test.ts` `v2_archive_preserves_persona_and_schema` | 仅验证 archive/unarchive 不改 persona；无配置修改接口 | DEFERRED_BY_SCOPE | 生产 Persona 配置修改功能未实现 |
 | C1 | 根锁串行 | `write-authorization.test.ts` `memory_service_create_requires_root_lock`；`lock.test.ts` `second_writer_rejected` | 第二写者 `LockError` | PASS_EXISTING | |
 | C2 | 同卡并发冲突 | `archive.test.ts` `archive_rejects_replaced_target_without_overwriting_it` | 替换目标被拒绝 | PASS_EXISTING | |
 | C3 | 读并发/不隐式改写 | `recovery-lock.test.ts` `read_does_not_mutate_pending_deletion_journal_without_lock` | pending 读取拒绝且文件不变 | PASS_EXISTING | |
@@ -107,5 +107,6 @@
 
 - `P3`：7.5 已明确 `persona create/disable` 未实现，本阶段不得新增；待用户决定是否另立子任务。
 - `V2/V4/V6/V8`：历史 v1 Creator / 旧 Verifier 未保留在生产代码，无历史可执行件；不以当前代码伪造旧版本通过。
-- `M4`：无 session-end 自动写入路径，属于结构性约束，未构造“会话结束”运行时测试。
-- `I2`：Persona 仅通过测试 fixture 注册，不代表生产 Persona 管理命令已实现。
+- `M4`：无 session-end 自动写入路径，属于结构性约束；未构造运行时测试，状态为 DEFERRED_BY_SCOPE。
+- I2：Persona 仅通过测试 fixture 注册，不代表生产 Persona 管理命令已实现；状态标为 DEFERRED_BY_SCOPE。
+- M7：只有 archive/unarchive 保留 persona 的测试；没有生产 Persona 配置修改接口，配置变化场景延期。

@@ -43,10 +43,10 @@
 Fake binding map：
 
 ```text
-session_main     -> main
-session_research -> research
-session_writer   -> writer
-session_main_2   -> main
+session_main     -> { agent_a, main }
+session_research -> { agent_a, research }
+session_writer   -> { agent_a, writer }
+session_main_2   -> { agent_a, main }
 ```
 
 断言：四个 Session 仍属于同一 `agent_a`；卡片 personaId 分别为 main/research/writer/main；无绑定写入拒绝；disabled Persona 新写拒绝；JSONL 不含任何 `session_id`。
@@ -85,12 +85,13 @@ pnpm test:single                 tests 432 / pass 423 / fail 0 / skipped 9
 
 ## 四、覆盖矩阵结论
 
-- `PASS_EXISTING` / `PASS_E2E`：I1–I6、S1–S6、M1–M7、C1–C4、B1–B12、L1–L5、A1–A4、R1–R10、W1–W10、T1–T6、V1/V3/V5/V7、P1/P2/P4–P9。
+- `PASS_EXISTING` / `PASS_E2E`：I1、I3–I6、S1–S6、M1–M3、M5–M6、C1–C4、B1–B12、L1–L5、A1–A4、R1–R10、W1–W10、T1–T6、V1/V3/V5/V7、P1/P2/P4–P9。
 - `DEFERRED_BY_SCOPE`：
   - `P3`：persona create/disable 在 7.5 已明确未实现，本阶段不扩范围；
   - `V2/V4/V6/V8`：生产 v1 Creator / 旧 Verifier 未保留，无历史可执行件，不伪造旧版本通过；
+  - `I2`：生产 Persona 创建未实现，fixture 仅验证同一 Agent 注册项的结构性不变量；
   - `M4`：无 session-end 自动写卡路径，属于结构性约束，未构造运行时“会话结束”测试；
-  - `I2`：Persona 仅由测试 fixture 注册，不代表生产 Persona 管理命令已实现。
+  - `M7`：只有 archive/unarchive 保留 persona 的测试，没有生产 Persona 配置修改接口。
 - 没有把 `DEFERRED_BY_SCOPE` 项标成 PASS。
 
 ## 五、范围与后续

@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -149,6 +149,7 @@ describe('stage 1a-7 system end-to-end', () => {
     const root = tempDir();
     init(root);
     const record = createV2(root, 'main', 'new agent card', 'session-main');
+    const sourceBefore = readFileSync(record.filePath);
     assert.equal(record.meta.schemaVersion, 2);
 
     const reader = new MemoryService({ root, agentId: 'agent_a' });
@@ -177,9 +178,11 @@ describe('stage 1a-7 system end-to-end', () => {
     assert.match(jsonl, /"personaId":"main"/);
     assert.doesNotMatch(jsonl, /session-main/);
 
-    for (const file of [record.filePath]) {
-      assert.doesNotMatch(readFileSync(file, 'utf8'), /session-main/);
-    }
+    assert.ok(
+      readFileSync(record.filePath).equals(sourceBefore),
+      'the source v2 card must be byte-identical after read/list/search/backup/export',
+    );
+    assert.doesNotMatch(readFileSync(record.filePath, 'utf8'), /session-main/);
   });
 
   test('e2e2_legacy_v1_v2_mixed_backup_export_and_updates', () => {
@@ -249,20 +252,36 @@ describe('stage 1a-7 system end-to-end', () => {
       { persona_id: 'writer', status: 'active' },
       { persona_id: 'old', status: 'disabled' },
     ]);
-    const bindings = new Map([
-      ['session_main', { personaId: 'main' }],
-      ['session_research', { personaId: 'research' }],
-      ['session_writer', { personaId: 'writer' }],
+    const bindings = new Map<string, { agentId: string; personaId: string }>([
+      ['session_main', { agentId: 'agent_a', personaId: 'main' }],
+      ['session_research', { agentId: 'agent_a', personaId: 'research' }],
+      ['session_writer', { agentId: 'agent_a', personaId: 'writer' }],
+      ['session_main_2', { agentId: 'agent_a', personaId: 'main' }],
     ]);
-    const main = createV2(root, bindings.get('session_main')!.personaId, 'main card', 'session_main');
-    const research = createV2(
-      root,
-      bindings.get('session_research')!.personaId,
-      'research card',
-      'session_research',
-    );
-    const writer = createV2(root, bindings.get('session_writer')!.personaId, 'writer card', 'session_writer');
-    const main2 = createV2(root, 'main', 'main card 2', 'session_main_2');
+    const trustedSessionFor = (sessionId: string) => {
+      const binding = bindings.get(sessionId);
+      assert.ok(binding, `missing fake binding for ${sessionId}`);
+      return createTrustedSession({
+        root,
+        agentId: binding.agentId,
+        personaId: binding.personaId,
+        sessionId,
+      });
+    };
+    const createBound = (sessionId: string, title: string) =>
+      withLock(root, (lock) =>
+        new MemoryService({
+          root,
+          agentId: 'agent_a',
+          lock,
+          trustedSession: trustedSessionFor(sessionId),
+        }).create({ contentClass: 'distilled', kind: 'event', title, body: `${title} body` }),
+      );
+    const main = createBound('session_main', 'main card');
+    const research = createBound('session_research', 'research card');
+    const writer = createBound('session_writer', 'writer card');
+    const main2 = createBound('session_main_2', 'main card 2');
+    assert.equal(bindings.get('session_main_2')!.agentId, 'agent_a');
     assert.equal((main2.meta as { personaId: string }).personaId, 'main');
     assert.equal((main.meta as { personaId: string }).personaId, 'main');
     assert.equal((research.meta as { personaId: string }).personaId, 'research');
