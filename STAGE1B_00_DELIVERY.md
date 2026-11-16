@@ -1,0 +1,113 @@
+# Stage 1b-0 交付：删除事务设计冻结
+
+- **版本**：v1.0（2026-11-16）
+- **性质**：设计任务；**本轮没有修改任何 `src/**` 生产代码**
+- **基线**：Stage 1a-7 已验收；源码 `ff05821` + 当前工作树（1a-7.6 rev2）
+- **交付**：8 份设计文档 + 本报告
+
+## 一、本轮结论
+
+1. 当前删除实现是 `staged/indexed` 两态 journal + 先 journal 后 rename + index 重建 + indexed 后 purge；没有 index 事务 ID、active marker、tombstone。
+2. 根锁边界总体成立；CLI `delete` 因未把外层锁传给 `MemoryService` 而 fail-closed，是可用性缺陷，不是安全绕过（见审计 A1）。
+3. 保留 `deletion-journal.json` 单文件 JSON 数组，不改为 JSONL；1b-3 升级为版本化 envelope，单活跃事务，由根锁串行化。
+4. 删除事务采用 `prepared → quarantined → index_committed → cleanup_pending → complete`，以“index txid / journal phase / tombstone / 文件身份”四类证据交叉验证。
+5. 索引升级为 v2：`last_committed_transaction_id` + `deletion_commit_seq`；旧 v1 索引重建不得伪造提交证据。
+6. active marker 只证明“存在活跃事务”，不是 commit 权威；marker 缺失可恢复，marker 矛盾 fail-closed。
+7. tombstone 使用根级 `tombstones.jsonl`，按 `(agent_id, memory_id)` 定位，保存 source sha256/bytes/persona 来源，不保存正文；append-only，不自动清理。
+8. Backup/Export 采用 v3 承载 tombstone；v1/v2 历史规则完全不变，v2 仍必须 0 字节 tombstone。
+9. FsOps 扩展 append/mkdir/readdir/realpath/stat/fsyncDir/durability/checkpoint；生产/测试同路径；目录同步不支持时显式 `file_fsync_only`。
+10. 读取保持现有 fail-closed 语义；partial 只通过显式 API；doctor 只读，不修复孤儿 quarantine。
+
+## 二、设计选择与理由
+
+| 选择 | 理由 | 备选（未采用） |
+|---|---|---|
+| 保留 JSON 数组 journal | 根锁单写者已串行化；避免 JSONL 迁移/截断/追加并发问题 | JSONL append-only（无收益，增加迁移成本） |
+| 单活跃事务 | 让 index txid 与 journal 一一对应，避免多事务交叉证据 | 多事务并发（需要更复杂 ledger/seq） |
+| index v2 txid + seq | 旧 index 无提交证据；必须显式证明 index_committed | 只靠“卡片不在 memories”推断（禁止） |
+| marker 非权威 | 避免两份互相冲突的真相来源 | 把 marker 当 commit 证据（会与 index 矛盾） |
+| 根级 tombstone | 跨 Agent 唯一键、Backup 全根快照、Export 过滤简单 | 每 Agent 一份（导出/备份合并复杂） |
+| Backup/Export v3 | 不改变 v1/v2 历史验证语义 | 放宽 v2（违反冻结规则） |
+| 目录同步能力显式 | 不能把 unsupported 当成功 | 静默忽略（禁止） |
+| doctor 只读 | 防止诊断路径修复/写入 | 自动修复（1b 不做） |
+
+## 三、关键决策摘要
+
+### 3.1 状态机
+
+- `prepared`：J 已 durable，O 存在，Q 无，I 无 txid。
+- `quarantined`：O 无，Q 存在身份匹配，I 无 txid。
+- `index_committed`：I 含 txid，Q 存在，T 未要求。
+- `cleanup_pending`：T durable，J 记录 hash，Q 可能待清理。
+- `complete`：J/M/Q 均无，T 存在。
+- 不可逆点：index 提交后禁止恢复原卡。
+- 六窗口恢复决策：W1 abort、W2 restore、W3 continue、W4 advance+purge、W5 finish、W6 fail-closed。
+
+### 3.2 证据权威
+
+- index txid：证明“已提交”；
+- journal：证明事务身份/阶段/文件身份；
+- tombstone：证明“删除历史 durable”；
+- marker：只证明活跃性；
+- 任一矛盾停止，不选“看起来更可靠”的一方。
+
+### 3.3 Archive
+
+- Backup/Export v1/v2 不变；
+- v3 新增 `deletion_ledger`，Backup 全根、Export 单 Agent；
+- v3 先部署 Verifier，再 Creator，最后启用真实 tombstone 写入；
+- 1c 消费 `(agent_id,memory_id,txid,source_sha256,source_bytes)`，不实现 Restore/Import。
+
+## 四、尚未解决 / 待决
+
+| 项 | 状态 | 建议 |
+|---|---|---|
+| CLI `delete` 未传锁 | NEEDS_FIX（fail-closed） | 1b-1 前最小修复 `serviceFrom(args, false, lock)` + CLI 回归 |
+| CLI `reindex` 直接 `rebuildIndex` | 可用性/边界问题 | 1b-1 改为 `MemoryService.reindex()` 并传锁，避免绕过受锁入口 |
+| 目录同步在 Windows 的能力 | 待 1b-1 实测 | 不支持则 `file_fsync_only` + doctor/manifest 显式报告；不得假成功 |
+| 旧 `indexed` journal 无 source hash | 待 1b-3 迁移规则 | 身份匹配时从 Q 计算；否则 blocked |
+| tombstone 文件大小上限 | 待 1b-2 定稿 | 建议 16 MiB，Backup 读取器同样有界 |
+| `memory doctor` 退出码 | 待 1b-5 | 建议 0=诊断成功/1=blocked；不影响写路径 |
+| partial API 命名 | 待 1b-6 | 语义已冻结，命名可调 |
+
+## 五、与 Stage 1a-7 冻结文档的交叉引用
+
+- `STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` §8 并发写入、§9 旧数据/备份兼容；
+- `ADR-AGENT-IDENTITY-002.md` v1.3：身份/Persona 来源不可改写；
+- `STAGE1A_07_BACKUP_V2_COMPAT.md`：v2 tombstone 0 字节、ledger unavailable；
+- `STAGE1A_07_04_DELIVERY.md`：根锁、Store capability、恢复/索引边界；
+- `STAGE1A_07_06_COVERAGE_MATRIX.md`：1a-7 已验证范围与本阶段不重复扩张。
+
+## 六、建议实现顺序
+
+1. **1b-1**：FsOps 完整能力 + 目录同步探测 + crash checkpoint；修复 CLI delete/reindex 锁传递。
+2. **1b-2**：Backup v3 / Export v3 Verifier 与 Creator（先 0-byte ledger，支持非空只读验证）。
+3. **1b-3**：index v2 txid/seq、active marker、journal v2 状态机、tombstone 根账本写入。
+4. **1b-4**：启动恢复 + 六窗口真实子进程 + 故障矩阵。
+5. **1b-5**：orphan quarantine 诊断 + `memory doctor`。
+6. **1b-6**：stale/recovering 状态 + 显式 partial read API（不改变普通 API）。
+7. **1b-7**：删除/tombstone/Backup/Export 端到端防复活与文档收尾。
+
+每个子阶段独立提交、测试、审查包；复审通过前不进入下一包。
+
+## 七、没有实现 / 没有测试的能力
+
+- 没有实现任何 1b 状态机、journal 迁移、tombstone、marker、index v2、doctor、partial view；
+- 没有实现 Restore/Import、Persona create/disable、Adapter、Session Binding、身份分化；
+- 没有真实子进程崩溃测试（1b-0 只有设计；计划在 1b-4）；
+- 没有修改 v1/v2 Backup/Export 语义；
+- 没有清理/迁移任何用户数据。
+
+## 八、交付清单
+
+```text
+STAGE1B_00_CURRENT_STATE_AUDIT.md
+DELETE_TRANSACTION_CONTRACT_v1.md
+STAGE1B_INDEX_TRANSACTION_METADATA.md
+TOMBSTONE_FORMAT_v1.md
+FSOPS_FAULT_INJECTION_v1.md
+STAGE1B_READ_DIAGNOSTICS.md
+STAGE1B_ARCHIVE_COMPAT_DESIGN.md
+STAGE1B_TEST_PLAN.md
+STAGE1B_00_DELIVERY.md
+```
