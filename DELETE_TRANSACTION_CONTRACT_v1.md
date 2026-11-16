@@ -1,4 +1,4 @@
-# 删除事务契约 v1（rev2）
+﻿# 删除事务契约 v1（rev2）
 
 **状态**：1b-0 冻结候选，修订 B1–B6  
 **适用范围**：单 Agent 的一次删除事务；根级单写者锁内  
@@ -90,6 +90,18 @@ J phase=cleanup_pending，`tombstone_at`/`tombstone_sha256`/`deletion_commit_seq
 
 不得用同一个 `complete` 既表示“无 T 回滚”又表示“有 T 删除”。
 
+## 二bis、提交前预检（R5）
+
+在创建 journal / rename / index commit 之前，根锁内必须：
+
+1. 校验全局 ledger 中 `txid` 不存在（跨 Agent）；
+2. 校验 (agent_id, memory_id) 不存在已有 tombstone（不同 txid）；
+3. 校验目标 O 存在且身份/字节可读；
+4. 校验本 Agent 当前无其他非终态事务；
+5. 校验 index 的 seq 与 ledger 高水位一致。
+
+任一失败：在不可逆 index commit 前停止，不改变 O、index 高水位或 ledger。append 前仍重复校验作为最后防线。
+
 ## 三、合法迁移图
 
 ```text
@@ -111,14 +123,21 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 ### W1：J 已写，rename 未发生
 
 证据：J prepared；O 匹配；Q 无；I 无 txid；T 无。  
-决策：`aborted`：删除 J/M，O 原字节保留。  
+决策：`aborted`：先删 M 再删 J，O 原字节保留。
 禁止：写 T、移 O。
 
 ### W2：rename 已发生，J 仍 prepared/quarantined
 
-证据：O 无；Q 匹配；I 无 txid；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后。  
-决策：`aborted`：restore Q→O，复核身份后删除 J/M。  
-若 O 被占用或 Q 身份不匹配：blocked，保留现场。  
+证据：O 无；Q 匹配；I 无 txid；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后。
+决策：`aborted`：restore Q→O，复核身份后**先删 M，再删 J**。
+
+恢复后的二次崩溃窗口（R2）：
+
+- 证据：O 存在且 dev/ino/sha256 匹配 J；Q 不存在；T 不存在；I 不含 txid；J/M 可能仍存在。
+- 决策：已恢复成功，走 abort 清理：先删 M，再删 J；不得再次 rename、不得删除 O、不得写 T。
+- 新增 checkpoint `deletion:original-restored`；崩溃后按本规则幂等完成。
+
+若 O 被占用或 Q 身份不匹配：blocked，保留现场。
 禁止：继续删除、写 T。
 
 ### W3：index 已提交，J 仍 quarantined
@@ -135,9 +154,9 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 
 ### W5：Q 已 purge，J/M 未删
 
-证据：Q 无；O 无；T 匹配；I txid/seq 匹配；J cleanup_pending。  
-决策：删除 J/M，`complete`。  
-禁止：重建 O；重复 append T。
+证据：Q 无；O 无；T 匹配；I txid/seq 匹配；J cleanup_pending。
+决策：先删 M，再删 J，`complete`；若 M 已缺失，直接删 J。
+禁止：重建 O；重复 append T；在 J 删除后再留下 M。
 
 ### W6：证据矛盾
 
@@ -160,15 +179,15 @@ J 损坏/重复/未知字段/非法 phase；M txid/agent/nonce 不符，或 M ph
 - 完成分支重复执行不改文件。
 - T 已存在且内容完全一致：幂等，不 append。
 - T 已存在但内容不同/不同 Agent：blocked。
-- cleanup_pending + Q 已无 + T 有效：删除 J/M，complete。
+- cleanup_pending + Q 已无 + T 有效：先删 M，再删 J，complete。
 - index_committed + I 已含 txid/seq：不重复写 I，只推进后续。
 
 ## 六、完成条件与不可逆点
 
 - 不可逆点：index 提交（I.txid/seq 与 J 对应）后，禁止恢复 O。
 - 删除历史提交点：T 行 fsync 且（如支持）目录同步；J 记录 hash/seq。
-- `complete`：T 存在 + O/Q 无 + J/M 清理。
-- `aborted`：O 匹配 + T 无 + Q 无 + J/M 清理。
+- `complete`：T 存在 + O/Q 无 + J/M 清理（先删 M 后删 J）。
+- `aborted`：O 匹配 + T 无 + Q 无 + J/M 清理（先删 M 后删 J）。
 - 不得只凭“文件不在”判定任何终态。
 
 ## 七、旧 journal 兼容（B3）

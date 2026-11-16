@@ -1,4 +1,4 @@
-﻿# Stage 1b Backup / Export 新格式兼容方案
+# Stage 1b Backup / Export 新格式兼容方案
 
 **状态**：1b-0 冻结候选  
 **结论**：采用 Backup v3 / Export v3 承载真实 tombstone；v1/v2 历史语义不变，v2 仍要求 tombstone 0 字节。
@@ -80,12 +80,13 @@ snapshot/tombstones.jsonl
 
 ### 3.2 乐观双扫描扩展
 
-当前 Export 两次扫描卡片；v3 必须同时扫描：
+当前 Export 两次扫描卡片；v3 必须：
 
-1. 源 Agent 卡片集合；
-2. 根 `tombstones.jsonl` 中该 Agent 的行；
+1. 每次扫描都读取并严格校验**完整根 `tombstones.jsonl`**，记录完整根账本的 `bytes + sha256`（强内容指纹）；
+2. 从同一轮完整快照中过滤出 `agent_id === source_agent_id` 的行，用于 Export payload；
+3. 两次完整根账本指纹必须相同；即使 source Agent 过滤结果未变，只要其他 Agent append 了一行，也必须中止；
+4. 两次卡片快照与完整账本快照必须一致；journal/marker/quarantine 非空也中止，不发布。
 
-两次结果必须一致；任何 journal 非空、active marker、quarantine 非空、tombstone 行数/字节变化 → 中止导出，不发布。  
 不得在导出过程中恢复/清理任何文件。
 
 ## 四、Verifier v3

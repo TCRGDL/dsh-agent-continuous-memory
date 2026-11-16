@@ -8,7 +8,7 @@
 | 状态 | 含义 | 读取行为 |
 |---|---|---|
 | `clean` | 无 pending journal、无 marker、无孤儿 quarantine、index/tombstone 可验证 | 现有 read/list/search 正常 |
-| `recovering` | 存在未结清删除事务，且调用方持有有效根锁 | 先按契约恢复，再返回恢复后的结果 |
+| `recovery_needed` | 只读检测到存在未结清删除事务；doctor 不持有锁，不能证明“正在恢复” | 报告需恢复；实际恢复只能由持锁的写进程/显式 recover 调用执行 |
 | `stale` | index 与磁盘不一致，但无未结清事务 | 有锁时重建；无锁时只读扫描/临时索引，不落盘 |
 | `partial` | 某些卡片/事务无法验证，或用户显式请求排除项 | 仅通过显式 partial API 返回，标记 `partial:true` |
 | `blocked` | journal/marker/index/tombstone 矛盾、损坏、身份不符 | fail-closed；不返回普通结果，doctor 报告 |
@@ -64,7 +64,7 @@ memory doctor [--root <dir>] [--json]
 {
   "root": "<root>",
   "rootExists": true,
-  "state": "clean | recovering | stale | partial | blocked",
+  "state": "clean | recovery_needed | stale | partial | blocked",
   "agents": [
     {
       "agentId": "agent_a",
@@ -115,6 +115,12 @@ doctor 只报告，不修复；退出码可固定为 0（诊断成功）或 1（
 - 无 journal 匹配：报告 `ORPHAN_QUARANTINE`，列出文件名、字节数、dev/ino、修改时间；**不得删除、移动、改名或放回 memories**；
 - 文件名不符合 `<memory_id>.<txid>.md`：报告 `INVALID_QUARANTINE_NAME`；
 - 只有人工确认后才能处理；1b 不提供自动清理。
+
+## 五bis、doctor 不声称 recovering（C2）
+
+- doctor 是只读命令，不取锁，不能证明当前有进程正在恢复。
+- doctor 的状态只使用 `recovery_needed`（检测到 pending），不使用 `recovering`（需要锁持有证明）。
+- 如果同时存在锁，doctor 可以只读报告 `lock.held`，但不得把“锁存在”解释为“恢复成功”。
 
 ## 六、读取与锁的边界
 

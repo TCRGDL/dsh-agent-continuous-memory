@@ -1,4 +1,4 @@
-# Stage 1b 索引事务元数据与活跃事务标记
+﻿# Stage 1b 索引事务元数据与活跃事务标记
 
 **状态**：1b-0 冻结候选（rev2，修订 B1/B2/B3/B7）  
 **目标**：让索引能证明“当前删除事务已提交”，同时让历史 tombstone 独立可验证，不依赖单个 `last_committed_transaction_id`。
@@ -100,7 +100,7 @@ agents/<agent_id>/deletion-active.json
 2. quarantined：rename+verify → 推进 J → 更新 M；
 3. index_committed：index durable+读回 → 推进 J → 更新 M；
 4. cleanup_pending：T durable → 推进 J（含 hash/seq）→ 更新 M；
-5. complete：purge Q → 删除 J 记录 → 删除 M。
+5. complete：purge Q → 删除 M → 删除 J 记录（先 M 后 J，避免 orphan marker）。
 
 每个“J 写”和“M 写”之间都必须有 crash checkpoint；崩溃后按 J 的阶段和 marker 落后规则恢复，不把中间状态当损坏。
 

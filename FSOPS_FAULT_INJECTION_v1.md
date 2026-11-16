@@ -1,4 +1,4 @@
-# 1b FsOps 与故障注入契约 v1（rev2）
+﻿# 1b FsOps 与故障注入契约 v1（rev2）
 
 **状态**：1b-0 冻结候选，修订 B2/IV 项  
 **原则**：生产和测试走同一条 FsOps 调用路径；故障注入不是 monkey-patch；不支持的平台能力必须显式声明。
@@ -89,7 +89,9 @@ deletion:marker-index-committed
 deletion:tombstone-durable
 deletion:journal-cleanup-pending
 deletion:marker-cleanup-pending
+deletion:original-restored
 deletion:quarantine-purged
+deletion:marker-removed
 deletion:journal-removed
 ```
 
@@ -138,7 +140,7 @@ deletion:journal-removed
 `openAppend(path)` 必须：
 
 1. 路径经 `ensureSafeSubdir` 解析，拒绝 symlink/junction/越界；
-2. 打开前 `lstat` 确认为普通文件；不存在时用 `openExclusive` 创建后关闭再 append（或 O_CREAT|O_EXCL|O_APPEND）；
+2. 打开前 `lstat` 确认为普通文件且 `nlink === 1`（拒绝硬链接）；不存在时用 `openExclusive` 创建后关闭再 append（或 O_CREAT|O_EXCL|O_APPEND）；
 3. 打开后 `fstat` 与打开前 dev/ino 一致；
 4. 使用 `O_APPEND`，mode 0600；
 5. 关闭前 `fsync`；关闭后再次 `lstat` 确认 dev/ino 未变；

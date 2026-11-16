@@ -133,3 +133,16 @@
 | IV.4 | `openAppend` 拒绝 symlink/hardlink/路径替换；前后 dev/ino 不一致 fail-closed |
 | IV.5 | 账本 >16 MiB 时 Creator/Verifier/doctor 一致 fail-closed |
 | A1 | CLI `init`/`delete` 修复后成功路径 + 缺锁/锁冲突/释放失败；`reindex` 改走 `service.reindex()`，pending 时先恢复/拒绝 |
+
+## 十一、v0.2 复审新增测试（R1–R5 / C1–C3）
+
+| 项 | 测试 |
+|---|---|
+| R1 | purge Q 后先删 M：在 `deletion:marker-removed` 后崩溃，重启时 M 不存在、J 仍存在；按 J/O/Q/I/T 证据完成；不得 orphan marker；再执行一次零变化 |
+| R2 | Q→O restore 后在 `deletion:original-restored` 崩溃；重启看到 O 匹配、Q 无、T 无、I 无 txid、J 仍存在；只做 abort 清理，不再次 rename/删 O/写 T |
+| R3 | Export 两次扫描完整根 ledger 的 bytes+sha256；仅其他 Agent append 一条 tombstone、source Agent 行不变时，Export 必须中止 |
+| R4 | 固定 canonical fixture：字段顺序、UTF-8 bytes、末尾 LF、SHA-256 逐字节断言；缺 seq/多字段/字段乱序/无 LF 全部拒绝 |
+| R5 | txid 跨 Agent 冲突、`(agent,memory)` 冲突在创建 journal / quarantine / index commit 前失败；断言 O、index seq、ledger 完全未变 |
+| C1 | 同 Agent 行 seq 必须物理递增且 1..N 连续；跨 Agent 交错允许；集合正确但同一 Agent 乱序必须拒绝 |
+| C2 | doctor 只报告 `recovery_needed`，不使用 `recovering`；不取锁、不证明恢复完成；不写任何文件 |
+| C3 | `openAppend` 分别拒绝 symlink、hardlink（nlink>1）、路径替换（前后 dev/ino 不符）；三者独立测试 |

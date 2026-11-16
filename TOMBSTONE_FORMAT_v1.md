@@ -1,4 +1,4 @@
-﻿# Tombstone 格式与删除账本契约 v1
+# Tombstone 格式与删除账本契约 v1
 
 **状态**：1b-0 冻结候选  
 **定位**：删除历史是“已删除事实”的账本，不是第二份记忆卡；不得保存正文、标题、摘要或任何可用于重建记忆内容的字段。
@@ -47,6 +47,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
   "agent_id": "agent_a",
   "memory_id": "mem-20261116-000000-abcdef",
   "txid": "del-m6x0abc-1a2b3c4d",
+  "deletion_commit_seq": 1,
   "deleted_at": "2026-11-16T00:00:00.000Z",
   "source_sha256": "64 lowercase hex",
   "source_bytes": 912,
@@ -75,7 +76,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 
 - 唯一定位键：`(agent_id, memory_id)`。
 - `txid` 在根账本内全局唯一（跨 Agent 也不得重复），且与 journal 一一对应。
-- `deletion_commit_seq` 是每个 Agent 独立的提交序号：该 Agent 第 N 次成功提交删除为 N；根账本按行追加，跨 Agent 可交错，但同一 Agent 的 seq 必须严格递增且覆盖 1..N。
+- `deletion_commit_seq` 是每个 Agent 独立的提交序号：该 Agent 第 N 次成功提交删除为 N；根账本按行追加，跨 Agent 可交错，但同一 Agent 的行在物理文件顺序中必须严格递增且覆盖 1..N；跨 Agent 行不要求全局排序。
 - 同一 `memory_id` 在不同 Agent 下允许各有一条；不得跨 Agent 误删/误屏蔽。
 - 同一 `(agent_id, memory_id)` 出现第二条不同 txid → invalid（删除历史冲突）。
 - 同一 txid 出现两次 → invalid，即使字节相同。
@@ -91,9 +92,10 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 4. 未知字段拒绝；缺字段拒绝；类型错误拒绝。
 5. `deleted_at` canonical UTC；`source_sha256` 小写 hex；`source_bytes` 安全整数。
 6. 重复 `txid`、重复 `(agent_id, memory_id)` 拒绝。
-7. 记录顺序不要求排序；验证器不得因顺序不同而拒绝。
+7. 跨 Agent 行可以任意交错，不要求全局排序；但同一 Agent 的行必须按 `deletion_commit_seq` 严格递增且连续。验证器按物理行序检查该 Agent 的 seq，不得只看集合。
 8. 截断最后一行（无 LF）拒绝；不得用 `trim()` 吞掉。
-9. 全部通过后，才允许用于“防复活”判定。
+9. 1b-2 必须提供固定 canonical fixture（完整字符串、UTF-8 bytes、SHA-256），逐字节验证 JSON 行 + LF。
+10. 全部通过后，才允许用于“防复活”判定。
 
 ## 五、写入与 durability
 
@@ -106,7 +108,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
    - 内容完全一致（含 agent/memory/seq/hash）→ 幂等成功，不追加；
    - 内容不同或属于不同 Agent → fail-closed。
 3. 若 `(agent_id, memory_id)` 已存在不同 txid → fail-closed。
-4. 序列化一行 canonical JSON（字段顺序固定为上面顺序，`JSON.stringify` + 单个 LF）。
+4. 按固定字段顺序序列化 canonical JSON，无多余空白，`JSON.stringify` + 单个 LF：`format`、`format_version`、`agent_id`、`memory_id`、`txid`、`deletion_commit_seq`、`deleted_at`、`source_sha256`、`source_bytes`、`source_persona_id`。
 5. 用 `openAppend` 打开（`O_APPEND`，拒绝 symlink/hardlink，打开前后核对 dev/ino）；写入完整行；`fsync` 文件；关闭。
 6. 尝试目录同步（`fsyncDir`）：
    - `supported` → 成功；
@@ -123,7 +125,7 @@ Tombstone 行在以下条件同时满足时为 durable：
 - 目录同步成功（若能力支持）；
 - 读回校验通过。
 
-若仅 `file_fsync_only`：可以继续事务，但 journal/marker/manifest 必须记录 `durability: "file_fsync_only"`，doctor 报告平台限制；不得宣称“目录项 durable”。
+若仅 `file_fsync_only`：可以继续事务，但 journal 与 Backup/Export manifest 的 `ledger_durability` 必须记录 `file_fsync_only`，doctor 报告平台限制；active marker **不记录 durability**（它不承担 durability 证据）。不得宣称“目录项 durable”。
 
 ### 5.3 原子性
 
@@ -151,7 +153,7 @@ Tombstone 行在以下条件同时满足时为 durable：
   "path": "snapshot/tombstones.jsonl",
   "bytes": 456,
   "sha256": "64 lowercase hex",
-  "durability": "dir_sync"
+  "ledger_durability": "dir_sync"
 }
 ```
 

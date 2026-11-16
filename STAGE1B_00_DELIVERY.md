@@ -122,3 +122,16 @@ STAGE1B_00_DELIVERY.md
 6. **B6**：`txid` 根账本全局唯一；幂等查重按全局 txid；不同 Agent/不同内容 fail-closed。
 7. **A1**：审计增加 CLI `init` 与 `delete` 相同的锁传递缺陷；**A2** 登记 `reindex` 绕过 `MemoryService.reindex()` 的入口一致性问题。
 8. **IV**：单活跃事务定为每 Agent 最多一个；clock/random 作为 FsOps/事务依赖注入；`fsyncDir` EPERM 仅在启动探测 unsupported 时降级；`openAppend` 增加 O_APPEND/链接/身份复核；账本固定 16 MiB；manifest 字段改 `ledger_durability` 并明确描述源账本等级；Backup 全根 pending 中止、Export 源 Agent pending 中止且全局 ledger 变化中止。
+
+## 十、v0.2 复审定向修订（R1–R5 / C1–C3）
+
+| 项 | 修订 |
+|---|---|
+| R1 | 终态清理改为 purge Q → 删除 M → 删除 J；新增 `deletion:marker-removed`；M 缺失/J 存在时按 J 继续；不再产生 orphan marker |
+| R2 | W2 增加“O 已恢复、J/M 未清理”证据与决策；新增 `deletion:original-restored`；只做 abort 清理，不再次 rename/删 O/写 T |
+| R3 | Export v3 两次扫描均读取完整根 ledger 并比较 `bytes+sha256`；其他 Agent append 也中止，即使 source 过滤结果不变 |
+| R4 | tombstone 示例补齐 `deletion_commit_seq`；manifest 字段统一 `ledger_durability`；durability 只记录 journal/manifest/doctor，不进入 marker；新增 canonical fixture 要求 |
+| R5 | 在创建 journal/quarantine/index commit 前预检全局 txid、`(agent,memory)`、单活跃事务和高水位；append 前重复校验作为最后防线 |
+| C1 | 同一 Agent 行按物理顺序 seq 严格递增且连续；跨 Agent 可交错；验证器检查物理顺序 |
+| C2 | doctor 状态改用 `recovery_needed`；doctor 不取锁，不声称 recovering/恢复完成 |
+| C3 | `openAppend` 明确 `nlink === 1` 拒绝 hardlink；symlink/hardlink/path replacement 三类测试独立 |
