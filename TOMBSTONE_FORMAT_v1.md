@@ -1,4 +1,4 @@
-# Tombstone 格式与删除账本契约 v1
+﻿# Tombstone 格式与删除账本契约 v1
 
 **状态**：1b-0 冻结候选  
 **定位**：删除历史是“已删除事实”的账本，不是第二份记忆卡；不得保存正文、标题、摘要或任何可用于重建记忆内容的字段。
@@ -62,7 +62,8 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 | `format_version` | 是 | 固定 `1` |
 | `agent_id` | 是 | 现有 `AGENT_ID_RE`；不得为空 |
 | `memory_id` | 是 | 现有 `MEMORY_ID_RE` |
-| `txid` | 是 | 与 journal 相同；`^del-[a-z0-9]+-[0-9a-f]{8}$` |
+| `txid` | 是 | 与 journal 相同；`^del-[a-z0-9]+-[0-9a-f]{8}$`；根账本内全局唯一 |
+| `deletion_commit_seq` | 是 | 该 Agent 的单调提交序号；从 1 开始，连续无空洞 |
 | `deleted_at` | 是 | canonical UTC ISO，与 journal `tombstone_at` 一致 |
 | `source_sha256` | 是 | 原卡完整字节 SHA-256，小写 64 hex |
 | `source_bytes` | 是 | 原卡字节数，非负安全整数 |
@@ -73,7 +74,8 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 ## 三、定位与唯一性
 
 - 唯一定位键：`(agent_id, memory_id)`。
-- `txid` 在根账本内全局唯一，且与 journal 一一对应。
+- `txid` 在根账本内全局唯一（跨 Agent 也不得重复），且与 journal 一一对应。
+- `deletion_commit_seq` 是每个 Agent 独立的提交序号：该 Agent 第 N 次成功提交删除为 N；根账本按行追加，跨 Agent 可交错，但同一 Agent 的 seq 必须严格递增且覆盖 1..N。
 - 同一 `memory_id` 在不同 Agent 下允许各有一条；不得跨 Agent 误删/误屏蔽。
 - 同一 `(agent_id, memory_id)` 出现第二条不同 txid → invalid（删除历史冲突）。
 - 同一 txid 出现两次 → invalid，即使字节相同。
@@ -83,7 +85,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 
 读取器必须：
 
-1. 以有界方式读取；拒绝超过上限（建议 16 MiB 或与 Backup 限制一致，1b-1 定稿）。
+1. 以有界方式读取；上限固定为 **16 MiB**（Backup/Export/doctor 共用同一常量，不得各自不同）。
 2. 严格 UTF-8；拒绝 BOM；拒绝 CR；非空文件每行以 LF 结束；禁止空行。
 3. 每行严格 JSON parser；拒绝重复 JSON key（包括嵌套，若未来有嵌套）。
 4. 未知字段拒绝；缺字段拒绝；类型错误拒绝。
@@ -100,16 +102,17 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 在根锁内：
 
 1. 读取并校验现有账本（0 字节合法）。
-2. 若 `(agent_id, txid)` 已存在：
-   - 内容完全一致 → 幂等成功，不追加；
-   - 内容不同 → fail-closed。
+2. 若全局 `txid` 已存在：
+   - 内容完全一致（含 agent/memory/seq/hash）→ 幂等成功，不追加；
+   - 内容不同或属于不同 Agent → fail-closed。
 3. 若 `(agent_id, memory_id)` 已存在不同 txid → fail-closed。
 4. 序列化一行 canonical JSON（字段顺序固定为上面顺序，`JSON.stringify` + 单个 LF）。
-5. 用 `openAppend` 打开；写入完整行；`fsync` 文件；关闭。
+5. 用 `openAppend` 打开（`O_APPEND`，拒绝 symlink/hardlink，打开前后核对 dev/ino）；写入完整行；`fsync` 文件；关闭。
 6. 尝试目录同步（`fsyncDir`）：
    - `supported` → 成功；
    - `unsupported` → 记录 `durability: "file_fsync_only"`，不谎报目录已同步。
 7. 读回新账本，重新校验并确认该行存在；失败则不得推进 journal 到 `cleanup_pending`。
+8. 校验新行 `deletion_commit_seq` 等于该 Agent 当前最大 seq + 1；否则不得推进。
 
 ### 5.2 durable / committed
 
@@ -130,9 +133,9 @@ Tombstone 行在以下条件同时满足时为 durable：
 
 ## 六、与 journal 的对应
 
-- journal 记录 txid、source sha256、source bytes、tombstone hash。
-- tombstone 行必须与 journal 的 `txid`、`agent_id`、`memory_id`、`source_sha256`、`source_bytes`、`source_persona_id`、`tombstone_at` 完全一致。
-- journal 的 `tombstone_sha256` 是 tombstone 行字节（含末尾 LF）的 SHA-256；用于验证 append 后读回内容。
+- journal 记录 txid、source sha256、source bytes、deletion_commit_seq、tombstone hash。
+- tombstone 行必须与 journal 的 `txid`、`agent_id`、`memory_id`、`source_sha256`、`source_bytes`、`source_persona_id`、`deletion_commit_seq`、`tombstone_at` 完全一致。
+- journal 的 `tombstone_sha256` 是 tombstone **完整 JSON 行字节 + 末尾 LF** 的 SHA-256；用于验证 append 后读回内容。
 - journal phase=`cleanup_pending` 当且仅当 tombstone durable 且 hash 匹配。
 - 不得先写 tombstone 后写 journal；顺序是：T durable → journal 记录 hash/phase。若 T 已 durable 但 journal 未推进，恢复按 W4 补齐 journal，不得重复 append。
 

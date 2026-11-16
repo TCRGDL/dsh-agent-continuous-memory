@@ -1,4 +1,4 @@
-# Stage 1b Backup / Export 新格式兼容方案
+﻿# Stage 1b Backup / Export 新格式兼容方案
 
 **状态**：1b-0 冻结候选  
 **结论**：采用 Backup v3 / Export v3 承载真实 tombstone；v1/v2 历史语义不变，v2 仍要求 tombstone 0 字节。
@@ -31,7 +31,7 @@
     "path": "snapshot/tombstones.jsonl",
     "bytes": 456,
     "sha256": "64 lowercase hex",
-    "durability": "dir_sync | file_fsync_only"
+    "ledger_durability": "dir_sync | file_fsync_only"
   }
 }
 ```
@@ -40,7 +40,7 @@
 - `tombstone_count` 必须等于 payload 行数，且等于根账本行数（全根快照）。
 - `files[]` 必须包含 `snapshot/tombstones.jsonl`，bytes/sha256 与 payload 一致。
 - 空账本：0 bytes，`tombstone_count:0`，仍然 `status:"included"`, `complete:true`；不得退化为 `unavailable`。
-- `durability` 是本次快照读取到的平台能力；只影响报告，不改变 tombstone 内容。
+- `ledger_durability` 描述**源 tombstone 账本在快照时的持久化等级**，不是 archive 输出文件的写入等级；只影响报告，不改变 tombstone 内容。
 
 ### 2.2 payload
 
@@ -69,7 +69,7 @@ snapshot/tombstones.jsonl
     "path": "tombstones.jsonl",
     "bytes": 228,
     "sha256": "64 lowercase hex",
-    "durability": "dir_sync | file_fsync_only"
+    "ledger_durability": "dir_sync | file_fsync_only"
   }
 }
 ```
@@ -93,7 +93,7 @@ snapshot/tombstones.jsonl
 ### 4.1 分支
 
 - `format_version: 1/2`：走现有严格规则；tombstone 非空/ledger 非 unavailable 仍 invalid。
-- `format_version: 3`：要求 ledger 结构、payload、行校验、计数、durability 枚举。
+- `format_version: 3`：要求 ledger 结构、payload、行校验、计数、`ledger_durability` 枚举。
 
 ### 4.2 tombstone 校验
 
@@ -114,7 +114,7 @@ snapshot/tombstones.jsonl
 - `tombstone_count` 不符；
 - Backup v3 出现未声明 Agent；
 - Export v3 出现其他 Agent；
-- durability 不是枚举值；
+- `ledger_durability` 不是枚举值；
 - v3 payload 含 v2 不允许的额外文件。
 
 ## 五、Creator 部署顺序
@@ -133,6 +133,13 @@ snapshot/tombstones.jsonl
 - 新 Verifier 不能把 v2 包误判为 v3；v2 仍要求 0 字节 tombstone。
 - 旧 Verifier 读 v3 必须按 `format_version` 拒绝（若旧版本不支持 3）；不要求旧版本“认识”v3。
 - `deletion_ledger` 的 v2 固定值 `unavailable_in_1a` 不移除、不改写。
+
+## 五bis、tombstone seq/全局唯一（B1/B6/B7）
+
+- 每条 v3 tombstone 行必须含 `deletion_commit_seq`；Backup/Export v3 Verifier 按 Agent 校验 1..N 连续且严格递增。
+- `txid` 在整份 Backup/Export 账本内全局唯一；同一 txid 不同 Agent 或不同内容均 invalid。
+- index 丢失时，可由合法 ledger 的 max seq 重建高水位；ledger 损坏/空洞时 blocked，不重置 seq=0。
+- Backup 全根快照：任意 Agent 有 pending journal/active marker/quarantine 非空 → 中止。Export 单 Agent：源 Agent 有 pending 即中止；根 ledger 全局变化（其他 Agent append）由乐观双扫描发现并中止。
 
 ## 七、1c 消费边界
 
@@ -159,4 +166,4 @@ snapshot/tombstones.jsonl
 
 - Backup v3 是否需要同时记录“tombstone ledger 的高水位 seq/txid”？1b-0 建议不需要；Verifier 只需内容与计数，防复活由 1c 判断。
 - Export v3 是否允许把 ledger 行重新排序？固定为“根账本顺序过滤”，不排序。
-- 若 1b-1 发现 Windows 目录同步能力受限，manifest 的 `durability` 必须如实为 `file_fsync_only`；不得因此拒绝整个 v3 格式。
+- 若 1b-1 发现 Windows 目录同步能力受限，manifest 的 `ledger_durability` 必须如实为 `file_fsync_only`；不得因此拒绝整个 v3 格式。

@@ -1,4 +1,4 @@
-# Stage 1b 测试计划
+﻿# Stage 1b 测试计划
 
 **状态**：1b-0 冻结候选  
 **原则**：每项测试对应唯一状态/不变量；崩溃测试必须真实子进程 kill/restart，不能同进程调用恢复函数冒充；跳过项必须写平台原因。
@@ -116,3 +116,20 @@
 5. persona 来源不被删除/恢复改写；
 6. 无锁只读零写入；
 7. Windows/Linux 记录完整、跳过原因明确。
+
+## 十、rev2 新增/修订测试（B1–B7）
+
+| 项 | 测试 |
+|---|---|
+| B1/B7 | 连续删除两张卡：T1 seq1/T2 seq2；历史 T1 不匹配当前 index last txid 仍合法；index 丢失后由 ledger max seq 重建高水位；ledger 空洞/损坏 blocked |
+| B2 | J 已推进、M 落后任意合法阶段（prepared→quarantined→index_committed→cleanup_pending）分别 crash/restart；恢复以 J 为准并推进 M；M 领先 J / nonce 不符 blocked |
+| B3 | 旧 `indexed` + index v1 无 txid → `legacy_indexed_unprovable` blocked；不写 T、不 purge、不 restore |
+| B4 | W1/W2 终态为 aborted（无 T、O 保留）；W4/W5 终态为 complete（T 存在）；两种终态分别断言 |
+| B5 | `tombstone_sha256` 对完整 JSON 行 + LF 求 hash；少/多 LF 的变体必须失败 |
+| B6 | 同一 txid 不同 Agent/不同内容 → invalid；完全相同的全局重放 → 幂等不追加；`(agent,memory)` 冲突拒绝 |
+| IV.1 | 每 Agent 一个 pending；Agent A/B 各有 pending 时分别恢复；root Backup 中止，Export 源 Agent 中止/其他 Agent ledger 变化中止 |
+| IV.2 | 注入固定 clock/random，验证 canonical UTC、txid 格式/唯一性；不依赖真实时间 |
+| IV.3 | `fsyncDir` 探测 unsupported 才允许 file_fsync_only；探测 supported 时 EPERM/EIO 必须中止 |
+| IV.4 | `openAppend` 拒绝 symlink/hardlink/路径替换；前后 dev/ino 不一致 fail-closed |
+| IV.5 | 账本 >16 MiB 时 Creator/Verifier/doctor 一致 fail-closed |
+| A1 | CLI `init`/`delete` 修复后成功路径 + 缺锁/锁冲突/释放失败；`reindex` 改走 `service.reindex()`，pending 时先恢复/拒绝 |

@@ -1,4 +1,4 @@
-# Stage 1b-0：当前源码与锁边界审计
+﻿# Stage 1b-0：当前源码与锁边界审计
 
 - **基线**：Stage 1a-7 已验收；本文只读审计，不修改生产代码
 - **审计日期**：2026-11-16
@@ -27,7 +27,7 @@ CLI `delete --root --agent --id`
         └─ purgeStaged(store, staged)                src/storage/deletion.ts:455
 ```
 
-**锁边界事实**：CLI 在调用 `service.remove` 前已获取根锁；但 `serviceFrom(args)` 当前**没有把该锁句柄传入** `MemoryService`（`src/cli.ts:329-333`）。`MemoryService.remove()` 因 `assertWriteLock()` 缺少 `lock` 而拒绝执行（`LockError`）。这是 1a-7.4 引入根锁契约后遗留的 **CLI 可用性缺陷**，属于 fail-closed，不是安全绕过。1b-1 前应先修复为 `serviceFrom(args, false, lock)`；本轮设计不修改代码，仅登记为 `NEEDS_FIX`。
+**锁边界事实**：CLI 在调用 `service.remove` / `service.init` 前已获取根锁；但 `serviceFrom(args)` 当前**没有把该锁句柄传入** `MemoryService`（`src/cli.ts:230-233`、`329-333`）。`MemoryService.remove()` 与 `init()` 因 `assertWriteLock()` 缺少 `lock` 而拒绝执行（`LockError`）。这是 1a-7.4 引入根锁契约后遗留的 **CLI 可用性缺陷**，属于 fail-closed，不是安全绕过。1b-1 前应先修复为 `serviceFrom(args, false, lock)`；本轮设计不修改代码，仅登记为 `NEEDS_FIX`。
 
 `MemoryService.remove` 的磁盘变更发生在所有校验之后：锁 → 恢复门 → 读卡 → 健康检查，然后才进入 `stageDeletion`。
 
@@ -155,15 +155,16 @@ MemoryService.search(query)                          src/core/memory-service.ts:
 
 | ID | 缺口 | 影响 | 建议阶段 |
 |---|---|---|---|
-| A1 | CLI `delete` 未把根锁传入 `serviceFrom` | 命令 fail-closed，功能不可用 | 1b-1 前最小修复 |
-| A2 | journal 只有 `staged/indexed`，无 `prepared/quarantined/index_committed/cleanup_pending` 证据 | 无法唯一判定 index committed 窗口 | 1b-3 |
-| A3 | index v1 无 `last_committed_transaction_id` | 无法证明删除已提交 | 1b-3 |
-| A4 | 无 active marker、无 tombstone | 无删除历史，无防复活依据 | 1b-2/1b-3 |
-| A5 | 删除/恢复直接 `renameSync`/`rmSync`，无完整 FsOps | 无法在真实子进程/故障注入下精确验证 | 1b-1 |
-| A6 | 无目录 fsync 能力声明 | durable 语义不完整 | 1b-1 |
-| A7 | 不扫描孤儿 quarantine | 无法报告潜在证据丢失 | 1b-5 |
-| A8 | Backup/Export v2 tombstone 固定空 | 恢复后无法防复活 | 1b-2 |
-| A9 | 无 partial read / doctor | 未结清事务期间只能 fail-closed | 1b-5/1b-6 |
+| A1 | CLI delete / init 未把根锁传入 serviceFrom | 两个命令 fail-closed，功能不可用 | 1b-1 前最小修复 |
+| A2 | CLI `reindex` 直接调用内部 `rebuildIndex`，绕过 `MemoryService.reindex()` 的 `assertWriteLock`/`ensureRecovered` | 入口一致性缺陷；CLI 外层锁仍生效，不是无锁绕过 | 1b-1 改为 `service.reindex()` |
+| A3 | journal 只有 `staged/indexed`，无 `prepared/quarantined/index_committed/cleanup_pending` 证据 | 无法唯一判定 index committed 窗口 | 1b-3 |
+| A4 | index v1 无 `last_committed_transaction_id` | 无法证明删除已提交 | 1b-3 |
+| A5 | 无 active marker、无 tombstone | 无删除历史，无防复活依据 | 1b-2/1b-3 |
+| A6 | 删除/恢复直接 `renameSync`/`rmSync`，无完整 FsOps | 无法在真实子进程/故障注入下精确验证 | 1b-1 |
+| A7 | 无目录 fsync 能力声明 | durable 语义不完整 | 1b-1 |
+| A8 | 不扫描孤儿 quarantine | 无法报告潜在证据丢失 | 1b-5 |
+| A9 | Backup/Export v2 tombstone 固定空 | 恢复后无法防复活 | 1b-2 |
+| A10 | 无 partial read / doctor | 未结清事务期间只能 fail-closed | 1b-5/1b-6 |
 
 ## 四、测试证据映射
 

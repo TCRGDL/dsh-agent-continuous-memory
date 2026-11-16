@@ -1,4 +1,4 @@
-# Stage 1b-0 交付：删除事务设计冻结
+﻿# Stage 1b-0 交付：删除事务设计冻结
 
 - **版本**：v1.0（2026-11-16）
 - **性质**：设计任务；**本轮没有修改任何 `src/**` 生产代码**
@@ -8,7 +8,7 @@
 ## 一、本轮结论
 
 1. 当前删除实现是 `staged/indexed` 两态 journal + 先 journal 后 rename + index 重建 + indexed 后 purge；没有 index 事务 ID、active marker、tombstone。
-2. 根锁边界总体成立；CLI `delete` 因未把外层锁传给 `MemoryService` 而 fail-closed，是可用性缺陷，不是安全绕过（见审计 A1）。
+2. 根锁边界总体成立；CLI `init` / `delete` 因未把外层锁传给 `MemoryService` 而 fail-closed，是可用性缺陷，不是安全绕过（见审计 A1）。
 3. 保留 `deletion-journal.json` 单文件 JSON 数组，不改为 JSONL；1b-3 升级为版本化 envelope，单活跃事务，由根锁串行化。
 4. 删除事务采用 `prepared → quarantined → index_committed → cleanup_pending → complete`，以“index txid / journal phase / tombstone / 文件身份”四类证据交叉验证。
 5. 索引升级为 v2：`last_committed_transaction_id` + `deletion_commit_seq`；旧 v1 索引重建不得伪造提交证据。
@@ -62,8 +62,8 @@
 
 | 项 | 状态 | 建议 |
 |---|---|---|
-| CLI `delete` 未传锁 | NEEDS_FIX（fail-closed） | 1b-1 前最小修复 `serviceFrom(args, false, lock)` + CLI 回归 |
-| CLI `reindex` 直接 `rebuildIndex` | 可用性/边界问题 | 1b-1 改为 `MemoryService.reindex()` 并传锁，避免绕过受锁入口 |
+| CLI `init` / `delete` 未传锁 | NEEDS_FIX（fail-closed） | 1b-1 前最小修复 `serviceFrom(args, false, lock)` + CLI 回归 |
+| CLI `reindex` 直接 `rebuildIndex` | 入口一致性问题 | 1b-1 改为 `service.reindex()` 并传锁，pending 时先恢复/拒绝 |
 | 目录同步在 Windows 的能力 | 待 1b-1 实测 | 不支持则 `file_fsync_only` + doctor/manifest 显式报告；不得假成功 |
 | 旧 `indexed` journal 无 source hash | 待 1b-3 迁移规则 | 身份匹配时从 Q 计算；否则 blocked |
 | tombstone 文件大小上限 | 待 1b-2 定稿 | 建议 16 MiB，Backup 读取器同样有界 |
@@ -80,7 +80,7 @@
 
 ## 六、建议实现顺序
 
-1. **1b-1**：FsOps 完整能力 + 目录同步探测 + crash checkpoint；修复 CLI delete/reindex 锁传递。
+1. **1b-1**：FsOps 完整能力 + 目录同步探测 + crash checkpoint；修复 CLI init/delete 锁传递，reindex 改走受锁服务入口。
 2. **1b-2**：Backup v3 / Export v3 Verifier 与 Creator（先 0-byte ledger，支持非空只读验证）。
 3. **1b-3**：index v2 txid/seq、active marker、journal v2 状态机、tombstone 根账本写入。
 4. **1b-4**：启动恢复 + 六窗口真实子进程 + 故障矩阵。
@@ -111,3 +111,14 @@ STAGE1B_ARCHIVE_COMPAT_DESIGN.md
 STAGE1B_TEST_PLAN.md
 STAGE1B_00_DELIVERY.md
 ```
+
+## 九、rev2 定向修订（B1–B7 / IV）
+
+1. **B1/B7**：tombstone 增加每 Agent `deletion_commit_seq`；历史 tombstone 按自身 seq 链验证，不要求匹配当前 index last txid。index 丢失时用合法 ledger 的 max seq 重建高水位；ledger 空洞/损坏 blocked，不重置 seq=0。
+2. **B2**：journal 增加 `marker_nonce`；marker 只允许“落后于 journal”的合法前驱状态，恢复以 J 为准并推进 M；marker 领先/nonce 不符/txid 不符 blocked。新增 J/M 边界 checkpoint。
+3. **B3**：旧 `indexed` 不再映射为 `index_committed`；独立分类 `legacy_indexed_unprovable`，默认 blocked，不自动写 T/purge/restore。
+4. **B4**：区分 `aborted`（无 T、O 保留、J/M 清理）与 `complete`（T durable、O/Q/J/M 清理）；W1/W2 为 aborted，W4/W5 为 complete。
+5. **B5**：`tombstone_sha256` 唯一口径为完整 JSON 行 + 末尾 LF；契约与 tombstone 文档一致。
+6. **B6**：`txid` 根账本全局唯一；幂等查重按全局 txid；不同 Agent/不同内容 fail-closed。
+7. **A1**：审计增加 CLI `init` 与 `delete` 相同的锁传递缺陷；**A2** 登记 `reindex` 绕过 `MemoryService.reindex()` 的入口一致性问题。
+8. **IV**：单活跃事务定为每 Agent 最多一个；clock/random 作为 FsOps/事务依赖注入；`fsyncDir` EPERM 仅在启动探测 unsupported 时降级；`openAppend` 增加 O_APPEND/链接/身份复核；账本固定 16 MiB；manifest 字段改 `ledger_durability` 并明确描述源账本等级；Backup 全根 pending 中止、Export 源 Agent pending 中止且全局 ledger 变化中止。

@@ -1,4 +1,4 @@
-# Stage 1b 只读诊断、partial view 与 memory doctor
+﻿# Stage 1b 只读诊断、partial view 与 memory doctor
 
 **状态**：1b-0 冻结候选  
 **核心原则**：只读不修复；不得把不完整结果伪装成权威完整结果。
@@ -129,6 +129,13 @@ doctor 只报告，不修复；退出码可固定为 0（诊断成功）或 1（
 
 - 只读命令不得调用 `MemoryService.init()`、`recoverDeletions()`、`reindex()`、`rebuildIndex()`、持久化 `ensureIndex()`。
 - 读路径遇到 blocked 时报告，不尝试修复。
+
+## 六bis、作用域与限制
+
+- 单活跃事务的作用域是**每 Agent 最多一个非终态事务**；不同 Agent 可以各自有 pending 现场。doctor 按 Agent 分组报告。
+- 根锁保证同一时刻只有一个写者，不等于全根只有一个 pending transaction。
+- tombstone/Backup/Export/doctor 共用 16 MiB 账本上限；doctor 超限时报告 TOMBSTONE_CORRUPT，不截断读取。
+- Export 源 Agent 有 pending 时中止；根 ledger 被其他 Agent 并发追加时，乐观双扫描检测到变化即中止。
 
 ## 七、缓存与快照
 
