@@ -147,3 +147,21 @@ STAGE1B_00_DELIVERY.md
 | C4 | `file_fsync_only` 不允许进入 cleanup_pending/purge/complete；保留 index_committed+Q，doctor 报 DURABILITY_LIMITED；不得称 durable |
 | C5 | 明确每个 create/rename/unlink/atomic-replace 的父目录同步集合；rename 源/目标目录都要同步 |
 | C6 | pending 时只允许 `I.seq = ledger_max + 1` 且 `I.last_txid = 唯一 pending J.txid`；其他差值 blocked |
+
+## 十二、v0.4 复审定向修订（B1/B2）
+
+### B1：按阶段重写 index 高水位矩阵
+
+- 新增 `STAGE1B_INDEX_TRANSACTION_METADATA.md` §一bis：W1–W5 逐行列出 Tombstone、Index seq/last、决策。
+- W1：O 存在/Q 无/T 无；index 若存在须为 `L_max/L_last` 且不含当前 txid；index 缺失可由 O/Q 证据 abort。
+- W2：有效 v2 index 不含当前 txid，且 `I.seq=L_max`、`I.last=L_last` → restore；缺失/损坏/不一致 → W2bis blocked。
+- W3：有效 index 含 txid，`I.seq=L_max+1`、`I.last=txid` → 继续。
+- W4/W5：T 存在，`I.seq=T.deletion_commit_seq`、`I.last=txid`；T/J time 映射一致。
+- 移除“任何 pending 都 +1”的笼统规则；无 pending 时 `I.seq=L_max`，否则 blocked。
+
+### B2：Tombstone/Journal 时间字段映射
+
+- 明确 `T.deleted_at === J.tombstone_at`；T 字段名保持 `deleted_at`，不改成 `tombstone_at`。
+- canonical fixture 与 W4/W5 测试同时断言该时间值相等、各自字段名符合 schema。
+
+修订只涉及设计文档；1a-7 的 432 项基线仍是历史回归，不是 1b 设计验证成绩。

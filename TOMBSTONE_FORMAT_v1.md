@@ -65,7 +65,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 | `memory_id` | 是 | 现有 `MEMORY_ID_RE` |
 | `txid` | 是 | 与 journal 相同；`^del-[a-z0-9]+-[0-9a-f]{8}$`；根账本内全局唯一 |
 | `deletion_commit_seq` | 是 | 该 Agent 的单调提交序号；从 1 开始，连续无空洞 |
-| `deleted_at` | 是 | canonical UTC ISO，与 journal `tombstone_at` 一致 |
+| `deleted_at` | 是 | canonical UTC ISO；必须满足 `T.deleted_at === J.tombstone_at`（字段名不同，值相同） |
 | `source_sha256` | 是 | 原卡完整字节 SHA-256，小写 64 hex |
 | `source_bytes` | 是 | 原卡字节数，非负安全整数 |
 | `source_persona_id` | 是 | v2 卡的 `persona_id`；Legacy/v1 为 `null` |
@@ -94,7 +94,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 6. 重复 `txid`、重复 `(agent_id, memory_id)` 拒绝。
 7. 跨 Agent 行可以任意交错，不要求全局排序；但同一 Agent 的行必须按 `deletion_commit_seq` 严格递增且连续。验证器按物理行序检查该 Agent 的 seq，不得只看集合。
 8. 截断最后一行（无 LF）拒绝；不得用 `trim()` 吞掉。
-9. 1b-2 必须提供固定 canonical fixture（完整字符串、UTF-8 bytes、SHA-256），逐字节验证 JSON 行 + LF。
+9. 1b-2 必须提供固定 canonical fixture（完整字符串、UTF-8 bytes、SHA-256），逐字节验证 JSON 行 + LF；同一 fixture 断言 `T.deleted_at === J.tombstone_at`，且 T 不含 `tombstone_at` 字段。
 10. 全部通过后，才允许用于“防复活”判定。
 
 ## 五、写入与 durability
@@ -136,7 +136,7 @@ Tombstone 行在以下条件同时满足时为 durable：
 ## 六、与 journal 的对应
 
 - journal 记录 txid、source sha256、source bytes、deletion_commit_seq、tombstone hash。
-- tombstone 行必须与 journal 的 `txid`、`agent_id`、`memory_id`、`source_sha256`、`source_bytes`、`source_persona_id`、`deletion_commit_seq`、`tombstone_at` 完全一致。
+- tombstone 行与 journal 的映射：`txid`、`agent_id`、`memory_id`、`source_sha256`、`source_bytes`、`source_persona_id`、`deletion_commit_seq` 逐字段相等；**`T.deleted_at === J.tombstone_at`**（T 无 `tombstone_at` 字段，不得改名）。
 - journal 的 `tombstone_sha256` 是 tombstone **完整 JSON 行字节 + 末尾 LF** 的 SHA-256；用于验证 append 后读回内容。
 - journal phase=`cleanup_pending` 当且仅当 tombstone durable 且 hash 匹配。
 - 不得先写 tombstone 后写 journal；顺序是：T durable → journal 记录 hash/phase。若 T 已 durable 但 journal 未推进，恢复按 W4 补齐 journal，不得重复 append。

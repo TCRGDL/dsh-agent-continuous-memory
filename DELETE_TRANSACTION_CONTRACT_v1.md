@@ -125,13 +125,13 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 
 ### W1：J 已写，rename 未发生
 
-证据：J prepared；O 匹配；Q 无；I 无 txid；T 无。  
+证据：J prepared；O 匹配；Q 无；T 无；index 若存在必须是有效 v2，seq=L_max、last=L_last、不含 txid；index 缺失可由 O/Q 证据 abort。  
 决策：`aborted`：先删 M 再删 J，O 原字节保留。
 禁止：写 T、移 O。
 
 ### W2：rename 已发生，J 仍 prepared/quarantined
 
-证据：O 无；Q 匹配；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后；**index v2 可读、可验证，且明确证明当前 txid 未提交、I.seq/ledger 高水位一致**。
+证据：O 无；Q 匹配；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后；**有效 index v2 不含当前 txid，且 I.seq=L_max、I.last_txid=L_last（历史 ledger 高水位）**。
 决策：`aborted`：restore Q→O，复核身份后**先删 M，再删 J**。
 
 恢复后的二次崩溃窗口（R2）：
@@ -145,24 +145,24 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 
 ### W2bis：quarantined 且 index 证据丢失
 
-证据：J=quarantined（或 prepared+Q 已出现），Q 匹配，O 无，T 无，但 index 缺失/损坏/不含 txid/seq 不可验证。
+证据：J=quarantined（或 prepared+Q 已出现），Q 匹配，O 无，T 无；index 缺失/损坏/版本不支持/seq 或 last 与合法 ledger 高水位不一致/无法验证。
 决策：**blocked/index_commit_evidence_lost**。不得重建一个不含 txid 的 index 再按 W2 恢复 O，也不得写 T/purge。保留 Q/J/M，doctor 报告。
 
 ### W3：index 已提交，J 仍 quarantined
 
-证据：Q 匹配；O 无；I 可读且 I.txid=txid、I.seq=J.deletion_commit_seq（或 J 尚未写入 seq，以 I 回填）；T 无。若 index 缺失/损坏：blocked/index_commit_evidence_lost，不得继续。  
+证据：Q 匹配；O 无；T 无；有效 index v2 含 txid，且 I.seq=L_max+1、I.last_txid=txid（L_max 为排除当前 tx 的历史 ledger 高水位）。若 index 缺失/损坏/不匹配：blocked/index_commit_evidence_lost，不得继续。  
 决策：**继续删除**：补齐 J phase/seq，写 T，进入 cleanup。  
 禁止：恢复 O。
 
 ### W4：T 已 durable，J 仍 index_committed
 
-证据：T 匹配；Q 存在；O 无；I txid/seq 匹配；J phase 未到 cleanup_pending。  
+证据：T 匹配且 `T.deleted_at === J.tombstone_at`；Q 存在；O 无；I.seq=T.deletion_commit_seq、I.last_txid=txid；J phase 未到 cleanup_pending。  
 决策：补 J `cleanup_pending`/tombstone hash，purge Q。  
 禁止：重复 append 不同 T；跳过 J 推进 purge。
 
 ### W5：Q 已 purge，J/M 未删
 
-证据：Q 无；O 无；T 匹配；I txid/seq 匹配；J cleanup_pending。
+证据：Q 无；O 无；T 匹配且 `T.deleted_at === J.tombstone_at`；I.seq=T.deletion_commit_seq、I.last_txid=txid；J cleanup_pending。
 决策：若 T 为完整 durable，先删 M 再删 J，`complete`；若 T 仅 file_fsync_only，则**不得 purge/complete**，保留 Q/J/M 并报告 DURABILITY_LIMITED。若 M 已缺失，仍按此规则。
 禁止：重建 O；重复 append T；在 J 删除后再留下 M。
 

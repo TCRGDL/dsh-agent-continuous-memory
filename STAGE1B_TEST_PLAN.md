@@ -151,10 +151,10 @@
 
 | 项 | 测试 |
 |---|---|
-| B1 | 在 `deletion:index-written` 后 kill，删除/损坏 index，再重启：J/Q 保留，不恢复 O、不写 T、不 purge；无 pending J 时才允许从 ledger 重建 index |
-| B2 | Agent A pending（journal/marker，ledger 无 txid），Agent B 注入相同 txid 创建删除：B 在 journal/rename/index 前失败；A 现场字节不变 |
+| B1 | 按 Index 证据矩阵逐格测试：W1 有/无 index 的 abort；W2 有有效旧 index（L_max/L_last）restore；W2 index 缺失/损坏 blocked；W3 有 txid 继续；W4/W5 T seq 匹配完成；在 `deletion:index-written` 后 kill、删除/损坏 index，J/Q 保留，不恢复/不写 T/不 purge |
+| B2 | Agent A pending（journal/marker，ledger 无 txid），Agent B 注入相同 txid 创建删除：B 在 journal/rename/index 前失败；A 现场字节不变；同时验证 `T.deleted_at === J.tombstone_at` 的 canonical fixture |
 | B3 | journal 含 `source_persona_id`；v2 卡删除后 T/J 一致，Legacy/v1 为 null；W4/W5 用 J 校验 T，Q 已 purge 仍成立 |
 | B4 | Export v3 非空 ledger Creator/Verifier 正例；空 ledger 0 字节正例；v1/v2 非空仍 invalid |
 | C4 | dirSync=unsupported 时只到 index_committed + Q；不得 cleanup_pending/purge/complete；doctor 报 DURABILITY_LIMITED；不得声称 durable |
 | C5 | rename O→Q 同步 memories+quarantine 两个父目录；恢复同步两个；purge 只同步 quarantine；journal/marker/index 同步 agentDir；tombstone 创建/append 同步 root |
-| C6 | I.seq === ledger_max + 1 且 I.last_txid === 唯一 pending J.txid 才允许高水位差；其他差值 blocked |
+| C6 | W1/W2 无当前 T 时 I.seq=L_max、last=L_last；W3 无 T 且 I 含 txid 时 I.seq=L_max+1；W4/W5 T 存在时 I.seq=T.seq；任何不符 blocked |
