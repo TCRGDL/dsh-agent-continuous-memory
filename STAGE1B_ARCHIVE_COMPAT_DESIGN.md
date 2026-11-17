@@ -76,7 +76,9 @@ snapshot/tombstones.jsonl
 
 - 只包含 `agent_id === source_agent_id` 的 tombstone 行；行内容与根账本逐字节一致（过滤不改写行）。
 - 空：0 bytes，count 0。
-- 仍包含 `memories.jsonl`（v2 行格式不变）与 0 字节 `tombstones.jsonl` 作为必填 payload。
+- `tombstones.jsonl` 始终是必填 payload：该 Agent 没有 tombstone 时为 0 字节；有记录时包含从完整根账本过滤出的原始行。
+- 仍包含 `memories.jsonl`（v2 行格式不变）。
+- 1b-2 必须覆盖 Export v3 非空 ledger 的 Creator/Verifier 正反例；v1/v2 仍严格 0 字节。
 
 ### 3.2 乐观双扫描扩展
 

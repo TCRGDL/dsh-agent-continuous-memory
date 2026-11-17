@@ -157,3 +157,22 @@ tombstone 账本最大 **16 MiB**；Backup/Export/doctor 共用同一常量；ap
 ## 八、范围边界
 
 不实现：真实分布式锁、多写者事务、文件系统快照、网络文件系统语义、完整 1b 状态机（后续子阶段实现）。
+
+## 九、父目录同步集合（C5）
+
+| 操作 | 必须同步的父目录 |
+|---|---|
+| 创建/替换 journal | `agents/<agent>/` |
+| 创建/更新 active marker | `agents/<agent>/` |
+| 创建/重建 index | `agents/<agent>/` |
+| rename O → Q | `agents/<agent>/memories/` 与 `agents/<agent>/quarantine/` |
+| rename Q → O（恢复） | `quarantine/` 与 `memories/` |
+| purge Q | `quarantine/` |
+| 删除 journal/marker | `agents/<agent>/` |
+| 首次创建 tombstone | root（`<memory_root>/`） |
+| append tombstone | root（`<memory_root>/`） |
+| Backup/Export 输出文件 | 输出目录（归档发布方负责） |
+
+- 任何 rename 必须对源/目标父目录都尝试同步；只同步一个不算完整。
+- 平台 `dirSync=unsupported` 时按 C4 规则：不得进入 cleanup/complete；不得将“文件 fsync”写成“目录已同步”。
+- 目录同步失败（supported 平台）→ 中止，不推进 phase。

@@ -1,4 +1,4 @@
-﻿# Stage 1b 索引事务元数据与活跃事务标记
+# Stage 1b 索引事务元数据与活跃事务标记
 
 **状态**：1b-0 冻结候选（rev2，修订 B1/B2/B3/B7）  
 **目标**：让索引能证明“当前删除事务已提交”，同时让历史 tombstone 独立可验证，不依赖单个 `last_committed_transaction_id`。
@@ -49,12 +49,13 @@ interface MemoryIndexV2 {
 
 - 正常 `reindex()` 保留旧 index 的 seq/txid；不得重置。
 - index 不存在/损坏/版本不支持：
-  1. 读取并严格验证根 `tombstones.jsonl`；
+  0. **若存在任何 pending J（非终态）且 Q 已出现**，直接 blocked/index_commit_evidence_lost：不得重建 index、不得按 W2 restore、不得写 T；保留 Q/J/M。
+  1. 无 pending J 时，读取并严格验证根 `tombstones.jsonl`；
   2. 对目标 Agent 取 max `deletion_commit_seq` 及其 txid；
   3. 若账本合法（seq 连续、无重复），以 max/对应 txid 重建 v2 index；
   4. 若账本为空，seq=0/txid=null；
   5. 若账本损坏或该 Agent 的 seq 空洞，**不得**创建看似正常的新 index；`blocked`/`index_commit_evidence_lost`。
-- 若存在 `index_committed` journal 但 index 丢失，且 ledger 中尚无该 txid：不能证明 commit；fail-closed，不得恢复原卡或写 tombstone。
+- 若存在 `quarantined` 或 `index_committed` journal 但 index 丢失/损坏：不能证明 commit 是否发生；fail-closed，不得重建一个不含 txid 的 index 再 restore，也不得写 T。
 - 重建完成后，新的删除 seq 从高水位+1 开始；不得从 1 重来。
 
 ## 二、Active marker
@@ -117,7 +118,7 @@ agents/<agent_id>/deletion-active.json
 
 - 当前 pending：J.phase=index_committed ⇒ I.txid === J.txid；否则 mismatch。
 - 历史 tombstone：验证自身 schema、全局 txid 唯一、同 Agent seq 连续；不要求匹配当前 I.last_txid。
-- I.seq 必须 >= 该 Agent 的 ledger max seq；若 I.seq > ledger max 且无 pending J/M → `ledger_lag_without_pending`，blocked。
+- I.seq 必须 >= 该 Agent 的 ledger max seq。若有 pending J/M，只允许 `I.seq === ledger_max + 1` 且 `I.last_txid === J.txid` 且 J 已进入 index_committed/quarantined 的合法窗口；任意其他差 → `ledger_lag_mismatch`，blocked。若无 pending J/M，I.seq 必须等于 ledger max（无 ledger 时 seq=0）。
 - I.seq < ledger max → `index_behind_ledger`，blocked（不能以旧 index 证明新删除）。
 - T 存在但 J 不存在且 seq <= I.seq：视为历史完成；若 seq 找不到对应历史链，blocked。
 - T 存在但 seq > I.seq：blocked（T 不能被旧 index 解释）。
@@ -161,7 +162,7 @@ legacy_indexed_unprovable
 
 ## 七、单活跃事务作用域
 
-- 采用**每 Agent 最多一个非终态事务**，不是全根一个。
+- 采用**每 Agent 最多一个非终态事务**，不是全根一个。新事务的全局 txid 预检必须扫描 root 下所有 Agent 的 pending journal、active marker 和 quarantine 文件名；任一 Agent 的 journal 损坏/无法枚举即 fail-closed，不能只查 ledger。
 - 根锁保证同一时刻只有一个写者；不同 Agent 的不同 pending journal 可以在同一 root 共存。
 - Backup（全根）要求所有 Agent 无 pending；Export（单 Agent）要求源 Agent 无 pending，但根 ledger 是全局的，若其他 Agent 正在追加，乐观双扫描必须检测到并中止（见 Archive 文档）。
 - `recoverDeletions` 一次处理一个 Agent；不得跨 Agent 猜测。

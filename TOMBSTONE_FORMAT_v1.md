@@ -1,4 +1,4 @@
-# Tombstone 格式与删除账本契约 v1
+﻿# Tombstone 格式与删除账本契约 v1
 
 **状态**：1b-0 冻结候选  
 **定位**：删除历史是“已删除事实”的账本，不是第二份记忆卡；不得保存正文、标题、摘要或任何可用于重建记忆内容的字段。
@@ -125,7 +125,7 @@ Tombstone 行在以下条件同时满足时为 durable：
 - 目录同步成功（若能力支持）；
 - 读回校验通过。
 
-若仅 `file_fsync_only`：可以继续事务，但 journal 与 Backup/Export manifest 的 `ledger_durability` 必须记录 `file_fsync_only`，doctor 报告平台限制；active marker **不记录 durability**（它不承担 durability 证据）。不得宣称“目录项 durable”。
+若 `dirSync=unsupported`：只能记为 `file_fsync_only`，**不得进入 cleanup_pending，不得 purge Q/删除 J/M，不得进入 complete**；journal 保留 index_committed + Q，报告 `DURABILITY_LIMITED`。该策略明确接受“文件内容已 fsync 但目录项未证明”的较弱保证，不会把二者等同。1b 不实现绕过该限制的自动清理。
 
 ### 5.3 原子性
 

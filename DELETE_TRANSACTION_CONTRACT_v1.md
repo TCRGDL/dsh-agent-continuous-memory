@@ -25,6 +25,7 @@ journal v2 记录：
   "ino": "987654",
   "source_bytes": 912,
   "source_sha256": "64 lowercase hex",
+  "source_persona_id": "main",
   "phase": "prepared | quarantined | index_committed | cleanup_pending",
   "deletion_commit_seq": 2,
   "prepared_at": "canonical UTC",
@@ -37,6 +38,7 @@ journal v2 记录：
 ```
 
 - `deletion_commit_seq` 在进入 `index_committed` 时写入，等于 index 新 seq；此前为 null。
+- `source_persona_id`：创建事务时从原卡可信 frontmatter 读取并固定；v2 为原 `persona_id`，Legacy/v1 为 `null`；删除/恢复不得改写。
 - `marker_nonce` 与 active marker 的 `nonce` 同值；不拿 nonce 和 txid 比较。
 - `dev`/`ino` 十进制字符串；`source_sha256` 原卡完整字节摘要；不保存正文。
 
@@ -60,9 +62,10 @@ J phase=index_committed，`deletion_commit_seq` 非空；O 不存在；Q 存在�
 
 ### 2.4 `cleanup_pending`
 
-J phase=cleanup_pending，`tombstone_at`/`tombstone_sha256`/`deletion_commit_seq` 非空；O 不存在；Q 存在（待清理）或不存在（已清理）；I txid/seq 匹配；T 存在，txid/agent/memory/source_sha256/source_bytes/deletion_commit_seq 与 J 一致。
+J phase=cleanup_pending，`tombstone_at`/`tombstone_sha256`/`deletion_commit_seq` 非空；O 不存在；Q 存在（待清理）或不存在（已清理）；I txid/seq 匹配；T 存在，txid/agent/memory/source_sha256/source_bytes/source_persona_id/deletion_commit_seq 与 J 一致。
 
-进入前 T durable 且读回验证；J 记录的 `tombstone_sha256` 是 tombstone 行的 **JSON 字节 + 末尾 LF** 的 SHA-256（唯一口径）。
+进入前 T **完整 durable**（文件 fsync + 目录同步成功）且读回验证；J 记录的 `tombstone_sha256` 是 tombstone 行的 **JSON 字节 + 末尾 LF** 的 SHA-256（唯一口径）。T 的 `source_persona_id` 必须与 J 完全一致；W4/W5 用 J 校验 T，Q 已 purge 时也不依赖原卡。
+若平台 `dirSync=unsupported`：不得把 T 声明为 durable、不得进入 cleanup_pending/purge；保留 J=index_committed + Q，报告 `DURABILITY_LIMITED`，等待具备目录同步能力的环境/显式决策。
 
 ### 2.5 终态
 
@@ -94,7 +97,7 @@ J phase=cleanup_pending，`tombstone_at`/`tombstone_sha256`/`deletion_commit_seq
 
 在创建 journal / rename / index commit 之前，根锁内必须：
 
-1. 校验全局 ledger 中 `txid` 不存在（跨 Agent）；
+1. 枚举 root 下所有已注册/可安全读取的 Agent，校验全局 ledger **以及所有 Agent 的 pending journal / active marker / quarantine 文件名**中不存在同一 txid（跨 Agent）；
 2. 校验 (agent_id, memory_id) 不存在已有 tombstone（不同 txid）；
 3. 校验目标 O 存在且身份/字节可读；
 4. 校验本 Agent 当前无其他非终态事务；
@@ -128,7 +131,7 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 
 ### W2：rename 已发生，J 仍 prepared/quarantined
 
-证据：O 无；Q 匹配；I 无 txid；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后。
+证据：O 无；Q 匹配；T 无；J phase 可为 prepared 或 quarantined；M phase 可落后；**index v2 可读、可验证，且明确证明当前 txid 未提交、I.seq/ledger 高水位一致**。
 决策：`aborted`：restore Q→O，复核身份后**先删 M，再删 J**。
 
 恢复后的二次崩溃窗口（R2）：
@@ -137,12 +140,17 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 - 决策：已恢复成功，走 abort 清理：先删 M，再删 J；不得再次 rename、不得删除 O、不得写 T。
 - 新增 checkpoint `deletion:original-restored`；崩溃后按本规则幂等完成。
 
+若 index 缺失/损坏/不可验证，或无法证明当前 txid 未提交：**blocked/index_commit_evidence_lost**，保留 Q/J/M，不得先重建 index 再 restore。
 若 O 被占用或 Q 身份不匹配：blocked，保留现场。
-禁止：继续删除、写 T。
+
+### W2bis：quarantined 且 index 证据丢失
+
+证据：J=quarantined（或 prepared+Q 已出现），Q 匹配，O 无，T 无，但 index 缺失/损坏/不含 txid/seq 不可验证。
+决策：**blocked/index_commit_evidence_lost**。不得重建一个不含 txid 的 index 再按 W2 恢复 O，也不得写 T/purge。保留 Q/J/M，doctor 报告。
 
 ### W3：index 已提交，J 仍 quarantined
 
-证据：Q 匹配；O 无；I.txid=txid 且 I.seq=J.deletion_commit_seq（或 J 尚未写入 seq，以 I 回填）；T 无。  
+证据：Q 匹配；O 无；I 可读且 I.txid=txid、I.seq=J.deletion_commit_seq（或 J 尚未写入 seq，以 I 回填）；T 无。若 index 缺失/损坏：blocked/index_commit_evidence_lost，不得继续。  
 决策：**继续删除**：补齐 J phase/seq，写 T，进入 cleanup。  
 禁止：恢复 O。
 
@@ -155,7 +163,7 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 ### W5：Q 已 purge，J/M 未删
 
 证据：Q 无；O 无；T 匹配；I txid/seq 匹配；J cleanup_pending。
-决策：先删 M，再删 J，`complete`；若 M 已缺失，直接删 J。
+决策：若 T 为完整 durable，先删 M 再删 J，`complete`；若 T 仅 file_fsync_only，则**不得 purge/complete**，保留 Q/J/M 并报告 DURABILITY_LIMITED。若 M 已缺失，仍按此规则。
 禁止：重建 O；重复 append T；在 J 删除后再留下 M。
 
 ### W6：证据矛盾
@@ -186,7 +194,7 @@ J 损坏/重复/未知字段/非法 phase；M txid/agent/nonce 不符，或 M ph
 
 - 不可逆点：index 提交（I.txid/seq 与 J 对应）后，禁止恢复 O。
 - 删除历史提交点：T 行 fsync 且（如支持）目录同步；J 记录 hash/seq。
-- `complete`：T 存在 + O/Q 无 + J/M 清理（先删 M 后删 J）。
+- `complete`：T **完整 durable** + O/Q 无 + J/M 清理（先删 M 后删 J）；`file_fsync_only` 不得进入 complete。
 - `aborted`：O 匹配 + T 无 + Q 无 + J/M 清理（先删 M 后删 J）。
 - 不得只凭“文件不在”判定任何终态。
 

@@ -135,3 +135,15 @@ STAGE1B_00_DELIVERY.md
 | C1 | 同一 Agent 行按物理顺序 seq 严格递增且连续；跨 Agent 可交错；验证器检查物理顺序 |
 | C2 | doctor 状态改用 `recovery_needed`；doctor 不取锁，不声称 recovering/恢复完成 |
 | C3 | `openAppend` 明确 `nlink === 1` 拒绝 hardlink；symlink/hardlink/path replacement 三类测试独立 |
+
+## 十一、v0.3 复审定向修订（B1–B4 / C4–C6）
+
+| 项 | 修订 |
+|---|---|
+| B1 | `quarantined` 且 index 缺失/损坏/不含 txid 时直接 `blocked/index_commit_evidence_lost`；存在 pending J 且 Q 已出现时不得重建 index；W2 只在有效 index v2 明确证明未提交时 restore |
+| B2 | 新事务预检扫描 root 下所有 Agent 的 pending journal/marker/quarantine txid；任一不可读/损坏即 fail-closed，不只看 ledger |
+| B3 | journal v2 增加 `source_persona_id`；v2 卡保存原 persona，Legacy/v1 为 null；T/J 逐字段对照，W4/W5 不依赖原卡 |
+| B4 | Export v3 `tombstones.jsonl` 始终必填，空 Agent 为 0 字节、非空时携带过滤行；v1/v2 仍 0 字节；补 Creator/Verifier 正反例 |
+| C4 | `file_fsync_only` 不允许进入 cleanup_pending/purge/complete；保留 index_committed+Q，doctor 报 DURABILITY_LIMITED；不得称 durable |
+| C5 | 明确每个 create/rename/unlink/atomic-replace 的父目录同步集合；rename 源/目标目录都要同步 |
+| C6 | pending 时只允许 `I.seq = ledger_max + 1` 且 `I.last_txid = 唯一 pending J.txid`；其他差值 blocked |
