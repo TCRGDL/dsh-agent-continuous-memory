@@ -103,6 +103,7 @@ UTF-8、无 BOM、LF、每行一个 JSON object，行末必须有 LF；不允许
 
 在根锁内：
 
+0. J 已处于 index_committed，且 J.tombstone_at 已生成并持久化（若为空，先写 J 固定时间，保持 index_committed；之后不得重新生成）；用该值作为本行 `deleted_at`。
 1. 读取并校验现有账本（0 字节合法）。
 2. 若全局 `txid` 已存在：
    - 内容完全一致（含 agent/memory/seq/hash）→ 幂等成功，不追加；
@@ -138,6 +139,7 @@ Tombstone 行在以下条件同时满足时为 durable：
 - journal 记录 txid、source sha256、source bytes、deletion_commit_seq、tombstone hash。
 - tombstone 行与 journal 的映射：`txid`、`agent_id`、`memory_id`、`source_sha256`、`source_bytes`、`source_persona_id`、`deletion_commit_seq` 逐字段相等；**`T.deleted_at === J.tombstone_at`**（T 无 `tombstone_at` 字段，不得改名）。
 - journal 的 `tombstone_sha256` 是 tombstone **完整 JSON 行字节 + 末尾 LF** 的 SHA-256；用于验证 append 后读回内容。
+- W4/W5：`T.deleted_at === J.tombstone_at`；J.tombstone_at 为空或值不同 → blocked，不从 T 静默补齐（方案 A）。
 - journal phase=`cleanup_pending` 当且仅当 tombstone durable 且 hash 匹配。
 - 不得先写 tombstone 后写 journal；顺序是：T durable → journal 记录 hash/phase。若 T 已 durable 但 journal 未推进，恢复按 W4 补齐 journal，不得重复 append。
 

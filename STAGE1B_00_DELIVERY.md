@@ -165,3 +165,13 @@ STAGE1B_00_DELIVERY.md
 - canonical fixture 与 W4/W5 测试同时断言该时间值相等、各自字段名符合 schema。
 
 修订只涉及设计文档；1a-7 的 432 项基线仍是历史回归，不是 1b 设计验证成绩。
+
+## 十三、v0.5 复审定向修订（方案 A）
+
+- 选择**方案 A**：进入 index_committed 后，先固定 `J.tombstone_at` 并持久化，再写 Tombstone。
+- 固定后 `tombstone_at` 不可变；新增 `deletion:tombstone-time-fixed` checkpoint。
+- W3b（T 未 append）复用 J 的时间值，不得重新生成。
+- W4（T durable、J 仍 index_committed）要求 J.tombstone_at 非空且与 T.deleted_at 相等；为空或不一致 → blocked，不从 T 静默补齐。
+- W5 同样校验时间映射；只有 J/T 一致才完成。
+- Index 文档增加规范缩写映射：`I.seq := deletion_commit_seq`，`I.last_txid := last_committed_transaction_id`。
+- 测试计划新增 W3b/W4/W5、时间不一致、时间缺失和 canonical fixture 用例。

@@ -86,6 +86,7 @@ deletion:marker-quarantined
 deletion:index-written
 deletion:journal-index-committed
 deletion:marker-index-committed
+deletion:tombstone-time-fixed
 deletion:tombstone-durable
 deletion:journal-cleanup-pending
 deletion:marker-cleanup-pending

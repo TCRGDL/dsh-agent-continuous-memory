@@ -1,4 +1,4 @@
-# Stage 1b 索引事务元数据与活跃事务标记（rev3）
+﻿# Stage 1b 索引事务元数据与活跃事务标记（rev3）
 
 **状态**：1b-0 冻结候选，修订 B1/C6  
 **目标**：按 journal phase + tombstone 证据定义精确的 index 高水位关系；历史 tombstone 独立验证。
@@ -15,6 +15,8 @@ interface MemoryIndexV2 {
   entries: IndexEntry[];
 }
 ```
+
+规范缩写：I.seq := I.deletion_commit_seq；I.last_txid := I.last_committed_transaction_id。文档中的缩写不再指向其他字段。
 
 ### 1.1 精确语义
 

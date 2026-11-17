@@ -58,6 +58,8 @@ J phase=quarantined，`quarantined_at` 非空；M 可以是 prepared（合法落
 
 J phase=index_committed，`deletion_commit_seq` 非空；O 不存在；Q 存在且匹配；I.last_txid===txid 且 I.seq===J.deletion_commit_seq；T 未要求。
 
+`tombstone_at` 在 index_committed 内分两步：`null`（尚未固定）→ 非空（已固定，不可变）。固定后即使 T 未 append、J 未到 cleanup_pending，也必须沿用该值；不得重新生成。
+
 进入顺序：先写 index → 读回验证 → 再推进 J。J 仍 `quarantined` 但 I 已含 txid 时按 W3 继续。
 
 ### 2.4 `cleanup_pending`
@@ -150,19 +152,25 @@ prepared ──rename+verify──▶ quarantined ──index+readback──▶ 
 
 ### W3：index 已提交，J 仍 quarantined
 
-证据：Q 匹配；O 无；T 无；有效 index v2 含 txid，且 I.seq=L_max+1、I.last_txid=txid（L_max 为排除当前 tx 的历史 ledger 高水位）。若 index 缺失/损坏/不匹配：blocked/index_commit_evidence_lost，不得继续。  
-决策：**继续删除**：补齐 J phase/seq，写 T，进入 cleanup。  
-禁止：恢复 O。
+证据：Q 匹配；O 无；T 无；有效 index v2 含 txid，且 I.seq=L_max+1、I.last_txid=txid（L_max 为排除当前 tx 的历史 ledger 高水位）；J.tombstone_at 可为 null 或已固定。
+决策：**继续删除**。若 J.tombstone_at 为空：生成固定 canonical UTC，先持久化到 J（phase 仍 index_committed），checkpoint `deletion:tombstone-time-fixed`；随后用该时间构造/append T。若已非空：直接复用，不得重新生成。T durable/读回后记录 hash 并推进 cleanup_pending。
+禁止：恢复 O；在 time-fixed 之后重新生成时间。
+
+### W3b：J 时间已固定，T 尚未 append
+
+证据：J phase=index_committed、tombstone_at 非空、T 不存在、Q 匹配、O 无、I txid/seq 匹配。
+决策：复用 J.tombstone_at 构造 canonical T 行并 append；不得重新生成时间；读回后记录 hash，推进 cleanup。新增 checkpoint deletion:tombstone-time-fixed。
 
 ### W4：T 已 durable，J 仍 index_committed
 
-证据：T 匹配且 `T.deleted_at === J.tombstone_at`；Q 存在；O 无；I.seq=T.deletion_commit_seq、I.last_txid=txid；J phase 未到 cleanup_pending。  
-决策：补 J `cleanup_pending`/tombstone hash，purge Q。  
+证据：T 匹配；J.tombstone_at 非空且 `T.deleted_at === J.tombstone_at`；Q 存在；O 无；I.seq=T.deletion_commit_seq、I.last_txid=txid；J phase 未到 cleanup_pending。
+决策：补 J `cleanup_pending`/tombstone hash，purge Q。
+若 J.tombstone_at 为空：blocked（方案 A 下 W4 不应出现空时间；不得从 T 静默补齐）。若非空但不一致：blocked。
 禁止：重复 append 不同 T；跳过 J 推进 purge。
 
 ### W5：Q 已 purge，J/M 未删
 
-证据：Q 无；O 无；T 匹配且 `T.deleted_at === J.tombstone_at`；I.seq=T.deletion_commit_seq、I.last_txid=txid；J cleanup_pending。
+证据：Q 无；O 无；T 匹配；J.tombstone_at 非空且 `T.deleted_at === J.tombstone_at`；I.seq=T.deletion_commit_seq、I.last_txid=txid；J cleanup_pending。
 决策：若 T 为完整 durable，先删 M 再删 J，`complete`；若 T 仅 file_fsync_only，则**不得 purge/complete**，保留 Q/J/M 并报告 DURABILITY_LIMITED。若 M 已缺失，仍按此规则。
 禁止：重建 O；重复 append T；在 J 删除后再留下 M。
 
@@ -187,7 +195,7 @@ J 损坏/重复/未知字段/非法 phase；M txid/agent/nonce 不符，或 M ph
 - 完成分支重复执行不改文件。
 - T 已存在且内容完全一致：幂等，不 append。
 - T 已存在但内容不同/不同 Agent：blocked。
-- cleanup_pending + Q 已无 + T 有效：先删 M，再删 J，complete。
+- cleanup_pending + Q 已无 + T 有效：若 T 完整 durable 且 J/T 时间一致，先删 M 再删 J，complete；时间不一致/为空 → blocked。
 - index_committed + I 已含 txid/seq：不重复写 I，只推进后续。
 
 ## 六、完成条件与不可逆点

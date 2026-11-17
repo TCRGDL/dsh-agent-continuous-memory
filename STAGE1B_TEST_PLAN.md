@@ -158,3 +158,14 @@
 | C4 | dirSync=unsupported 时只到 index_committed + Q；不得 cleanup_pending/purge/complete；doctor 报 DURABILITY_LIMITED；不得声称 durable |
 | C5 | rename O→Q 同步 memories+quarantine 两个父目录；恢复同步两个；purge 只同步 quarantine；journal/marker/index 同步 agentDir；tombstone 创建/append 同步 root |
 | C6 | W1/W2 无当前 T 时 I.seq=L_max、last=L_last；W3 无 T 且 I 含 txid 时 I.seq=L_max+1；W4/W5 T 存在时 I.seq=T.seq；任何不符 blocked |
+
+## 十三、v0.5 复审新增测试（方案 A 时间时序）
+
+| 项 | 测试 |
+|---|---|
+| W3b | J=index_committed、tombstone_at 已固定、T 未 append；在 `deletion:tombstone-time-fixed` 后 kill；重启必须复用 J 的时间值构造 T，不得重新生成 |
+| W4 | 在 `deletion:tombstone-durable` 后 kill；J 仍 index_committed 且 tombstone_at 非空；重启验证 `T.deleted_at === J.tombstone_at`，补 hash 后 cleanup |
+| W5 | Q 已 purge、J/M 未清理；验证时间映射，J/T 一致才完成 |
+| 时间不一致 | J.tombstone_at 非空但与 T.deleted_at 不同 → blocked，不覆盖任一方 |
+| 时间缺失 | T 存在但 J.tombstone_at 为空 → blocked（方案 A 不从 T 补齐） |
+| canonical | 固定 fixture 逐字节验证 T 行 + LF hash，同时断言 `T.deleted_at === J.tombstone_at` 且 T 无 `tombstone_at` |
