@@ -1522,11 +1522,57 @@ skipped:
 
 ---
 
-## CURRENT — stage 1b-1: FsOpsV1b and CLI lock fixes (446 tests)
+## HISTORICAL — stage 1b-1: FsOpsV1b and CLI lock fixes (446 tests)
 
 recorded_at: 2026-11-18T13:58:02.8514103+08:00
 source_sha256: 26823f23a783d89413f2bd880536b5a7bc4a6e397808e3282bbbba530705298c  (tracked files except this log)
 commit:        fd106270781789eee588fc38f9b86bf9964b6a9d
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 446
+  ℹ suites 31
+  ℹ pass 436
+  ℹ fail 0
+  ℹ skipped 10
+  exit=0
+
+pnpm test:single
+  ℹ tests 446
+  ℹ suites 31
+  ℹ pass 436
+  ℹ fail 0
+  ℹ skipped 10
+  exit=0
+
+skipped:
+  ﹣ backup_rejects_linked_policy_file (19.0649ms) # cannot create file links
+  ﹣ cli_verify_rejects_symlinked_archive (238.4215ms) # cannot create file links in this environment
+  ﹣ memory directories and files are owner-only on POSIX (0.3168ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.128ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ openAppend_rejects_symlink_when_platform_allows (2.0992ms) # cannot create file symlinks here
+  ﹣ refuses a file link to a memory file (26.4709ms) # cannot create file links here
+  ﹣ migrate_rejects_symlinked_identity (5.7397ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_identity (5.8378ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_current (5.9553ms) # cannot create file links in this environment
+  ﹣ migrate_noop_rejects_unsafe_initialized_workspace (32.7171ms) # cannot create file links in this environment
+
+---
+
+## CURRENT — stage 1b-1: FsOpsV1b and CLI lock fixes (446 tests)
+
+recorded_at: 2026-11-18T13:58:02.8514103+08:00
+source_sha256: eb7f23296e46963d3eecb00628b2a6a176e2a8f8b464e1cda13bcf718b7ad9b3  (tracked files except this log)
+commit:        cbd19bbfe7d3d08ce94b329dd620699d46dc8ca2
 os: Windows 11 (win32 x64)
 node: v24.21.0
 pnpm: 11.28.5
