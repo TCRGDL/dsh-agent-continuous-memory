@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Public entry point — the only file that may know about the host runtime.
  *
  * Everything below this layer (core, storage, indexing, review) is plain Node
@@ -77,6 +77,7 @@ export { buildReviewPack, exclusionReason, scanText } from './review/review-pack
 
 export {
   AppError,
+  DurabilityLimitedError,
   NotFoundError,
   PolicyError,
   SecurityError,

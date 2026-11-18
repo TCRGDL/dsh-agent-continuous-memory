@@ -117,6 +117,16 @@ export class RecoveryIncompleteError extends AppError {
   }
 }
 
+/**
+ * The platform cannot prove directory-entry durability. Deletion must stop
+ * before any irreversible cleanup and preserve the existing evidence.
+ */
+export class DurabilityLimitedError extends AppError {
+  constructor(message: string) {
+    super('DURABILITY_LIMITED', message);
+  }
+}
+
 /** Requested object does not exist where the caller is allowed to look. */
 export class NotFoundError extends AppError {
   constructor(message: string) {

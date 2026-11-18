@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, describe, test } from 'node:test';
 import { testService } from '../support/service-fixture.ts';
+import { nodeFsOps } from '../src/core/fsops.ts';
+import { AgentLock } from '../src/core/lock.ts';
+import { readDeletionJournal, stageDeletion } from '../src/storage/deletion.ts';
 
 const dirs: string[] = [];
 const CLI = join(process.cwd(), 'src', 'cli.ts');
@@ -46,8 +49,56 @@ describe('CLI lock entry fixes', () => {
       body: 'body',
     });
     const result = run(root, ['delete', '--agent', 'agent_a', '--id', card.meta.id]);
+    if (nodeFsOps.durability().dirSync === 'unsupported') {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /DURABILITY_LIMITED/);
+      assert.equal(existsSync(card.filePath), true);
+      return;
+    }
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(card.filePath), false);
+  });
+
+  test('cli_lock_conflict_fails_and_releases_nothing', () => {
+    const root = tempDir();
+    const lock = AgentLock.acquire(root);
+    try {
+      const blocked = run(root, ['init', '--agent', 'agent_a']);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /LOCKED/);
+    } finally {
+      lock.release();
+    }
+    const ok = run(root, ['init', '--agent', 'agent_a']);
+    assert.equal(ok.status, 0, ok.stderr);
+  });
+
+  test('cli_failed_delete_releases_the_lock_for_the_next_command', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const failed = run(root, ['delete', '--agent', 'agent_a', '--id', 'mem-20260101-000000-abcdef']);
+    assert.equal(failed.status, 1, failed.stderr);
+    const next = run(root, ['reindex', '--agent', 'agent_a']);
+    assert.equal(next.status, 0, next.stderr);
+  });
+
+  test('cli_reindex_honours_pending_recovery_on_supported_platforms', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'pending', body: 'body' });
+    const staged = stageDeletion(service.store, card.meta.id);
+    const result = run(root, ['reindex', '--agent', 'agent_a']);
+    if (nodeFsOps.durability().dirSync === 'unsupported') {
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /DURABILITY_LIMITED/);
+      assert.equal(readDeletionJournal(service.store).length, 1);
+      assert.equal(existsSync(staged.quarantinePath), true);
+      return;
+    }
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(card.filePath), true);
   });
 
   test('cli_reindex_uses_the_locked_service_entry', () => {

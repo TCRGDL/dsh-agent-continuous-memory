@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { MemoryService } from '../src/core/memory-service.ts';
 import { readDeletionJournal, stageDeletion } from '../src/storage/deletion.ts';
 import { agentIndexPath } from '../src/core/paths.ts';
 import { testService } from '../support/service-fixture.ts';
-
+import { testFsOps } from '../support/test-fsops.ts';
 const dirs: string[] = [];
 
 function tempDir(): string {
@@ -66,7 +66,7 @@ describe('recovery and index persistence require the root lock', () => {
     const root = tempDir();
     const writer = testService({ root, agentId: 'agent_a' });
     writer.init();
-    const reader = new MemoryService({ root, agentId: 'agent_a' });
+    const reader = new MemoryService({ root, agentId: 'agent_a', fsOps: testFsOps });
     assert.throws(() => reader.reindex(), { name: 'LockError' });
   });
 
@@ -76,7 +76,7 @@ describe('recovery and index persistence require the root lock', () => {
     writer.init();
     writer.create({ contentClass: 'distilled', kind: 'event', title: 'search me', body: 'needle' });
     rmSync(agentIndexPath(root, 'agent_a'), { force: true });
-    const reader = new MemoryService({ root, agentId: 'agent_a' });
+    const reader = new MemoryService({ root, agentId: 'agent_a', fsOps: testFsOps });
     const hits = reader.search('needle');
     assert.equal(hits.length, 1);
     assert.equal(existsSync(agentIndexPath(root, 'agent_a')), false);
@@ -86,7 +86,7 @@ describe('recovery and index persistence require the root lock', () => {
     const f = stagedFixture();
     const lock = AgentLock.acquire(f.root);
     try {
-      const reader = new MemoryService({ root: f.root, agentId: 'agent_a', lock });
+      const reader = new MemoryService({ root: f.root, agentId: 'agent_a', lock, fsOps: testFsOps });
       const record = reader.read(f.card.meta.id);
       assert.equal(record.meta.id, f.card.meta.id);
       assert.equal(existsSync(f.staged.quarantinePath), false);
@@ -118,7 +118,7 @@ describe('recovery and index persistence require the root lock', () => {
     writer.init();
     writer.create({ contentClass: 'distilled', kind: 'event', title: 'needle', body: 'needle' });
     rmSync(agentIndexPath(root, 'agent_a'), { force: true });
-    const reader = new MemoryService({ root, agentId: 'agent_a' });
+    const reader = new MemoryService({ root, agentId: 'agent_a', fsOps: testFsOps });
     assert.equal(reader.search('needle').length, 1);
     assert.equal(existsSync(agentIndexPath(root, 'agent_a')), false);
   });

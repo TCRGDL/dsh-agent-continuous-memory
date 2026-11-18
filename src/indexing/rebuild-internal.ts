@@ -14,7 +14,7 @@ import { IntegrityError } from '../core/errors.ts';
 import { writeIndex } from './indexer.ts';
 
 export function rebuildIndexWith(store: LocalMemoryStore, read: ReadBytes): MemoryIndex {
-  const scan = scanMemories(store.memoriesDirPath(), store.agentId, read);
+  const scan = scanMemories(store.memoriesDirPath(), store.agentId, read, store.fsOps);
   const bad = scan.issues.filter((issue) => issue.severity === 'integrity');
   if (bad.length > 0) {
     throw new IntegrityError(

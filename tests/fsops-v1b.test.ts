@@ -1,5 +1,6 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   truncateSync,
   writeFileSync,
@@ -24,7 +26,10 @@ import type { DurabilityCapabilities, FsOpsV1b } from '../src/core/fsops.ts';
 import { syncDirectory } from '../src/core/fs-safe.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
+import { stageDeletion, readDeletionJournal } from '../src/storage/deletion.ts';
+import { LocalMemoryStore } from '../src/storage/local-store.ts';
 import { testService } from '../support/service-fixture.ts';
+import { testFsOps } from '../support/test-fsops.ts';
 
 const dirs: string[] = [];
 
@@ -207,7 +212,7 @@ describe('FsOpsV1b', () => {
       title: 'faulted delete',
       body: 'body',
     });
-    const ops = createFaultFsOps(nodeFsOps, [{ op: 'rename', at: 2 }]);
+    const ops = createFaultFsOps(testFsOps, [{ op: 'rename', at: 2 }]);
     const lock = AgentLock.acquire(root);
     try {
       assert.throws(
@@ -217,6 +222,146 @@ describe('FsOpsV1b', () => {
       );
       assert.equal(existsSync(card.filePath), true);
       assert.equal(readdirSync(join(root, 'agents', 'agent_a', 'quarantine')).length, 0);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('openAppend_requires_an_explicit_root', () => {
+    const dir = tempDir();
+    const file = join(dir, 'ledger.jsonl');
+    assert.throws(
+      () => (nodeFsOps.openAppend as unknown as (p: string) => number)(file),
+      { name: 'SecurityError' },
+    );
+    assert.throws(() => nodeFsOps.openAppend(file, tempDir()), { name: 'SecurityError' });
+  });
+
+  test('openAppend_rejects_insecure_existing_mode_on_posix', (t) => {
+    if (process.platform === 'win32') return t.skip('POSIX mode bits do not apply on Windows');
+    const dir = tempDir();
+    const file = join(dir, 'ledger.jsonl');
+    writeFileSync(file, 'x');
+    chmodSync(file, 0o644);
+    assert.throws(() => nodeFsOps.openAppend(file, dir), { name: 'SecurityError' });
+    chmodSync(file, 0o600);
+    const fd = nodeFsOps.openAppend(file, dir);
+    nodeFsOps.close(fd);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+  });
+
+  test('openAppend_close_rejects_symlink_swap_to_original_inode', (t) => {
+    const dir = tempDir();
+    const file = join(dir, 'ledger.jsonl');
+    const actual = join(dir, 'ledger.actual');
+    const fd = nodeFsOps.openAppend(file, dir);
+    nodeFsOps.write(fd, Buffer.from('x\n'), 0, 2);
+    try {
+      renameSync(file, actual);
+    } catch {
+      nodeFsOps.close(fd);
+      return t.skip('cannot rename an open file in this environment');
+    }
+    try {
+      symlinkSync(actual, file, 'file');
+    } catch {
+      try {
+        nodeFsOps.close(fd);
+      } catch {
+        // The path is already missing after the rename; close may reject it.
+      }
+      return t.skip('cannot create file symlinks here');
+    }
+    assert.throws(() => nodeFsOps.close(fd), { name: 'SecurityError' });
+  });
+
+  test('deletion_is_refused_when_directory_sync_is_unsupported', () => {
+    const root = tempDir();
+    const unsupported: FsOpsV1b = {
+      ...nodeFsOps,
+      durability: () => ({ fileFsync: true, dirSync: 'unsupported', platform: 'win32' }),
+    };
+    const service = testService({ root, agentId: 'agent_a', fsOps: unsupported });
+    service.init();
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'event',
+      title: 'must stay',
+      body: 'body',
+    });
+    assert.throws(() => service.remove(card.meta.id), { code: 'DURABILITY_LIMITED' });
+    assert.equal(existsSync(card.filePath), true);
+    assert.deepEqual(readDeletionJournal(service.store), []);
+  });
+
+  test('recovery_refuses_to_touch_pending_evidence_when_unsupported', () => {
+    const root = tempDir();
+    const supported = testService({ root, agentId: 'agent_a' });
+    supported.init();
+    const card = supported.create({
+      contentClass: 'distilled',
+      kind: 'event',
+      title: 'pending',
+      body: 'body',
+    });
+    const staged = stageDeletion(supported.store, card.meta.id);
+    const unsupported: FsOpsV1b = {
+      ...nodeFsOps,
+      durability: () => ({ fileFsync: true, dirSync: 'unsupported', platform: 'win32' }),
+    };
+    const lock = AgentLock.acquire(root);
+    try {
+      const service = new MemoryService({ root, agentId: 'agent_a', lock, fsOps: unsupported });
+      assert.throws(() => service.recoverDeletions(), { code: 'DURABILITY_LIMITED' });
+      assert.equal(readDeletionJournal(supported.store).length, 1);
+      assert.equal(existsSync(staged.quarantinePath), true);
+      assert.equal(existsSync(card.filePath), false);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('scan_uses_the_injected_readdir', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const ops = createFaultFsOps(testFsOps, [{ op: 'readdir', at: 1 }]);
+    const store = new LocalMemoryStore(root, 'agent_a', { fsOps: ops });
+    assert.throws(() => store.scan(), { code: 'EIO' });
+    assert.equal(ops.calls.readdir, 1);
+  });
+
+  test('scan_uses_the_injected_open_read', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const ops = createFaultFsOps(testFsOps, [{ op: 'openRead', at: 1 }]);
+    const store = new LocalMemoryStore(root, 'agent_a', { fsOps: ops });
+    assert.throws(() => store.scan(), { code: 'EIO' });
+    assert.equal(ops.calls.openRead, 1);
+  });
+
+  test('remove_aborts_before_staging_when_scan_readdir_fails', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({
+      contentClass: 'distilled',
+      kind: 'event',
+      title: 'scan fault',
+      body: 'body',
+    });
+    const ops = createFaultFsOps(testFsOps, [{ op: 'readdir', at: 1 }]);
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => new MemoryService({ root, agentId: 'agent_a', lock, fsOps: ops }).remove(card.meta.id),
+        { code: 'EIO' },
+      );
+      assert.equal(existsSync(card.filePath), true);
+      assert.deepEqual(readDeletionJournal(service.store), []);
     } finally {
       lock.release();
     }

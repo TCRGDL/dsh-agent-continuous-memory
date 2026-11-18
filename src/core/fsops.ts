@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Filesystem seam.
  *
  * Stage 1a kept a minimal subset for cards. Stage 1b-1 grows the same object
@@ -61,7 +61,7 @@ export interface FsOpsV1b extends FsOps {
   mkdir(path: string, mode: number): void;
   /** Sorted names, so scans are deterministic. */
   readdir(path: string): string[];
-  openAppend(path: string, rootReal?: string): number;
+  openAppend(path: string, rootReal: string): number;
   fsyncDir(path: string): void;
   durability(): DurabilityCapabilities;
   clock(): Date;
@@ -121,8 +121,10 @@ export const nodeFsOps: FsOpsV1b = {
     let problem: Error | null = null;
     if (target !== undefined) {
       try {
-        const current = statSync(target.path, { bigint: true });
-        if (current.dev !== target.dev || current.ino !== target.ino) {
+        const current = lstatSync(target.path, { bigint: true });
+        if (!current.isFile() || current.isSymbolicLink() || current.nlink > 1n) {
+          problem = new SecurityError('append target is no longer a plain single-link file');
+        } else if (current.dev !== target.dev || current.ino !== target.ino) {
           problem = new SecurityError('append target changed before close; refusing to trust the write');
         }
       } catch (error) {
@@ -164,13 +166,17 @@ export const nodeFsOps: FsOpsV1b = {
   nonce: () => randomBytes(8).toString('hex'),
   checkpoint: () => {},
   openAppend: (path, rootReal) => {
+    if (typeof rootReal !== 'string' || rootReal.length === 0) {
+      throw new SecurityError('openAppend requires an explicit memory root');
+    }
     const parent = dirname(path);
     const realParent = realpathSync.native(parent);
     if (realParent !== resolve(parent)) {
       throw new SecurityError('openAppend refuses a symlinked or non-canonical parent path');
     }
-    if (rootReal !== undefined) {
-      const rel = relative(rootReal, realParent);
+    const realRoot = realpathSync.native(rootReal);
+    {
+      const rel = relative(realRoot, realParent);
       if (rel.startsWith('..') || rel === '..') {
         throw new SecurityError('openAppend path escapes the memory root');
       }
@@ -202,6 +208,9 @@ export const nodeFsOps: FsOpsV1b = {
       }
       if (before !== null && (after.dev !== before.dev || after.ino !== before.ino)) {
         throw new SecurityError('openAppend target was replaced between check and open');
+      }
+      if (process.platform !== 'win32' && (after.mode & 0o777n) !== 0o600n) {
+        throw new SecurityError('openAppend refuses a file whose POSIX mode is not 0600');
       }
       if (after.size > TOMBSTONE_MAX_BYTES) {
         throw new SecurityError(`tombstone ledger exceeds ${TOMBSTONE_MAX_BYTES} bytes`);

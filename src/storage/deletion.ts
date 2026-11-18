@@ -22,6 +22,7 @@
 
 import { dirname, join } from 'node:path';
 import {
+  DurabilityLimitedError,
   IntegrityError,
   JournalCorruptError,
   PartialCommitError,
@@ -284,12 +285,18 @@ interface JournalRecordJson {
   stagedAt: string;
 }
 
+function requireDirSync(store: LocalMemoryStore, dir: string): void {
+  if (syncDirectory(store.fsOps, dir) !== 'dir_sync') {
+    throw new DurabilityLimitedError(`directory sync is unsupported for ${dir}`);
+  }
+}
+
 function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
   if (records.length === 0) {
     const file = journalPath(store);
     if (lstatOrNull(file, store.fsOps) !== null) {
       store.fsOps.unlink(file);
-      syncDirectory(store.fsOps, store.agentDirPath());
+      requireDirSync(store, store.agentDirPath());
     }
     return;
   }
@@ -306,7 +313,7 @@ function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]
   }));
 
   writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(serialised, null, 2)}\n`, store.fsOps);
-  syncDirectory(store.fsOps, store.agentDirPath());
+  requireDirSync(store, store.agentDirPath());
 }
 
 export interface StagedDeletion {
@@ -320,6 +327,9 @@ export interface StagedDeletion {
  * (index rebuild, restore on failure, purge on success).
  */
 export function stageDeletion(store: LocalMemoryStore, memoryId: string): StagedDeletion {
+  if (store.fsOps.durability().dirSync !== 'supported') {
+    throw new DurabilityLimitedError('refusing to start a deletion without directory-sync durability');
+  }
   const originalPath = store.memoryFilePathFor(memoryId);
   const identity = fileIdentity(originalPath, store.fsOps);
   if (identity === null) {
@@ -356,8 +366,8 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
 
   try {
     renameWithRetry(originalPath, quarantinePath, 6, store.fsOps);
-    syncDirectory(store.fsOps, dirname(originalPath));
-    syncDirectory(store.fsOps, dirname(quarantinePath));
+    requireDirSync(store, dirname(originalPath));
+    requireDirSync(store, dirname(quarantinePath));
   } catch (error) {
     writeDeletionJournal(
       store,
@@ -371,8 +381,8 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   if (moved === null || moved.dev !== identity.dev || moved.ino !== identity.ino) {
     try {
       renameWithRetry(quarantinePath, originalPath, 6, store.fsOps);
-      syncDirectory(store.fsOps, dirname(quarantinePath));
-      syncDirectory(store.fsOps, dirname(originalPath));
+      requireDirSync(store, dirname(quarantinePath));
+      requireDirSync(store, dirname(originalPath));
     } catch {
       // leave the journal entry; recoverDeletions() will report it
     }
@@ -432,6 +442,9 @@ export function markIndexed(
  * restored and verified; otherwise the quarantine file and journal stay put.
  */
 export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
+  if (store.fsOps.durability().dirSync !== 'supported') {
+    throw new DurabilityLimitedError('refusing to restore without directory-sync durability');
+  }
   const { record, originalPath, quarantinePath } = staged;
 
   const movedIdentity = fileIdentity(quarantinePath, store.fsOps);
@@ -450,8 +463,8 @@ export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): 
 
   try {
     renameWithRetry(quarantinePath, originalPath, 6, store.fsOps);
-    syncDirectory(store.fsOps, dirname(quarantinePath));
-    syncDirectory(store.fsOps, dirname(originalPath));
+    requireDirSync(store, dirname(quarantinePath));
+    requireDirSync(store, dirname(originalPath));
   } catch {
     return false;
   }
@@ -469,6 +482,9 @@ export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): 
 
 /** Purge a quarantined file after a successful index commit. */
 export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
+  if (store.fsOps.durability().dirSync !== 'supported') {
+    throw new DurabilityLimitedError('refusing to purge quarantine without directory-sync durability');
+  }
   const { record, quarantinePath } = staged;
   const identity = fileIdentity(quarantinePath, store.fsOps);
   if (identity === null) {
@@ -486,7 +502,7 @@ export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): bo
   if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino }, store.fsOps)) {
     return false;
   }
-  syncDirectory(store.fsOps, dirname(quarantinePath));
+  requireDirSync(store, dirname(quarantinePath));
   writeDeletionJournal(
     store,
     readDeletionJournal(store).filter((entry) => entry.txid !== record.txid),
@@ -514,6 +530,11 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
   };
   const records = readDeletionJournal(store);
   if (records.length === 0) return report;
+  if (store.fsOps.durability().dirSync !== 'supported') {
+    throw new DurabilityLimitedError(
+      `cannot recover ${records.length} pending deletion(s): directory sync is unsupported; evidence left untouched`,
+    );
+  }
 
   const quarantineDir = store.quarantineDirPath(false);
   const remaining: DeletionRecord[] = [];

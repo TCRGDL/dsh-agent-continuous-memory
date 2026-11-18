@@ -12,6 +12,7 @@
 
 import { randomBytes } from 'node:crypto';
 import {
+  DurabilityLimitedError,
   IntegrityError,
   LockError,
   PartialCommitError,
@@ -432,6 +433,11 @@ export class MemoryService {
   remove(memoryId: string): void {
     this.assertWriteLock();
     this.ensureRecovered();
+    if (this.store.fsOps.durability().dirSync !== 'supported') {
+      throw new DurabilityLimitedError(
+        'refusing to delete: directory sync is unsupported; the card and journal were left untouched',
+      );
+    }
     // Deleting first and failing to rebuild afterwards would leave a card gone
     // while the old index still lists it.
     this.assertStoreHealthy();

@@ -14,10 +14,11 @@
  * partial list would make readable memories look deleted.
  */
 
-import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { MEMORY_ID_RE } from '../core/access-policy.ts';
 import { readFileVerified } from '../core/fs-safe.ts';
+import { nodeFsOps } from '../core/fsops.ts';
+import type { FsOpsV1b } from '../core/fsops.ts';
 import { UntrustedFileError, ValidationError } from '../core/errors.ts';
 import { sha256 } from '../core/hash.ts';
 import { parseStoredCard } from './frontmatter.ts';
@@ -47,12 +48,14 @@ export type ReadBytes = (path: string) => Buffer;
 export function scanMemories(
   memoriesDir: string,
   agentId: string,
-  read: ReadBytes = readFileVerified,
+  read: ReadBytes | undefined = undefined,
+  ops: FsOpsV1b = nodeFsOps,
 ): ScanResult {
+  const readBytes: ReadBytes = read ?? ((path) => readFileVerified(path, path, ops));
   const records: MemoryRecord[] = [];
   const issues: StoreIssue[] = [];
 
-  const names = readdirSync(memoriesDir)
+  const names = ops.readdir(memoriesDir)
     .filter((entry) => entry.endsWith('.md'))
     .sort();
 
@@ -65,7 +68,7 @@ export function scanMemories(
 
     const filePath = join(memoriesDir, name);
     try {
-      const bytes = read(filePath);
+      const bytes = readBytes(filePath);
       const { meta, body } = parseStoredCard(bytes.toString('utf8'), filePath);
 
       if (meta.agentId !== agentId) {

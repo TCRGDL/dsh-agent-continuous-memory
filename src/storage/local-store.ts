@@ -1,4 +1,4 @@
-﻿/**
+/**
  * File-level storage for one agent.
  *
  * This layer knows nothing about kinds, validation or semantics — but it does
@@ -68,6 +68,7 @@ export class LocalMemoryStore {
       this.root,
       ['agents', this.agentId, 'memories'],
       create,
+      this.fsOps,
     );
     if (!memoriesDir) return null;
 
@@ -165,7 +166,7 @@ export class LocalMemoryStore {
   scan(): ScanResult {
     const result = this.layout(false);
     if (!result) return { records: [], issues: [] };
-    return scanMemories(result.memoriesDir, this.agentId);
+    return scanMemories(result.memoriesDir, this.agentId, undefined, this.fsOps);
   }
 
   /** Readable memories, newest first. Corrupt files are reported by `scan()`. */
