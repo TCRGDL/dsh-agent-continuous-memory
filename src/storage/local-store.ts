@@ -11,7 +11,8 @@
  * filesystem checks run.
  */
 
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { NotFoundError, SecurityError, UntrustedFileError } from '../core/errors.ts';
 import { assertAgentId, assertMemoryId } from '../core/access-policy.ts';
 import { memoryFilePath, resolveMemoryRoot } from '../core/paths.ts';
@@ -24,11 +25,12 @@ import {
 } from '../core/fs-safe.ts';
 import type { FileIdentity } from '../core/fs-safe.ts';
 import { nodeFsOps } from '../core/fsops.ts';
-import type { FsOps } from '../core/fsops.ts';
+import type { FsOpsV1b } from '../core/fsops.ts';
 import { parseStoredCard, serializeMemory } from './frontmatter.ts';
 import { scanMemories } from './scan.ts';
 import type { ScanResult } from './scan.ts';
 import { sha256 } from '../core/hash.ts';
+import { syncDirectory } from '../core/fs-safe.ts';
 import { assertStoreWriteCapability } from './write-authorization.ts';
 import type { StoreWriteCapability } from './write-authorization.ts';
 import type { MemoryRecord, StoredMeta } from '../core/memory-types.ts';
@@ -39,9 +41,9 @@ export class LocalMemoryStore {
   readonly root: string;
   readonly agentId: string;
   /** Filesystem seam; production uses node:fs, tests may inject faults. */
-  readonly fsOps: FsOps;
+  readonly fsOps: FsOpsV1b;
 
-  constructor(root: string | undefined, agentId: string, options: { fsOps?: FsOps } = {}) {
+  constructor(root: string | undefined, agentId: string, options: { fsOps?: FsOpsV1b } = {}) {
     this.fsOps = options.fsOps ?? nodeFsOps;
     const resolved = resolveMemoryRoot(root);
     // Canonicalise once so a junctioned parent cannot make two spellings of the
@@ -57,10 +59,10 @@ export class LocalMemoryStore {
   private layout(create: boolean): { agentDir: string; memoriesDir: string } | null {
     if (!existsSync(this.root)) {
       if (!create) return null;
-      mkdirSync(this.root, { recursive: true, mode: DIR_MODE });
+      this.fsOps.mkdir(this.root, DIR_MODE);
     }
 
-    const agentDir = ensureSafeSubdir(this.root, ['agents', this.agentId], create);
+    const agentDir = ensureSafeSubdir(this.root, ['agents', this.agentId], create, this.fsOps);
     if (!agentDir) return null;
     const memoriesDir = ensureSafeSubdir(
       this.root,
@@ -108,7 +110,7 @@ export class LocalMemoryStore {
    * construction: `scan()` only ever reads `memories/`.
    */
   quarantineDirPath(create: boolean): string | null {
-    return ensureSafeSubdir(this.root, ['agents', this.agentId, 'quarantine'], create);
+    return ensureSafeSubdir(this.root, ['agents', this.agentId, 'quarantine'], create, this.fsOps);
   }
 
   exists(memoryId: string): boolean {
@@ -183,7 +185,8 @@ export class LocalMemoryStore {
     if (record.filePath !== expected) {
       throw new SecurityError('refusing to delete a file outside the expected path');
     }
-    rmSync(record.filePath);
+    this.fsOps.unlink(record.filePath);
+    syncDirectory(this.fsOps, dirname(record.filePath));
   }
 
   /**

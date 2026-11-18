@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * Small CLI over the library. Dependency-free and boring on purpose: every
  * command maps to one service call, so tests and humans exercise the same code.
@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MemoryService } from './core/memory-service.ts';
-import { rebuildIndex, summarizeIndex } from './indexing/indexer.ts';
+import { summarizeIndex } from './indexing/indexer.ts';
 import { loadPolicy, setPolicyFlag } from './core/access-policy.ts';
 import { buildReviewPack } from './review/review-pack.ts';
 import { UsageError, ValidationError } from './core/errors.ts';
@@ -228,7 +228,7 @@ function main(argv: readonly string[]): number {
   try {
     switch (command) {
     case 'init': {
-      const service = serviceFrom(args);
+      const service = serviceFrom(args, false, lock);
       const report = service.init();
       // Reaching this line means recovery had nothing unresolved.
       console.log(`initialised agent ${service.agentId} at ${service.store.memoriesDirPath()}`);
@@ -327,7 +327,7 @@ function main(argv: readonly string[]): number {
     }
 
     case 'delete': {
-      const service = serviceFrom(args);
+      const service = serviceFrom(args, false, lock);
       const id = required(args, 'id');
       service.remove(id);
       console.log(`deleted ${id}`);
@@ -335,8 +335,8 @@ function main(argv: readonly string[]): number {
     }
 
     case 'reindex': {
-      const service = serviceFrom(args);
-      console.log(summarizeIndex(rebuildIndex(service.store)));
+      const service = serviceFrom(args, false, lock);
+      console.log(summarizeIndex(service.reindex()));
       return 0;
     }
 

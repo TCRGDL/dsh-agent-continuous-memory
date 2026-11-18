@@ -31,6 +31,8 @@ import '../tests/export-create.test.ts';
 import '../tests/export-v2.test.ts';
 import '../tests/schema-v2.test.ts';
 import '../tests/write-authorization.test.ts';
+import '../tests/cli-lock-fixes.test.ts';
+import '../tests/fsops-v1b.test.ts';
 import '../tests/recovery-lock.test.ts';
 import '../tests/cli-readonly.test.ts';
 import '../tests/e2e-system.test.ts';

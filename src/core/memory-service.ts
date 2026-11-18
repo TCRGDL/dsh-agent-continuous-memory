@@ -43,7 +43,7 @@ import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
 import type { AgentLock } from './lock.ts';
 import type { FileIdentity } from './fs-safe.ts';
-import type { FsOps } from './fsops.ts';
+import type { FsOpsV1b } from './fsops.ts';
 import { writeCardStatus } from '../storage/card-update.ts';
 import { issueStoreWriteCapability } from '../storage/write-authorization.ts';
 import { normalizeCreateInput } from './create-input.ts';
@@ -102,7 +102,7 @@ export interface MemoryServiceOptions {
   root?: string;
   agentId: string;
   /** Filesystem seam (stage 1a-4); tests inject faults, production omits it. */
-  fsOps?: FsOps;
+  fsOps?: FsOpsV1b;
   /** Trusted host binding; required for v2 creation and updates. */
   trustedSession?: TrustedSession;
   /** Root lock acquired by the host/CLI; required for every write. */

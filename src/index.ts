@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Public entry point — the only file that may know about the host runtime.
  *
  * Everything below this layer (core, storage, indexing, review) is plain Node
@@ -50,7 +50,7 @@ export type { CreateBackupOptions } from './backup/create.ts';
 export { verifyArchive } from './backup/verify.ts';
 export type { ArchiveKind, BackupManifest, ExportManifest, VerifyReport } from './backup/verify.ts';
 export type { LockInfo, LockStatus } from './core/lock.ts';
-export type { FaultPlan, FaultingFsOps, FsOps } from './core/fsops.ts';
+export type { DurabilityCapabilities, FaultPlan, FaultingFsOps, FsOps, FsOpsV1b } from './core/fsops.ts';
 export {
   certaintyOf,
   classifiedByOf,

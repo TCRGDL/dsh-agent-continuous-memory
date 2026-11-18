@@ -20,9 +20,7 @@
  * next start.
  */
 
-import { renameSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import {
   IntegrityError,
   JournalCorruptError,
@@ -36,9 +34,13 @@ import {
   lstatOrNull,
   readFileVerified,
   removeIfSameFile,
+  renameWithRetry,
+  syncDirectory,
   writeFileAtomic,
 } from '../core/fs-safe.ts';
 import type { FileIdentity } from '../core/fs-safe.ts';
+import { nodeFsOps } from '../core/fsops.ts';
+import type { FsOpsV1b } from '../core/fsops.ts';
 import type { LocalMemoryStore } from './local-store.ts';
 
 export interface DeletionRecord {
@@ -78,13 +80,16 @@ function journalPath(store: LocalMemoryStore): string {
  * supposed to be a read-only snapshot. The validation below is unchanged — this
  * is only the path source.
  */
-export function readDeletionJournalFile(file: string): DeletionRecord[] {
+export function readDeletionJournalFile(
+  file: string,
+  ops: FsOpsV1b = nodeFsOps,
+): DeletionRecord[] {
   // Only a definitive ENOENT may be read as "no pending transactions". Any
   // other failure (EACCES, EIO, ENOTDIR) means the filesystem could not answer,
   // and guessing "empty" would erase the evidence of an interrupted deletion.
   let exists: unknown;
   try {
-    exists = lstatOrNull(file);
+    exists = lstatOrNull(file, ops);
   } catch (error) {
     throw new JournalCorruptError(
       'the deletion journal path cannot be inspected safely; refusing to treat it as empty',
@@ -95,7 +100,7 @@ export function readDeletionJournalFile(file: string): DeletionRecord[] {
 
   let text: string;
   try {
-    text = readFileVerified(file, 'deletion journal').toString('utf8');
+    text = readFileVerified(file, 'deletion journal', ops).toString('utf8');
   } catch (error) {
     throw new JournalCorruptError(
       'the deletion journal exists but cannot be read safely; refusing to treat it as empty',
@@ -150,7 +155,7 @@ export function readDeletionJournalFile(file: string): DeletionRecord[] {
 
 /** Convenience wrapper for recovery paths that already have a store. */
 export function readDeletionJournal(store: LocalMemoryStore): DeletionRecord[] {
-  return readDeletionJournalFile(journalPath(store));
+  return readDeletionJournalFile(journalPath(store), store.fsOps);
 }
 
 /** Device/inode numbers are unsigned 64-bit on every platform we support. */
@@ -282,7 +287,10 @@ interface JournalRecordJson {
 function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]): void {
   if (records.length === 0) {
     const file = journalPath(store);
-    if (lstatOrNull(file) !== null) rmSync(file);
+    if (lstatOrNull(file, store.fsOps) !== null) {
+      store.fsOps.unlink(file);
+      syncDirectory(store.fsOps, store.agentDirPath());
+    }
     return;
   }
 
@@ -297,7 +305,8 @@ function writeDeletionJournal(store: LocalMemoryStore, records: DeletionRecord[]
     stagedAt: record.stagedAt,
   }));
 
-  writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(serialised, null, 2)}\n`);
+  writeFileAtomic(store.agentDirPath(), JOURNAL_NAME, `${JSON.stringify(serialised, null, 2)}\n`, store.fsOps);
+  syncDirectory(store.fsOps, store.agentDirPath());
 }
 
 export interface StagedDeletion {
@@ -312,7 +321,7 @@ export interface StagedDeletion {
  */
 export function stageDeletion(store: LocalMemoryStore, memoryId: string): StagedDeletion {
   const originalPath = store.memoryFilePathFor(memoryId);
-  const identity = fileIdentity(originalPath);
+  const identity = fileIdentity(originalPath, store.fsOps);
   if (identity === null) {
     throw new UntrustedFileError(`memory ${memoryId} disappeared before it could be staged`);
   }
@@ -321,11 +330,12 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   if (quarantineDir === null) {
     throw new SecurityError('could not create the quarantine directory');
   }
-  const txid = `del-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
+  const now = store.fsOps.clock();
+  const txid = store.fsOps.newTxid(now);
   const quarantineName = `${memoryId}.${txid}.md`;
   const quarantinePath = join(quarantineDir, quarantineName);
 
-  if (lstatOrNull(quarantinePath) !== null) {
+  if (lstatOrNull(quarantinePath, store.fsOps) !== null) {
     throw new SecurityError(`refusing to overwrite a quarantined file: ${quarantineName}`);
   }
 
@@ -337,7 +347,7 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
     dev: identity.dev,
     ino: identity.ino,
     phase: 'staged',
-    stagedAt: new Date().toISOString(),
+    stagedAt: now.toISOString(),
   };
 
   // Journal first: if the process dies right after the rename, the next start
@@ -345,7 +355,9 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   writeDeletionJournal(store, [...readDeletionJournal(store), record]);
 
   try {
-    renameSync(originalPath, quarantinePath);
+    renameWithRetry(originalPath, quarantinePath, 6, store.fsOps);
+    syncDirectory(store.fsOps, dirname(originalPath));
+    syncDirectory(store.fsOps, dirname(quarantinePath));
   } catch (error) {
     writeDeletionJournal(
       store,
@@ -355,10 +367,12 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
   }
 
   // rename preserves the inode; if it does not, we moved the wrong file.
-  const moved = fileIdentity(quarantinePath);
+  const moved = fileIdentity(quarantinePath, store.fsOps);
   if (moved === null || moved.dev !== identity.dev || moved.ino !== identity.ino) {
     try {
-      renameSync(quarantinePath, originalPath);
+      renameWithRetry(quarantinePath, originalPath, 6, store.fsOps);
+      syncDirectory(store.fsOps, dirname(quarantinePath));
+      syncDirectory(store.fsOps, dirname(originalPath));
     } catch {
       // leave the journal entry; recoverDeletions() will report it
     }
@@ -420,7 +434,7 @@ export function markIndexed(
 export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
   const { record, originalPath, quarantinePath } = staged;
 
-  const movedIdentity = fileIdentity(quarantinePath);
+  const movedIdentity = fileIdentity(quarantinePath, store.fsOps);
   if (
     movedIdentity === null ||
     movedIdentity.dev !== record.dev ||
@@ -428,19 +442,21 @@ export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): 
   ) {
     return false;
   }
-  if (lstatOrNull(originalPath) !== null) {
+  if (lstatOrNull(originalPath, store.fsOps) !== null) {
     // Someone put a file back at the original name during the rebuild; never
     // overwrite it. The staged copy stays quarantined and the journal reports it.
     return false;
   }
 
   try {
-    renameSync(quarantinePath, originalPath);
+    renameWithRetry(quarantinePath, originalPath, 6, store.fsOps);
+    syncDirectory(store.fsOps, dirname(quarantinePath));
+    syncDirectory(store.fsOps, dirname(originalPath));
   } catch {
     return false;
   }
 
-  const restored = fileIdentity(originalPath);
+  const restored = fileIdentity(originalPath, store.fsOps);
   const ok = restored !== null && restored.dev === record.dev && restored.ino === record.ino;
   if (ok) {
     writeDeletionJournal(
@@ -454,7 +470,7 @@ export function restoreStaged(store: LocalMemoryStore, staged: StagedDeletion): 
 /** Purge a quarantined file after a successful index commit. */
 export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): boolean {
   const { record, quarantinePath } = staged;
-  const identity = fileIdentity(quarantinePath);
+  const identity = fileIdentity(quarantinePath, store.fsOps);
   if (identity === null) {
     // Already gone: treat as purged and drop the record.
     writeDeletionJournal(
@@ -467,9 +483,10 @@ export function purgeStaged(store: LocalMemoryStore, staged: StagedDeletion): bo
     // The quarantined file is not the one we staged; do not delete it.
     return false;
   }
-  if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino })) {
+  if (!removeIfSameFile(quarantinePath, { dev: record.dev, ino: record.ino }, store.fsOps)) {
     return false;
   }
+  syncDirectory(store.fsOps, dirname(quarantinePath));
   writeDeletionJournal(
     store,
     readDeletionJournal(store).filter((entry) => entry.txid !== record.txid),
@@ -506,8 +523,8 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
     // not by itself a contradiction. The branches below judge from the files.
     const quarantinePath = quarantineDir === null ? null : join(quarantineDir, record.quarantineName);
     const originalPath = store.memoryFilePathFor(record.memoryId);
-    const quarantineExists = quarantinePath !== null && lstatOrNull(quarantinePath) !== null;
-    const originalExists = lstatOrNull(originalPath) !== null;
+    const quarantineExists = quarantinePath !== null && lstatOrNull(quarantinePath, store.fsOps) !== null;
+    const originalExists = lstatOrNull(originalPath, store.fsOps) !== null;
 
     if (record.phase === 'staged') {
       if (originalExists && quarantineExists) {
@@ -528,7 +545,7 @@ export function recoverDeletions(store: LocalMemoryStore): RecoveryReport {
         }
         // The move provably never happened only if the file at the original
         // path is still the file the journal described.
-        const current = fileIdentity(originalPath);
+        const current = fileIdentity(originalPath, store.fsOps);
         if (current && current.dev === record.dev && current.ino === record.ino) {
           report.cleared.push(record.memoryId);
           continue; // drop the stale record, file untouched

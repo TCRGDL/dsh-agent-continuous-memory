@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { relative } from 'node:path';
 import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
-import { readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
+import { readFileVerified, syncDirectory, writeFileAtomic } from '../core/fs-safe.ts';
 import type { IndexEntry, MemoryIndex, MemoryRecord, MemoryStatus } from '../core/memory-types.ts';
 import { kindOf, personaIdOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
@@ -85,6 +85,7 @@ export function writeIndex(
   // Index writes go through the same seam as the cards, so a service-level
   // fault injection can prove the atomic-replace path really is the one used.
   writeFileAtomic(dir, 'index.json', `${JSON.stringify(index, null, 2)}\n`, store.fsOps);
+  syncDirectory(store.fsOps, dir);
   return index;
 }
 

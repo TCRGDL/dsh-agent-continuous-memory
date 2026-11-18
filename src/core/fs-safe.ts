@@ -31,7 +31,7 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { nodeFsOps } from './fsops.ts';
-import type { FsOps } from './fsops.ts';
+import type { FsOps, FsOpsV1b } from './fsops.ts';
 import { join, resolve } from 'node:path';
 import type { BigIntStats } from 'node:fs';
 import { SecurityError, UntrustedFileError, ValidationError } from './errors.ts';
@@ -97,6 +97,7 @@ export function ensureSafeSubdir(
   rootReal: string,
   parts: readonly string[],
   create: boolean,
+  ops: FsOpsV1b = nodeFsOps,
 ): string | null {
   let current = rootReal;
 
@@ -104,10 +105,10 @@ export function ensureSafeSubdir(
     const part = assertSafeComponent(raw);
     current = join(current, part);
 
-    const existing = lstatOrNull(current);
+    const existing = lstatOrNull(current, ops);
     if (existing === null) {
       if (!create) return null;
-      mkdirSync(current, { mode: DIR_MODE });
+      ops.mkdir(current, DIR_MODE);
       continue;
     }
 
@@ -119,7 +120,7 @@ export function ensureSafeSubdir(
       throw new SecurityError(`expected a directory at ${current}`);
     }
 
-    const real = realPath(current);
+    const real = ops.realpath(current);
     if (!samePath(real, current)) {
       throw new SecurityError(`${current} resolves to ${real}; refusing an aliased path`);
     }
@@ -362,4 +363,21 @@ export function readFileVerified(path: string, label = path, ops: FsOps = nodeFs
   } finally {
     ops.close(fd);
   }
+}
+
+
+/**
+ * Sync a directory entry when the platform supports it.
+ *
+ * Returns the achieved level so callers can record/report it; unsupported is
+ * never reported as dir_sync. A failure on a platform that advertised support
+ * propagates and must abort the transaction.
+ */
+export function syncDirectory(
+  ops: FsOpsV1b,
+  dir: string,
+): 'dir_sync' | 'file_fsync_only' {
+  if (ops.durability().dirSync === 'unsupported') return 'file_fsync_only';
+  ops.fsyncDir(dir);
+  return 'dir_sync';
 }
