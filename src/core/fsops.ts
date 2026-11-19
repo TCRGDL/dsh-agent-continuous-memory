@@ -73,6 +73,8 @@ export interface FsOpsV1b extends FsOps {
 
 interface AppendTarget {
   path: string;
+  rootReal: string;
+  parentReal: string;
   dev: bigint;
   ino: bigint;
 }
@@ -215,7 +217,7 @@ export const nodeFsOps: FsOpsV1b = {
       if (after.size > TOMBSTONE_MAX_BYTES) {
         throw new SecurityError(`tombstone ledger exceeds ${TOMBSTONE_MAX_BYTES} bytes`);
       }
-      appendTargets.set(fd, { path, dev: after.dev, ino: after.ino });
+      appendTargets.set(fd, { path, rootReal: realRoot, parentReal: realParent, dev: after.dev, ino: after.ino });
       return fd;
     } catch (error) {
       try {

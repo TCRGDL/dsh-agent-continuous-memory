@@ -1,6 +1,6 @@
-﻿# Stage 1b-1 交付：FsOps 扩展、故障注入与 CLI 锁入口修复
+# Stage 1b-1 交付：FsOps 扩展、故障注入与 CLI 锁入口修复
 
-- **版本**：v1.1（2026-11-18，响应 1b-1 复审 v0.1 B1–B3）
+- **版本**：v1.2（2026-11-19，响应 1b-1 复审 v0.2 B1–B2/N1）
 - **依据**：`AgentMemory_STAGE1B_01_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）
 - **范围**：FsOpsV1b、目录同步能力、openAppend、clock/txid/nonce、checkpoint、删除路径注入、CLI init/delete/reindex 修复
 - **未做**：journal v2、index v2、active marker、tombstone、W1–W6 恢复状态机、Backup/Export v3
@@ -30,7 +30,7 @@
 - 打开后 `fstat` 复核 dev/ino、普通文件、nlink、16 MiB 上限。
 - POSIX 下既有文件 mode 必须为 `0600`，否则 fail-closed；新建文件 mode 0600。Windows 使用 ACL，POSIX mode 检查跳过并说明。
 - `O_APPEND`，创建 mode 0600；调用方写完后 `fsync`。
-- `close()` 用 `lstat` 复核路径：必须是普通单链接文件、dev/ino 未变；symlink 交换也拒绝。
+- `close()` 用 `lstat` 复核最终文件：普通单链接、dev/ino 未变；同时保存并复核 `rootReal`/`parentReal`，父目录被移动、替换为 symlink/junction 或越出 root 时拒绝。
 
 ### 1.3 目录同步能力
 
@@ -49,6 +49,7 @@
 - `fileIdentity`/`lstatOrNull`/`removeIfSameFile` 使用 `store.fsOps`；
 - `txid`/`stagedAt` 来自 `store.fsOps.newTxid/clock`；
 - journal/index/purge 父目录同步使用 `requireDirSync`，`file_fsync_only` 直接抛 `DurabilityLimitedError`，不再丢弃返回值。
+- **O→Q rename 成功后的 fsyncDir 失败保留 Journal**：rename 与同步失败分开处理；只有证明 rename 未发生（Q 不存在）才删除 journal；已 rename 则保留记录并抛 `RecoveryIncompleteError`，恢复可依据 Q/J 还原 O。
 
 新增 `DurabilityLimitedError`（`DURABILITY_LIMITED`）：
 
@@ -82,8 +83,8 @@
 
 新增/扩充：
 
-- `tests/fsops-v1b.test.ts`（18 条）：openAppend root/symlink/hardlink/路径替换/0600/16 MiB/close 复核、durability、故障计数、clock/txid/nonce、crash harness、删除和扫描注入、unsupported gate。
-- `tests/cli-lock-fixes.test.ts`（6 条）：init/delete/reindex 成功、锁冲突、失败后释放锁、pending recovery。
+- `tests/fsops-v1b.test.ts`（22 条）：openAppend root/symlink/hardlink/路径替换/0600/16 MiB/close 复核、durability、故障计数、clock/txid/nonce、crash harness、删除和扫描注入、unsupported gate。
+- `tests/cli-lock-fixes.test.ts`（8 条）：init/delete/reindex 成功、锁冲突、失败后释放锁、pending recovery。
 - `tests/recovery-lock.test.ts` 使用 `testFsOps` 验证 supported 恢复路径；unsupported 路径在 fsops-v1b 中单独测试。
 
 ### 实测（Windows 11 / Node 24.21.0 / pnpm 11.28.5 / TS 5.9.3）
@@ -91,11 +92,11 @@
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 457 / pass 445 / fail 0 / skipped 12
-pnpm test:single                 tests 457 / pass 445 / fail 0 / skipped 12
+pnpm test                        tests 462 / pass 449 / fail 0 / skipped 13
+pnpm test:single                 tests 462 / pass 449 / fail 0 / skipped 13
 ```
 
-跳过项（12）：9 条为 Windows 无法创建文件符号链接（含 openAppend symlink、close symlink swap、既有符号链接测试），3 条为 Windows 上 POSIX mode/ACL 差异（含既有 0600 模式检查）。`openAppend` 硬链接、普通文件替换、16 MiB、crash 子进程在 Windows 实际执行；Linux 由复审环境执行。
+跳过项（13）：10 条为 Windows 无法创建文件/目录符号链接或重命名打开目录（含 openAppend symlink、close symlink swap、父目录 swap、既有符号链接测试），3 条为 Windows 上 POSIX mode/ACL 差异（含既有 0600 模式检查）。`openAppend` 硬链接、普通文件替换、16 MiB、crash 子进程在 Windows 实际执行；Linux 由复审环境执行。
 
 ## 三、限制与后续
 
@@ -109,11 +110,11 @@ pnpm test:single                 tests 457 / pass 445 / fail 0 / skipped 12
 ## 四、变更文件
 
 ```text
-src/core/fsops.ts             FsOpsV1b、nodeFsOps、openAppend/durability/clock/checkpoint、fault wrapper
+src/core/fsops.ts             FsOpsV1b、nodeFsOps、openAppend/durability/clock/checkpoint、fault wrapper、父目录 close 复核
 src/core/fs-safe.ts           ensureSafeSubdir 接受 FsOpsV1b；syncDirectory
 src/core/errors.ts            DurabilityLimitedError
 src/core/memory-service.ts    删除前 durability gate
-src/storage/deletion.ts       journal/quarantine/restore/purge 全部经 store.fsOps；requireDirSync；unsupported 拒绝
+src/storage/deletion.ts       journal/quarantine/restore/purge 全部经 store.fsOps；requireDirSync；unsupported 拒绝；rename 与同步失败分离
 src/storage/local-store.ts    fsOps 类型 V1b；memories/quarantine/remove/root mkdir 接入
 src/storage/scan.ts           readdir/readFileVerified 经 FsOps
 src/indexing/indexer.ts       index 写后目录同步
@@ -124,8 +125,8 @@ support/crash-fsops.ts        真实子进程 crash 注入
 support/crash-child.ts        crash harness 子进程
 support/test-fsops.ts         测试用 supported durability 能力
 support/service-fixture.ts    默认注入 testFsOps
-tests/fsops-v1b.test.ts       18 条
-tests/cli-lock-fixes.test.ts  6 条
+tests/fsops-v1b.test.ts       22 条
+tests/cli-lock-fixes.test.ts  8 条
 tests/recovery-lock.test.ts   supported 恢复路径使用 testFsOps
 scripts/run-tests.ts          注册新测试
 ```

@@ -26,6 +26,7 @@ import {
   IntegrityError,
   JournalCorruptError,
   PartialCommitError,
+  RecoveryIncompleteError,
   SecurityError,
   UntrustedFileError,
 } from '../core/errors.ts';
@@ -366,14 +367,27 @@ export function stageDeletion(store: LocalMemoryStore, memoryId: string): Staged
 
   try {
     renameWithRetry(originalPath, quarantinePath, 6, store.fsOps);
+  } catch (error) {
+    if (lstatOrNull(quarantinePath, store.fsOps) === null) {
+      writeDeletionJournal(
+        store,
+        readDeletionJournal(store).filter((entry) => entry.txid !== txid),
+      );
+    }
+    throw error;
+  }
+
+  // The rename has succeeded. From here on the journal must survive every
+  // failure; recovery needs it to decide whether to restore Q or report a
+  // pending transaction.
+  try {
     requireDirSync(store, dirname(originalPath));
     requireDirSync(store, dirname(quarantinePath));
   } catch (error) {
-    writeDeletionJournal(
-      store,
-      readDeletionJournal(store).filter((entry) => entry.txid !== txid),
+    throw new RecoveryIncompleteError(
+      'the card was quarantined but its directory entry could not be synced; the journal was preserved',
+      [txid, error instanceof Error ? error.message : String(error)],
     );
-    throw error;
   }
 
   // rename preserves the inode; if it does not, we moved the wrong file.

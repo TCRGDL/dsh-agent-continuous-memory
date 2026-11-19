@@ -1,8 +1,9 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import {
   chmodSync,
   existsSync,
   linkSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -271,6 +272,74 @@ describe('FsOpsV1b', () => {
         // The path is already missing after the rename; close may reject it.
       }
       return t.skip('cannot create file symlinks here');
+    }
+    assert.throws(() => nodeFsOps.close(fd), { name: 'SecurityError' });
+  });
+
+  for (const syncCall of [2, 3]) {
+    test(`stageDeletion_preserves_journal_when_fsyncDir_fails_at_call_${syncCall}`, () => {
+      const root = tempDir();
+      const service = testService({ root, agentId: 'agent_a' });
+      service.init();
+      const card = service.create({
+        contentClass: 'distilled',
+        kind: 'event',
+        title: 'sync failure',
+        body: 'body',
+      });
+      const ops = createFaultFsOps(testFsOps, [{ op: 'fsyncDir', at: syncCall }]);
+      const lock = AgentLock.acquire(root);
+      try {
+        assert.throws(
+          () => new MemoryService({ root, agentId: 'agent_a', lock, fsOps: ops }).remove(card.meta.id),
+          { code: 'RECOVERY_INCOMPLETE' },
+        );
+        assert.equal(existsSync(card.filePath), false);
+        assert.equal(readDeletionJournal(service.store).length, 1);
+        const quarantine = readdirSync(join(root, 'agents', 'agent_a', 'quarantine'));
+        assert.equal(quarantine.length, 1);
+      } finally {
+        lock.release();
+      }
+      const recoveryLock = AgentLock.acquire(root);
+      try {
+        const recovered = new MemoryService({
+          root,
+          agentId: 'agent_a',
+          lock: recoveryLock,
+          fsOps: testFsOps,
+        });
+        recovered.recoverDeletions();
+      } finally {
+        recoveryLock.release();
+      }
+      assert.equal(existsSync(card.filePath), true);
+      assert.equal(readDeletionJournal(service.store).length, 0);
+    });
+  }
+
+  test('openAppend_close_rejects_parent_directory_symlink_swap', (t) => {
+    const base = tempDir();
+    const root = join(base, 'root');
+    const outside = join(base, 'outside');
+    const sub = join(root, 'sub');
+    mkdirSync(root);
+    mkdirSync(outside);
+    mkdirSync(sub);
+    const file = join(sub, 'ledger.jsonl');
+    const fd = nodeFsOps.openAppend(file, root);
+    nodeFsOps.write(fd, Buffer.from('x\n'), 0, 2);
+    try {
+      renameSync(sub, join(outside, 'sub'));
+    } catch {
+      try { nodeFsOps.close(fd); } catch { /* missing path after rename */ }
+      return t.skip('cannot rename an open directory here');
+    }
+    try {
+      symlinkSync(join(outside, 'sub'), sub, 'dir');
+    } catch {
+      try { nodeFsOps.close(fd); } catch { /* parent missing */ }
+      return t.skip('cannot create directory symlinks here');
     }
     assert.throws(() => nodeFsOps.close(fd), { name: 'SecurityError' });
   });

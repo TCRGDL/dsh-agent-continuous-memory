@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -71,6 +71,41 @@ describe('CLI lock entry fixes', () => {
     }
     const ok = run(root, ['init', '--agent', 'agent_a']);
     assert.equal(ok.status, 0, ok.stderr);
+  });
+
+  test('cli_delete_lock_conflict_leaves_card_and_journal_unchanged', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'locked', body: 'body' });
+    const lock = AgentLock.acquire(root);
+    try {
+      const blocked = run(root, ['delete', '--agent', 'agent_a', '--id', card.meta.id]);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /LOCKED/);
+      assert.equal(existsSync(card.filePath), true);
+      assert.deepEqual(readDeletionJournal(service.store), []);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('cli_reindex_lock_conflict_does_not_rewrite_index', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'locked', body: 'body' });
+    const indexPath = join(root, 'agents', 'agent_a', 'index.json');
+    const before = readFileSync(indexPath);
+    const lock = AgentLock.acquire(root);
+    try {
+      const blocked = run(root, ['reindex', '--agent', 'agent_a']);
+      assert.equal(blocked.status, 1, blocked.stderr);
+      assert.match(blocked.stderr, /LOCKED/);
+      assert.deepEqual(readFileSync(indexPath), before);
+    } finally {
+      lock.release();
+    }
   });
 
   test('cli_failed_delete_releases_the_lock_for_the_next_command', () => {
