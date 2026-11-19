@@ -128,6 +128,25 @@ export const nodeFsOps: FsOpsV1b = {
           problem = new SecurityError('append target is no longer a plain single-link file');
         } else if (current.dev !== target.dev || current.ino !== target.ino) {
           problem = new SecurityError('append target changed before close; refusing to trust the write');
+        } else {
+          const parentPath = dirname(target.path);
+          const parentStat = lstatSync(parentPath, { bigint: true });
+          const parentNow = realpathSync.native(parentPath);
+          const rootNow = realpathSync.native(target.rootReal);
+          if (rootNow !== target.rootReal) {
+            problem = new SecurityError('append root path changed before close');
+          } else if (
+            !parentStat.isDirectory() ||
+            parentStat.isSymbolicLink() ||
+            parentNow !== target.parentReal
+          ) {
+            problem = new SecurityError('append parent directory was replaced or moved before close');
+          } else {
+            const rel = relative(target.rootReal, parentNow);
+            if (rel.startsWith('..') || rel === '..') {
+              problem = new SecurityError('append parent no longer lies inside the original root');
+            }
+          }
         }
       } catch (error) {
         problem = new SecurityError(
