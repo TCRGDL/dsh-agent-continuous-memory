@@ -322,10 +322,14 @@ function collectAgent(
   };
 }
 
-function recheckSources(sources: readonly SourceFile[]): void {
+function recheckSources(
+  sources: readonly SourceFile[],
+  ops: FsOpsV1b,
+  rootReal: string,
+): void {
   for (const source of sources) {
     if (source.expectAbsent) {
-      if (lstatOrNull(source.sourcePath) !== null) {
+      if (lstatOrNull(source.sourcePath, ops) !== null) {
         throw new IntegrityError(
           `source appeared during backup: ${source.sourcePath}; refusing to publish a mixed snapshot`,
         );
@@ -333,7 +337,16 @@ function recheckSources(sources: readonly SourceFile[]): void {
       continue;
     }
     if (source.sourcePath === '') continue;
-    const current = readFileVerified(source.sourcePath, `backup source ${source.name}`);
+    if (source.name === 'snapshot/tombstones.jsonl') {
+      const current = readTombstoneSource(rootReal, ops);
+      if (current.bytes.length !== source.data.length || sha256(current.bytes) !== source.sha256) {
+        throw new IntegrityError(
+          `source changed during backup: ${source.sourcePath}; refusing to publish a mixed snapshot`,
+        );
+      }
+      continue;
+    }
+    const current = readFileVerified(source.sourcePath, `backup source ${source.name}`, ops);
     if (sha256(current) !== source.sha256) {
       throw new IntegrityError(
         `source changed during backup: ${source.sourcePath}; refusing to publish a mixed snapshot`,
@@ -451,7 +464,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     ...(ledgerSource.present ? {} : { expectAbsent: true }),
   });
 
-  recheckSources(sources);
+  recheckSources(sources, fsOps, rootReal);
 
   const payload = sources
     .map((source) => ({
@@ -517,9 +530,12 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
       rel.startsWith(`agents${sep}`) ||
       rel === 'policy' ||
       rel.startsWith(`policy${sep}`) ||
+      rel === 'tombstones.jsonl' ||
       rel === 'workspace-registry.json')
   ) {
-    throw new ValidationError('backup output must not be written inside agents/, policy/ or the registry file');
+    throw new ValidationError(
+      'backup output must not overwrite the root tombstone ledger, agents/, policy/ or the registry file',
+    );
   }
   mkdirSync(dirname(target), { recursive: true });
   publishArchive(target, buffer);

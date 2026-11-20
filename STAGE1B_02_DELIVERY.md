@@ -1,4 +1,4 @@
-# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
+﻿# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
 
 - **版本**：v1.0（2026-11-20）
 - **依据**：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）、Stage 1b-1 验收（review v0.4）
@@ -79,9 +79,17 @@ T 不含 tombstone_at 字段
 - `verify` 自动识别 v1/v2/v3，输出 format/version、ledger 状态、tombstone count、bytes、durability。
 - help 文案已标注 `--format-version 2|3`。
 
+## 四bis、复审 v0.1 阻断修复
+
+- **B1**：Backup 输出目标拒绝 `<root>/tombstones.jsonl`，不覆盖根账本；新增回归测试断言失败且路径不存在。
+- **B2**：`isLedger()` 对 v1/v2 采用严格三字段 allowlist，拒绝 `path` / `bytes` / `sha256` / `ledger_durability`；Backup v2 篡改测试已加。
+- **B3**：Tombstone reader 在 open 后 `fstat` 和最终 `lstat` 均校验普通文件、`nlink === 1`、size 与 bytes；新增 openRead 前注入 hardlink 的失败测试。
+- **B4**：CLI durability 断言改为接受平台真实值 `dir_sync` 或 `file_fsync_only`，Linux 不再被 Windows 值锁死。
+- **N1**：Backup 最终 Tombstone recheck 通过同一注入 `FsOps` 重新 `readTombstoneSource`，校验 present/bytes/sha256。
+
 ## 五、测试
 
-新增 `tests/tombstone-v3.test.ts`（10 条），覆盖：
+新增 `tests/tombstone-v3.test.ts`（13 条），覆盖：
 
 - canonical fixture bytes/SHA/时间映射；
 - 两 Agent 交错与 per-Agent seq；
@@ -101,11 +109,11 @@ T 不含 tombstone_at 字段
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 472 / pass 459 / fail 0 / skipped 13
-pnpm test:single                 tests 472 / pass 459 / fail 0 / skipped 13
+pnpm test                        tests 475 / pass 462 / fail 0 / skipped 13
+pnpm test:single                 tests 475 / pass 462 / fail 0 / skipped 13
 ```
 
-13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。Linux 由复审环境执行。
+13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。CLI durability 断言已按平台能力接受 `dir_sync` 或 `file_fsync_only`；Linux 由复审环境执行。
 
 ## 六、限制与后续
 
@@ -125,7 +133,7 @@ src/backup/create.ts              Backup v3，逐字节根账本、默认 v3、v
 src/backup/export.ts              Export v3，完整根账本双扫描、原始行过滤
 src/cli.ts                        默认 v3、--format-version、ledger 摘要
 src/index.ts                      导出类型（如需要）
-tests/tombstone-v3.test.ts        10 条
+tests/tombstone-v3.test.ts        13 条
 tests/backup-*.test.ts            显式 v2 回归
 tests/export-*.test.ts            显式 v2 回归
 tests/cli-backup-export.test.ts   默认 v3 输出断言

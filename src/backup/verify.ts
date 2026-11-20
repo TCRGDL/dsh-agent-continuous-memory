@@ -282,6 +282,10 @@ function isLedger(value: unknown, errors: string[]): void {
   if (value['complete'] !== false) {
     errors.push('manifest.deletion_ledger.complete must be false; deletion history is not available');
   }
+  const allowed = new Set(['status', 'complete', 'tombstone_count']);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) errors.push(`manifest.deletion_ledger has an unknown v1/v2 field: ${key}`);
+  }
   if (value['tombstone_count'] !== 0) {
     errors.push('manifest.deletion_ledger.tombstone_count must be 0');
   }

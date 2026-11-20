@@ -233,7 +233,13 @@ export function readTombstoneSource(
   let bytes: Buffer;
   try {
     const opened = ops.fstat(fd);
-    if (opened.dev !== before.dev || opened.ino !== before.ino || !opened.isFile()) {
+    if (
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino ||
+      !opened.isFile() ||
+      opened.nlink > 1n ||
+      opened.size !== before.size
+    ) {
       throw new TombstoneLedgerError('tombstones.jsonl changed while it was being opened');
     }
     bytes = ops.readAll(fd);
@@ -241,7 +247,13 @@ export function readTombstoneSource(
     ops.close(fd);
   }
   const after = ops.lstat(path);
-  if (after.dev !== before.dev || after.ino !== before.ino || bytes.length !== Number(before.size)) {
+  if (
+    after.dev !== before.dev ||
+    after.ino !== before.ino ||
+    !after.isFile() ||
+    after.nlink > 1n ||
+    bytes.length !== Number(before.size)
+  ) {
     throw new TombstoneLedgerError('tombstones.jsonl changed while it was being read');
   }
   return { present: true, bytes, ledger: parseTombstoneLedger(bytes) };

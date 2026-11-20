@@ -121,7 +121,7 @@ describe('backup/export CLI', () => {
     assert.match(result.stdout, /archive entries: \d+/);
     assert.match(result.stdout, /payload files: \d+/);
     assert.match(result.stdout, /payload bytes: \d+/);
-    assert.match(result.stdout, /tombstone payload: 0 bytes; deletion history: included; count 0; 0 bytes; durability file_fsync_only/);
+    assert.match(result.stdout, /tombstone payload: 0 bytes; deletion history: included; count 0; 0 bytes; durability (dir_sync|file_fsync_only)/);
     assert.match(result.stdout, /valid: true/);
   });
 

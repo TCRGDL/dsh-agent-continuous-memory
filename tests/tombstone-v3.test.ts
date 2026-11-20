@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  linkSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -15,6 +16,7 @@ import { createAgentExport } from '../src/backup/export.ts';
 import { verifyArchive } from '../src/backup/verify.ts';
 import { readStoredZip } from '../src/backup/archive.ts';
 import { createZip } from '../src/review/zip.ts';
+import { nodeFsOps } from '../src/core/fsops.ts';
 import { testService } from '../support/service-fixture.ts';
 import {
   parseTombstoneLedger,
@@ -166,6 +168,66 @@ describe('tombstone ledger v3', () => {
     });
     const tampered = createZip(parts);
     assert.equal(verifyArchive(tampered, 'agentmemory-backup').valid, false);
+  });
+
+  test('backup_output_cannot_overwrite_root_tombstone_ledger', () => {
+    const root = tempDir();
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => createRootBackup({ root, outputPath: join(root, 'tombstones.jsonl'), lock }),
+        { name: 'ValidationError' },
+      );
+      assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('v2_verifier_rejects_v3_ledger_fields', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const out = join(tempDir(), 'backup.zip');
+    const lock = AgentLock.acquire(root);
+    try {
+      createRootBackup({ root, outputPath: out, lock, formatVersion: 2 });
+    } finally {
+      lock.release();
+    }
+    const archive = readStoredZip(readFileSync(out));
+    const parts = archive.entries.map((entry) => {
+      if (entry.name !== 'manifest.json') return { name: entry.name, data: entry.data };
+      const manifest = JSON.parse(entry.data.toString('utf8')) as Record<string, unknown>;
+      const ledger = manifest['deletion_ledger'] as Record<string, unknown>;
+      ledger['path'] = 'snapshot/tombstones.jsonl';
+      ledger['bytes'] = 0;
+      ledger['sha256'] = '0000000000000000000000000000000000000000000000000000000000000000';
+      ledger['ledger_durability'] = 'dir_sync';
+      return { name: entry.name, data: Buffer.from(JSON.stringify(manifest), 'utf8') };
+    });
+    assert.equal(verifyArchive(createZip(parts), 'agentmemory-backup').valid, false);
+  });
+
+  test('source_reader_rejects_hardlink_created_after_initial_lstat', () => {
+    const root = tempDir();
+    const ledger = join(root, 'tombstones.jsonl');
+    writeFileSync(ledger, FIXTURE);
+    const alias = join(root, 'alias.jsonl');
+    let added = false;
+    const ops = {
+      ...nodeFsOps,
+      lstat(path: string) {
+        const stat = nodeFsOps.lstat(path);
+        if (!added && path === ledger) {
+          added = true;
+          linkSync(ledger, alias);
+        }
+        return stat;
+      },
+    };
+    assert.throws(() => readTombstoneSource(root, ops), TombstoneLedgerError);
   });
 
   test('v2_creators_refuse_nonempty_history', () => {
