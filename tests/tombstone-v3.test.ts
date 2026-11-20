@@ -16,8 +16,9 @@ import { createAgentExport } from '../src/backup/export.ts';
 import { verifyArchive } from '../src/backup/verify.ts';
 import { readStoredZip } from '../src/backup/archive.ts';
 import { createZip } from '../src/review/zip.ts';
-import { nodeFsOps } from '../src/core/fsops.ts';
+import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { testService } from '../support/service-fixture.ts';
+import { testFsOps } from '../support/test-fsops.ts';
 import {
   parseTombstoneLedger,
   readTombstoneSource,
@@ -168,6 +169,23 @@ describe('tombstone ledger v3', () => {
     });
     const tampered = createZip(parts);
     assert.equal(verifyArchive(tampered, 'agentmemory-backup').valid, false);
+  });
+
+  test('backup_final_ledger_recheck_uses_injected_fsops', () => {
+    const root = tempDir();
+    writeFileSync(join(root, 'tombstones.jsonl'), FIXTURE);
+    const out = join(tempDir(), 'backup.zip');
+    const ops = createFaultFsOps(testFsOps, [{ op: 'openRead', at: 2 }]);
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => createRootBackup({ root, outputPath: out, lock, fsOps: ops }),
+        { code: 'EIO' },
+      );
+      assert.equal(existsSync(out), false);
+    } finally {
+      lock.release();
+    }
   });
 
   test('backup_output_cannot_overwrite_root_tombstone_ledger', () => {

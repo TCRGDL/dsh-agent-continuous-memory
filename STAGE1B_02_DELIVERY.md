@@ -89,7 +89,7 @@ T 不含 tombstone_at 字段
 
 ## 五、测试
 
-新增 `tests/tombstone-v3.test.ts`（13 条），覆盖：
+新增 `tests/tombstone-v3.test.ts`（14 条），覆盖：
 
 - canonical fixture bytes/SHA/时间映射；
 - 两 Agent 交错与 per-Agent seq；
@@ -109,8 +109,8 @@ T 不含 tombstone_at 字段
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 475 / pass 462 / fail 0 / skipped 13
-pnpm test:single                 tests 475 / pass 462 / fail 0 / skipped 13
+pnpm test                        tests 476 / pass 463 / fail 0 / skipped 13
+pnpm test:single                 tests 476 / pass 463 / fail 0 / skipped 13
 ```
 
 13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。CLI durability 断言已按平台能力接受 `dir_sync` 或 `file_fsync_only`；Linux 由复审环境执行。
@@ -133,7 +133,7 @@ src/backup/create.ts              Backup v3，逐字节根账本、默认 v3、v
 src/backup/export.ts              Export v3，完整根账本双扫描、原始行过滤
 src/cli.ts                        默认 v3、--format-version、ledger 摘要
 src/index.ts                      导出类型（如需要）
-tests/tombstone-v3.test.ts        13 条
+tests/tombstone-v3.test.ts        14 条
 tests/backup-*.test.ts            显式 v2 回归
 tests/export-*.test.ts            显式 v2 回归
 tests/cli-backup-export.test.ts   默认 v3 输出断言
