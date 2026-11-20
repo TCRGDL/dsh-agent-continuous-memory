@@ -111,7 +111,7 @@ describe('agent export creator', () => {
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
     other.create({ contentClass: 'distilled', kind: 'event', title: 'b', body: 'b' });
 
-    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     assert.equal(manifest.source_agent_id, 'agent_a');
     const records = jsonl(f);
     assert.equal(records.length, 1);
@@ -132,7 +132,7 @@ describe('agent export creator', () => {
     const archived = f.service.create({ contentClass: 'distilled', kind: 'event', title: 'archived', body: '3' });
     f.service.archive(archived.meta.id);
 
-    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     assert.equal(manifest.memory_count, 3);
     assert.deepEqual(manifest.status_counts, { active: 1, superseded: 1, archived: 1 });
     assert.equal(jsonl(f).length, 3);
@@ -142,7 +142,7 @@ describe('agent export creator', () => {
     const f = fixture();
     writeLegacyCard(f, 'mem-20260101-000001-aaaaaa');
 
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const records = jsonl(f);
     assert.equal(records.length, 1);
     const record = records[0]!;
@@ -172,7 +172,7 @@ describe('agent export creator', () => {
       tags: ['t1'],
     });
 
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const record = jsonl(f)[0]!;
     assert.equal(record['id'], card.meta.id);
     assert.equal(record['record_format'], 'v1');
@@ -190,7 +190,7 @@ describe('agent export creator', () => {
     setPolicyFlag(f.root, 'allowCloudContext', true);
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
 
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     assert.deepEqual(
       [...entriesOf(f.output).keys()].sort(),
       ['manifest.json', 'memories.jsonl', 'tombstones.jsonl'],
@@ -215,7 +215,7 @@ describe('agent export creator', () => {
     writeFileSync(f.output, 'existing', 'utf8');
 
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'ValidationError' },
     );
     assert.equal(readFileSync(f.output, 'utf8'), 'existing');
@@ -228,7 +228,7 @@ describe('agent export creator', () => {
 
     try {
       assert.throws(
-        () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+        () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
         { name: 'LockError' },
       );
       assert.equal(existsSync(f.output), false);
@@ -242,7 +242,7 @@ describe('agent export creator', () => {
     const card = f.service.create({ contentClass: 'distilled', kind: 'event', title: 'doomed', body: 'b' });
     stageDeletion(f.service.store, card.meta.id);
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
 
@@ -263,7 +263,7 @@ describe('agent export creator', () => {
     writeFileSync(join(quarantine, 'orphan.md'), 'orphan', 'utf8');
 
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -277,7 +277,7 @@ describe('agent export creator', () => {
     );
 
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -288,7 +288,7 @@ describe('agent export creator', () => {
     writeFileSync(join(f.service.store.memoriesDirPath(), 'notes.txt'), 'extra', 'utf8');
 
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'ValidationError' },
     );
   });
@@ -300,7 +300,7 @@ describe('agent export creator', () => {
     writeFileSync(join(agentPath, 'identity.md'), 'identity', 'utf8');
     const output = join(tempDir(), 'zero.zip');
 
-    const manifest = createAgentExport({ root, agentId: 'agent_a', outputPath: output });
+    const manifest = createAgentExport({ root, agentId: 'agent_a', outputPath: output, formatVersion: 2 });
     assert.equal(manifest.memory_count, 0);
     assert.equal(manifest.legacy_count, 0);
     assert.equal(manifest.v1_count, 0);
@@ -316,7 +316,7 @@ describe('agent export creator', () => {
     const f = fixture();
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'b' });
 
-    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     assert.deepEqual(manifest.deletion_ledger, {
       status: 'unavailable_in_1a',
       complete: false,
@@ -333,7 +333,7 @@ describe('agent export creator', () => {
       f.service.create({ contentClass: 'distilled', kind: 'event', title: `card ${i}`, body: `body ${i}` });
     }
 
-    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    const manifest = createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const data = entriesOf(f.output).get('memories.jsonl');
     assert.ok(data);
     const lines = data.toString('utf8').trimEnd().split('\n');
@@ -380,7 +380,7 @@ describe('agent export creator', () => {
 
     try {
       assert.throws(
-        () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+        () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
         { name: 'LockError' },
       );
     } finally {

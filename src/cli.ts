@@ -192,6 +192,15 @@ function strictAction(command: string, args: Args): string {
   return action;
 }
 
+
+function archiveFormatVersion(args: Args): 2 | 3 {
+  const raw = optional(args, 'format-version');
+  if (raw === undefined) return 3;
+  if (raw === '2') return 2;
+  if (raw === '3') return 3;
+  throw new UsageError('--format-version must be 2 or 3');
+}
+
 function printVerifyReport(file: string, report: VerifyReport): number {
   if (!report.valid) {
     console.error(`[VERIFY] ${file} is not a valid ${report.kind} archive`);
@@ -210,7 +219,12 @@ function printVerifyReport(file: string, report: VerifyReport): number {
   console.log(`archive entries: ${report.entries.length}`);
   console.log(`payload files: ${manifest.files.length}`);
   console.log(`payload bytes: ${payloadBytes}`);
-  console.log(`tombstone payload: ${tombstones?.bytes ?? 0} bytes; deletion history: unavailable_in_1a`);
+  const ledger = manifest.deletion_ledger;
+  const ledgerText =
+    ledger.status === 'included'
+      ? `included; count ${ledger.tombstone_count}; ${ledger.bytes} bytes; durability ${ledger.ledger_durability}`
+      : 'unavailable_in_1a';
+  console.log(`tombstone payload: ${tombstones?.bytes ?? 0} bytes; deletion history: ${ledgerText}`);
   console.log('valid: true');
   console.log(
     'note: structure/hash verification only; restore/import is not implemented and this does not imply a safe restore',
@@ -561,11 +575,18 @@ function main(argv: readonly string[]): number {
         const lock = AgentLock.acquire(root, { command: 'backup create' });
         let code = 0;
         try {
-          const manifest = createRootBackup({ root, outputPath: out, lock });
+          const manifest = createRootBackup({ root, outputPath: out, lock, formatVersion: archiveFormatVersion(args) });
           const memories = manifest.agents.reduce((sum, agent) => sum + agent.memory_count, 0);
           const legacy = manifest.agents.reduce((sum, agent) => sum + agent.legacy_count, 0);
           const v1 = manifest.agents.reduce((sum, agent) => sum + agent.v1_count, 0);
           console.log(`backup written: ${out}`);
+          console.log(`format: ${manifest.format}  version: ${manifest.format_version}`);
+          if (manifest.deletion_ledger.status === 'included') {
+            console.log(
+              `deletion ledger: included; tombstones ${manifest.deletion_ledger.tombstone_count}; ` +
+                `bytes ${manifest.deletion_ledger.bytes}; durability ${manifest.deletion_ledger.ledger_durability}`,
+            );
+          }
           console.log(
             `agents: ${manifest.agents.length}  memories: ${memories} (legacy ${legacy}, v1 ${v1})`,
           );
@@ -576,7 +597,6 @@ function main(argv: readonly string[]): number {
                 : 'not included'
             }`,
           );
-          console.log('deletion ledger: unavailable_in_1a (no deletion history)');
           console.log('plaintext archive: contains memory text; store it safely');
         } finally {
           if (!lock.release()) {
@@ -602,9 +622,21 @@ function main(argv: readonly string[]): number {
         const root = optional(args, 'root');
         // Export is intentionally NOT wrapped in the root lock: the API performs
         // its own optimistic lock checks around two full scans.
-        const manifest = createAgentExport({ root, agentId: agent, outputPath: out });
+        const manifest = createAgentExport({
+          root,
+          agentId: agent,
+          outputPath: out,
+          formatVersion: archiveFormatVersion(args),
+        });
         const status = manifest.status_counts;
         console.log(`export written: ${out}`);
+        console.log(`format: ${manifest.format}  version: ${manifest.format_version}`);
+        if (manifest.deletion_ledger.status === 'included') {
+          console.log(
+            `deletion ledger: included; tombstones ${manifest.deletion_ledger.tombstone_count}; ` +
+              `bytes ${manifest.deletion_ledger.bytes}; durability ${manifest.deletion_ledger.ledger_durability}`,
+          );
+        }
         console.log(
           `agent: ${manifest.source_agent_id}  memories: ${manifest.memory_count} ` +
             `(legacy ${manifest.legacy_count}, v1 ${manifest.v1_count}; ` +
@@ -615,7 +647,6 @@ function main(argv: readonly string[]): number {
           'note: optimistic double-scan, NOT an atomic snapshot; external writers bypassing ' +
             'AgentLock are not covered',
         );
-        console.log('deletion ledger: unavailable_in_1a (no deletion history)');
         return 0;
       }
 
@@ -672,9 +703,9 @@ function main(argv: readonly string[]): number {
           '  reindex  --root <dir> --agent <id>',
           '  search   --root <dir> --agent <id> --query <text> [--include-archived]',
           '  lock     --root <dir> status | lock --root <dir> break --force --reason <why>',
-          '  backup   create --root <dir> --out <file.zip>',
+          '  backup   create --root <dir> --out <file.zip> [--format-version 2|3]',
           '  backup   verify --file <file.zip>',
-          '  export   create --root <dir> --agent <id> --out <file.zip>',
+          '  export   create --root <dir> --agent <id> --out <file.zip> [--format-version 2|3]',
           '  export   verify --file <file.zip>',
           '  agent    init --root <dir> --agent <id>',
           '  agent    migrate --root <dir> --agent <id>',

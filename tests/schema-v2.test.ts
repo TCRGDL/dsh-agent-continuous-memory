@@ -248,7 +248,7 @@ describe('memory card schema v2', () => {
     const lock = AgentLock.acquire(f.root);
     try {
       const output = join(tempDir(), 'backup.zip');
-      const manifest = createRootBackup({ root: f.root, outputPath: output, lock });
+      const manifest = createRootBackup({ root: f.root, outputPath: output, lock, formatVersion: 2 });
       assert.equal(manifest.format_version, 2);
       assert.equal(manifest.agents.length, 1);
       assert.equal(manifest.agents[0]?.v2_count, 1);
@@ -268,6 +268,7 @@ describe('memory card schema v2', () => {
       root: f.root,
       agentId: 'agent_a',
       outputPath: output,
+      formatVersion: 2,
     });
     assert.equal(manifest.format_version, 2);
     assert.equal(manifest.v2_count, 1);
@@ -328,7 +329,7 @@ describe('memory card schema v2', () => {
     const lock = AgentLock.acquire(f.root);
     try {
       const output = join(tempDir(), 'backup.zip');
-      createRootBackup({ root: f.root, outputPath: output, lock });
+      createRootBackup({ root: f.root, outputPath: output, lock, formatVersion: 2 });
       const archive = readStoredZip(readFileSync(output));
       const entries = archive.entries.map((entry) => ({ name: entry.name, data: entry.data }));
       const manifestEntry = entries.find((entry) => entry.name === 'manifest.json')!;

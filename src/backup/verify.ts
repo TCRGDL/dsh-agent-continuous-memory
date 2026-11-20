@@ -13,6 +13,8 @@ import type { ArchiveLimits, ArchiveReadResult } from './archive.ts';
 import { findDuplicateJsonKey, isCanonicalUtc, isRecord } from './json.ts';
 import { parseWorkspace, parseWorkspaceRegistry } from './workspace.ts';
 import { parseStoredCard } from '../storage/frontmatter.ts';
+import { parseTombstoneLedger, TombstoneLedgerError } from '../storage/tombstone-ledger.ts';
+import type { TombstoneLedger } from '../storage/tombstone-ledger.ts';
 import type { WorkspaceSummary } from './workspace.ts';
 
 export type ArchiveKind = 'agentmemory-backup' | 'agentmemory-export';
@@ -24,15 +26,27 @@ export interface ArchiveFileRecord {
   role?: string;
 }
 
-export interface DeletionLedger {
+export interface DeletionLedgerV1 {
   status: 'unavailable_in_1a';
   complete: false;
   tombstone_count: 0;
 }
 
+export interface DeletionLedgerV3 {
+  status: 'included';
+  complete: true;
+  tombstone_count: number;
+  path: 'snapshot/tombstones.jsonl' | 'tombstones.jsonl';
+  bytes: number;
+  sha256: string;
+  ledger_durability: 'dir_sync' | 'file_fsync_only';
+}
+
+export type DeletionLedger = DeletionLedgerV1 | DeletionLedgerV3;
+
 export interface BackupManifest {
   format: 'agentmemory-backup';
-  format_version: 1 | 2;
+  format_version: 1 | 2 | 3;
   created_at: string;
   snapshot_scope: 'memory_root';
   snapshot_mode: 'exclusive_root_lock';
@@ -56,7 +70,7 @@ export interface BackupManifest {
 
 export interface ExportManifest {
   format: 'agentmemory-export';
-  format_version: 1 | 2;
+  format_version: 1 | 2 | 3;
   created_at: string;
   source_agent_id: string;
   snapshot_mode: 'optimistic_double_scan';
@@ -128,13 +142,14 @@ export function parseArchiveManifest(
 
   if (raw['format'] !== kind) errors.push(`manifest.format must be "${kind}"`);
   const version = raw['format_version'];
-  if (version !== 1 && version !== 2) {
-    errors.push('manifest.format_version must be 1 or 2');
+  if (version !== 1 && version !== 2 && version !== 3) {
+    errors.push('manifest.format_version must be 1, 2 or 3');
   }
   if (!isCanonicalUtc(raw['created_at'])) {
     errors.push('manifest.created_at must be a canonical UTC timestamp (YYYY-MM-DDTHH:mm:ss.sssZ)');
   }
-  isLedger(raw['deletion_ledger'], errors);
+  if (version === 3) parseLedgerV3(raw['deletion_ledger'], errors);
+  else isLedger(raw['deletion_ledger'], errors);
   const files = parseFiles(raw['files'], errors);
 
   if (kind === 'agentmemory-backup') {
@@ -162,10 +177,11 @@ export function parseArchiveManifest(
       }
     }
     if (version === 2) parseBackupV2(raw, errors);
+    else if (version === 3) parseBackupV3(raw, errors);
     else parseBackupAgents(raw['agents'], errors);
   } else {
-    if (version !== 1 && version !== 2) {
-      errors.push('export manifest.format_version must be 1 or 2');
+    if (version !== 1 && version !== 2 && version !== 3) {
+      errors.push('export manifest.format_version must be 1, 2 or 3');
     }
     if (raw['snapshot_mode'] !== 'optimistic_double_scan') {
       errors.push('manifest.snapshot_mode must be "optimistic_double_scan"');
@@ -178,7 +194,7 @@ export function parseArchiveManifest(
     if (raw['relationships'] !== 'not_supported_in_1a') {
       errors.push('manifest.relationships must be "not_supported_in_1a"');
     }
-    if (version === 2) {
+    if (version === 2 || version === 3) {
       assertExportV2ManifestKeys(raw, errors);
       parseExportCountsV2(raw, errors);
     } else {
@@ -204,6 +220,43 @@ const BACKUP_V2_KEYS = [
   'attachments',
   'workspace_registry',
 ] as const;
+
+
+function parseLedgerV3(value: unknown, errors: string[]): void {
+  if (!isRecord(value)) {
+    errors.push('manifest.deletion_ledger is missing');
+    return;
+  }
+  const allowed = new Set([
+    'status',
+    'complete',
+    'tombstone_count',
+    'path',
+    'bytes',
+    'sha256',
+    'ledger_durability',
+  ]);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) errors.push(`manifest.deletion_ledger has an unknown field: ${key}`);
+  }
+  if (value['status'] !== 'included') errors.push('manifest.deletion_ledger.status must be "included"');
+  if (value['complete'] !== true) errors.push('manifest.deletion_ledger.complete must be true');
+  nonNegativeInt(value['tombstone_count'], 'manifest.deletion_ledger.tombstone_count', errors);
+  nonNegativeInt(value['bytes'], 'manifest.deletion_ledger.bytes', errors);
+  if (value['path'] !== 'snapshot/tombstones.jsonl' && value['path'] !== 'tombstones.jsonl') {
+    errors.push('manifest.deletion_ledger.path is invalid');
+  }
+  if (typeof value['sha256'] !== 'string' || !HEX_SHA256.test(value['sha256'])) {
+    errors.push('manifest.deletion_ledger.sha256 is invalid');
+  }
+  if (value['ledger_durability'] !== 'dir_sync' && value['ledger_durability'] !== 'file_fsync_only') {
+    errors.push('manifest.deletion_ledger.ledger_durability is invalid');
+  }
+}
+
+function parseBackupV3(raw: Record<string, unknown>, errors: string[]): void {
+  parseBackupV2(raw, errors);
+}
 
 function parseBackupV2(raw: Record<string, unknown>, errors: string[]): void {
   const allowed = new Set(BACKUP_V2_KEYS);
@@ -504,7 +557,7 @@ interface PayloadCheck {
 
 const AGENT_FILE = /^(identity|current)\.md$/;
 
-function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): void {
+function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest, v3 = false): void {
   const declared = new Map(backup.agents.map((agent) => [agent.agent_id, agent]));
   const cards = new Map<string, number>();
   const cardFormats = new Map<string, { legacy: number; v1: number; v2: number }>();
@@ -515,7 +568,7 @@ function checkBackupPayloadV2(payload: PayloadCheck, backup: BackupManifest): vo
   for (const entry of payload.entries) {
     const name = entry.name;
     if (name === 'snapshot/tombstones.jsonl') {
-      if (entry.data.length !== 0) {
+      if (!v3 && entry.data.length !== 0) {
         payload.errors.push('snapshot/tombstones.jsonl must be empty in 1a; deletion history is unavailable');
       }
       continue;
@@ -857,6 +910,54 @@ function checkExportJsonlV2(
   }
 }
 
+
+function validateTombstonePayload(
+  payload: PayloadCheck,
+  path: string,
+  ledgerBytes: Buffer,
+  ledgerMeta: DeletionLedgerV3,
+  allowedAgents: Set<string>,
+  sourceAgent?: string,
+): void {
+  let parsed: TombstoneLedger;
+  try {
+    parsed = parseTombstoneLedger(ledgerBytes);
+  } catch (error) {
+    payload.errors.push(
+      `${path} is not a valid tombstone ledger: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
+  if (ledgerMeta.path !== path) {
+    payload.errors.push(`manifest.deletion_ledger.path must equal ${path}`);
+  }
+  if (ledgerMeta.tombstone_count !== parsed.records.length) {
+    payload.errors.push('manifest.deletion_ledger.tombstone_count does not match the payload');
+  }
+  if (ledgerMeta.bytes !== ledgerBytes.length) {
+    payload.errors.push('manifest.deletion_ledger.bytes does not match the payload');
+  }
+  if (ledgerMeta.sha256 !== sha256(ledgerBytes)) {
+    payload.errors.push('manifest.deletion_ledger.sha256 does not match the payload');
+  }
+  for (const record of parsed.records) {
+    if (!allowedAgents.has(record.agent_id)) {
+      payload.errors.push(
+        sourceAgent === undefined
+          ? `tombstone references agent not declared in the backup: ${record.agent_id}`
+          : `tombstone belongs to ${record.agent_id}, not source agent ${sourceAgent}`,
+      );
+    }
+  }
+  const file = payload.files.find((entry) => entry.path === path);
+  if (file === undefined) {
+    payload.errors.push(`manifest.files does not list ${path}`);
+    return;
+  }
+  if (file.bytes !== ledgerBytes.length) payload.errors.push(`manifest.files bytes mismatch for ${path}`);
+  if (file.sha256 !== ledgerMeta.sha256) payload.errors.push(`manifest.files sha256 mismatch for ${path}`);
+}
+
 function checkRequiredPayload(
   kind: ArchiveKind,
   payload: PayloadCheck,
@@ -876,12 +977,23 @@ function checkRequiredPayload(
       }
     }
     const tombstones = payload.entries.find((entry) => entry.name === 'tombstones.jsonl');
-    if (tombstones && tombstones.data.length !== 0) {
+    const exportManifest = manifest as ExportManifest;
+    if (exportManifest.format_version !== 3 && tombstones && tombstones.data.length !== 0) {
       payload.errors.push('tombstones.jsonl must be empty in 1a; deletion history is unavailable');
     }
-    const exportManifest = manifest as ExportManifest;
-    if (exportManifest.format_version === 2) {
+    if (exportManifest.format_version === 2) checkExportJsonlV2(payload, exportManifest);
+    if (exportManifest.format_version === 3) {
       checkExportJsonlV2(payload, exportManifest);
+      if (tombstones) {
+        validateTombstonePayload(
+          payload,
+          'tombstones.jsonl',
+          tombstones.data,
+          exportManifest.deletion_ledger as DeletionLedgerV3,
+          new Set([exportManifest.source_agent_id]),
+          exportManifest.source_agent_id,
+        );
+      }
     }
     return;
   }
@@ -889,6 +1001,20 @@ function checkRequiredPayload(
   const backup = manifest as BackupManifest;
   if (backup.format_version === 2) {
     checkBackupPayloadV2(payload, backup);
+    return;
+  }
+  if (backup.format_version === 3) {
+    checkBackupPayloadV2(payload, backup, true);
+    const ledgerEntry = payload.entries.find((entry) => entry.name === 'snapshot/tombstones.jsonl');
+    if (ledgerEntry !== undefined) {
+      validateTombstonePayload(
+        payload,
+        'snapshot/tombstones.jsonl',
+        ledgerEntry.data,
+        backup.deletion_ledger as DeletionLedgerV3,
+        new Set(backup.agents.map((agent) => agent.agent_id)),
+      );
+    }
     return;
   }
 

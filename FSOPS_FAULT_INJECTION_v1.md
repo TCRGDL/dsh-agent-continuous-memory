@@ -32,7 +32,7 @@ interface FsOpsV1b extends FsOps {
   realpath(path: string): string;
   mkdir(path: string, mode: number): void;
   readdir(path: string): string[];
-  openAppend(path: string): number;
+  openAppend(path: string, rootReal: string): number;
   fsyncDir(path: string): void;
   durability(): DurabilityCapabilities;
   clock(): Date;
@@ -138,7 +138,7 @@ deletion:journal-removed
 
 ## 六、append 安全
 
-`openAppend(path)` 必须：
+`openAppend(path, rootReal)` 必须（`rootReal` 为必需参数）：
 
 1. 路径经 `ensureSafeSubdir` 解析，拒绝 symlink/junction/越界；
 2. 打开前 `lstat` 确认为普通文件且 `nlink === 1`（拒绝硬链接）；不存在时用 `openExclusive` 创建后关闭再 append（或 O_CREAT|O_EXCL|O_APPEND）；

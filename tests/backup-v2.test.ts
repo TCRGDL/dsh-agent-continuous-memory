@@ -115,7 +115,7 @@ function initializeWorkspace(f: Fixture, extraPersona = false): string {
 }
 
 function create(f: Fixture) {
-  return createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock });
+  return createRootBackup({ root: f.root, outputPath: f.output, lock: f.lock, formatVersion: 2 });
 }
 
 describe('backup v2 workspace/registry', () => {

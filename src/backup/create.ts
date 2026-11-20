@@ -35,8 +35,12 @@ import {
 import { sha256 } from '../core/hash.ts';
 import { statusOf } from '../core/meta.ts';
 import type { AgentLock } from '../core/lock.ts';
+import { nodeFsOps } from '../core/fsops.ts';
+import type { FsOpsV1b } from '../core/fsops.ts';
+import type { DeletionLedgerV3 } from './verify.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
 import { readDeletionJournalFile } from '../storage/deletion.ts';
+import { readTombstoneSource } from '../storage/tombstone-ledger.ts';
 import { scanMemories } from '../storage/scan.ts';
 import { createZip } from '../review/zip.ts';
 import { publishArchive } from './publish.ts';
@@ -50,6 +54,10 @@ export interface CreateBackupOptions {
   outputPath: string;
   /** A live, unreleased lock for the same root. The caller owns its lifetime. */
   lock: AgentLock;
+  /** Default 3; 2 is explicit compatibility mode. */
+  formatVersion?: 2 | 3;
+  /** Test injection; production defaults to nodeFsOps. */
+  fsOps?: FsOpsV1b;
 }
 
 interface SourceFile {
@@ -58,6 +66,8 @@ interface SourceFile {
   /** Absolute path re-checked before publishing; empty for synthesized bytes. */
   sourcePath: string;
   sha256: string;
+  /** When true the source must remain absent until publish. */
+  expectAbsent?: boolean;
 }
 
 const ALLOWED_ROOT_ENTRIES = new Set([
@@ -67,6 +77,7 @@ const ALLOWED_ROOT_ENTRIES = new Set([
   'review_outbox',
   '.lock',
   'workspace-registry.json',
+  'tombstones.jsonl',
 ]);
 const ALLOWED_AGENT_ENTRIES = new Set([
   'memories',
@@ -76,6 +87,7 @@ const ALLOWED_AGENT_ENTRIES = new Set([
   'identity.md',
   'current.md',
   'workspace.json',
+  'deletion-active.json',
 ]);
 const ALLOWED_POLICY_ENTRIES = new Set(['policy.json']);
 
@@ -135,6 +147,14 @@ function assertNoPendingDeletions(
       `agent ${agentId} has ${records.length} unresolved deletion record(s); refusing to back up ` +
         'a store with a half-finished transaction',
       records.map((record) => `${record.memoryId} (${record.phase})`),
+    );
+  }
+
+  const marker = join(agentPath, 'deletion-active.json');
+  if (lstatOrNull(marker) !== null) {
+    throw new IntegrityError(
+      `agent ${agentId} has an active deletion marker; refusing to back up`,
+      [marker],
     );
   }
 
@@ -304,6 +324,14 @@ function collectAgent(
 
 function recheckSources(sources: readonly SourceFile[]): void {
   for (const source of sources) {
+    if (source.expectAbsent) {
+      if (lstatOrNull(source.sourcePath) !== null) {
+        throw new IntegrityError(
+          `source appeared during backup: ${source.sourcePath}; refusing to publish a mixed snapshot`,
+        );
+      }
+      continue;
+    }
     if (source.sourcePath === '') continue;
     const current = readFileVerified(source.sourcePath, `backup source ${source.name}`);
     if (sha256(current) !== source.sha256) {
@@ -402,12 +430,25 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     }
   }
 
-  // 1a has no persistent tombstones: an empty placeholder, never a ledger.
+  const formatVersion = options.formatVersion ?? 3;
+  if (formatVersion !== 2 && formatVersion !== 3) {
+    throw new ValidationError('backup formatVersion must be 2 or 3');
+  }
+  const fsOps = options.fsOps ?? nodeFsOps;
+  const ledgerPath = join(rootReal, 'tombstones.jsonl');
+  const ledgerSource = readTombstoneSource(rootReal, fsOps);
+  if (formatVersion === 2 && ledgerSource.ledger.records.length > 0) {
+    throw new IntegrityError(
+      'backup v2 cannot represent a non-empty root tombstone ledger; refusing to discard deletion history',
+    );
+  }
+  const ledgerBytes = formatVersion === 3 ? ledgerSource.bytes : Buffer.alloc(0);
   sources.push({
     name: 'snapshot/tombstones.jsonl',
-    data: Buffer.alloc(0),
-    sourcePath: '',
-    sha256: sha256(Buffer.alloc(0)),
+    data: ledgerBytes,
+    sourcePath: ledgerPath,
+    sha256: sha256(ledgerBytes),
+    ...(ledgerSource.present ? {} : { expectAbsent: true }),
   });
 
   recheckSources(sources);
@@ -421,9 +462,20 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
 
+  const durability = fsOps.durability().dirSync === 'supported' ? 'dir_sync' : 'file_fsync_only';
+  const ledgerMeta: DeletionLedgerV3 = {
+    status: 'included',
+    complete: true,
+    tombstone_count: formatVersion === 3 ? ledgerSource.ledger.records.length : 0,
+    path: 'snapshot/tombstones.jsonl',
+    bytes: ledgerBytes.length,
+    sha256: sha256(ledgerBytes),
+    ledger_durability: durability,
+  };
+
   const manifest: BackupManifest = {
     format: 'agentmemory-backup',
-    format_version: 2,
+    format_version: formatVersion,
     created_at: new Date().toISOString(),
     snapshot_scope: 'memory_root',
     snapshot_mode: 'exclusive_root_lock',
@@ -432,7 +484,10 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     indexes: 'omitted_rebuild_on_restore',
     runtime_lock: 'omitted',
     policy: { included: policyIncluded, restore_requires_explicit_opt_in: true },
-    deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
+    deletion_ledger:
+      formatVersion === 3
+        ? ledgerMeta
+        : { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
     attachments: 'not_supported_in_1a',
     workspace_registry: registryBytes === null ? 'absent' : 'present',
   };

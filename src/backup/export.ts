@@ -38,15 +38,22 @@ import { parseWorkspace, parseWorkspaceRegistry } from './workspace.ts';
 import type { WorkspaceRecord } from './workspace.ts';
 import { resolveMemoryRoot } from '../core/paths.ts';
 import { readDeletionJournalFile } from '../storage/deletion.ts';
+import { readTombstoneSource } from '../storage/tombstone-ledger.ts';
 import { createZip } from '../review/zip.ts';
 import { publishArchive } from './publish.ts';
 import { verifyArchive } from './verify.ts';
-import type { ExportManifest } from './verify.ts';
+import type { DeletionLedgerV3, ExportManifest } from './verify.ts';
+import { nodeFsOps } from '../core/fsops.ts';
+import type { FsOpsV1b } from '../core/fsops.ts';
 
 export interface CreateExportOptions {
   root?: string;
   agentId: string;
   outputPath: string;
+  /** Default 3; 2 is explicit compatibility mode. */
+  formatVersion?: 2 | 3;
+  /** Test injection; production defaults to nodeFsOps. */
+  fsOps?: FsOpsV1b;
 }
 
 type CardMeta = StoredMeta | V2Meta;
@@ -99,6 +106,11 @@ function assertNoPendingDeletions(
         'a store with a half-finished transaction',
       records.map((record) => `${record.memoryId} (${record.phase})`),
     );
+  }
+
+  const marker = join(agentPath, 'deletion-active.json');
+  if (lstatOrNull(marker) !== null) {
+    throw new IntegrityError(`agent ${agentId} has an active deletion marker; refusing to export`);
   }
 
   const quarantine = ensureSafeSubdir(rootReal, ['agents', agentId, 'quarantine'], false);
@@ -284,16 +296,43 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
   const rootReal = realPath(root);
   const agentId = assertAgentId(options.agentId);
 
+  const formatVersion = options.formatVersion ?? 3;
+  if (formatVersion !== 2 && formatVersion !== 3) {
+    throw new ValidationError('export formatVersion must be 2 or 3');
+  }
+  const fsOps = options.fsOps ?? nodeFsOps;
+
   assertUnlocked(root);
   const first = snapshotAgent(rootReal, agentId);
+  const firstLedger = readTombstoneSource(rootReal, fsOps);
+  const sourceTombstones = firstLedger.ledger.lines.filter(
+    (line) => line.record.agent_id === agentId,
+  );
+  if (formatVersion === 2 && sourceTombstones.length > 0) {
+    throw new IntegrityError(
+      'export v2 cannot represent this agent\'s non-empty tombstone history; refusing to discard deletion history',
+    );
+  }
 
   // Second full scan after the JSONL snapshot is built. Any observable change
-  // (card added/removed/replaced, journal appearing) aborts the export.
+  // (card added/removed/replaced, journal appearing, any root ledger append)
+  // aborts the export.
   const second = snapshotAgent(rootReal, agentId);
+  const secondLedger = readTombstoneSource(rootReal, fsOps);
   const difference = sameSnapshot(first, second);
   if (difference !== null) {
     throw new IntegrityError(
       `source changed during export: ${difference}; no archive was written`,
+    );
+  }
+  if (
+    firstLedger.present !== secondLedger.present ||
+    firstLedger.bytes.length !== secondLedger.bytes.length ||
+    firstLedger.ledger.sha256 !== secondLedger.ledger.sha256 ||
+    !firstLedger.bytes.equals(secondLedger.bytes)
+  ) {
+    throw new IntegrityError(
+      'the root tombstone ledger changed during export; no archive was written',
     );
   }
   assertUnlocked(root);
@@ -309,7 +348,10 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
     }),
   );
   const memoriesJsonl = lines.length === 0 ? '' : `${lines.join('\n')}\n`;
-  const tombstonesJsonl = '';
+  const tombstonesJsonl =
+    formatVersion === 3
+      ? Buffer.concat(sourceTombstones.map((line) => line.raw))
+      : Buffer.alloc(0);
 
   const statusCounts: Record<string, number> = { active: 0, superseded: 0, archived: 0 };
   let legacy = 0;
@@ -325,11 +367,22 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
 
   const payload = [
     { path: 'memories.jsonl', data: Buffer.from(memoriesJsonl, 'utf8') },
-    { path: 'tombstones.jsonl', data: Buffer.from(tombstonesJsonl, 'utf8') },
+    { path: 'tombstones.jsonl', data: tombstonesJsonl },
   ];
+  const durability = fsOps.durability().dirSync === 'supported' ? 'dir_sync' : 'file_fsync_only';
+  const ledgerMeta: DeletionLedgerV3 = {
+    status: 'included',
+    complete: true,
+    tombstone_count: formatVersion === 3 ? sourceTombstones.length : 0,
+    path: 'tombstones.jsonl',
+    bytes: tombstonesJsonl.length,
+    sha256: sha256(tombstonesJsonl),
+    ledger_durability: durability,
+  };
+
   const manifest: ExportManifest = {
     format: 'agentmemory-export',
-    format_version: 2,
+    format_version: formatVersion,
     created_at: new Date().toISOString(),
     source_agent_id: agentId,
     snapshot_mode: 'optimistic_double_scan',
@@ -343,7 +396,10 @@ export function createAgentExport(options: CreateExportOptions): ExportManifest 
       bytes: entry.data.length,
       sha256: sha256(entry.data),
     })),
-    deletion_ledger: { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
+    deletion_ledger:
+      formatVersion === 3
+        ? ledgerMeta
+        : { status: 'unavailable_in_1a', complete: false, tombstone_count: 0 },
     attachments: 'not_supported_in_1a',
     relationships: 'not_supported_in_1a',
     policy: 'not_exported',

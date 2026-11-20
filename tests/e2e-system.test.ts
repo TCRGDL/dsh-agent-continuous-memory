@@ -161,14 +161,14 @@ describe('stage 1a-7 system end-to-end', () => {
 
     const backupOut = join(tempDir(), 'backup.zip');
     const backup = withLock(root, (lock) =>
-      createRootBackup({ root, outputPath: backupOut, lock }),
+      createRootBackup({ root, outputPath: backupOut, lock, formatVersion: 2 }),
     );
     assert.equal(backup.format_version, 2);
     assert.equal(backup.agents[0]?.v2_count, 1);
     assert.equal(verifyArchive(readFileSync(backupOut), 'agentmemory-backup').valid, true);
 
     const exportOut = join(tempDir(), 'export.zip');
-    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut });
+    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut, formatVersion: 2 });
     assert.equal(exported.v2_count, 1);
     assert.equal(verifyArchive(readFileSync(exportOut), 'agentmemory-export').valid, true);
     const jsonl = readStoredZip(readFileSync(exportOut))
@@ -206,7 +206,7 @@ describe('stage 1a-7 system end-to-end', () => {
 
     const backupOut = join(tempDir(), 'backup.zip');
     const backup = withLock(root, (lock) =>
-      createRootBackup({ root, outputPath: backupOut, lock }),
+      createRootBackup({ root, outputPath: backupOut, lock, formatVersion: 2 }),
     );
     assert.equal(backup.agents[0]?.legacy_count, 1);
     assert.equal(backup.agents[0]?.v1_count, 1);
@@ -214,7 +214,7 @@ describe('stage 1a-7 system end-to-end', () => {
     assert.equal(backup.agents[0]?.memory_count, 3);
 
     const exportOut = join(tempDir(), 'export.zip');
-    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut });
+    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut, formatVersion: 2 });
     assert.equal(exported.legacy_count, 1);
     assert.equal(exported.v1_count, 1);
     assert.equal(exported.v2_count, 1);
@@ -311,7 +311,7 @@ describe('stage 1a-7 system end-to-end', () => {
       ['main', 'main', 'research', 'writer'],
     );
     const exportOut = join(tempDir(), 'export.zip');
-    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut });
+    const exported = createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut, formatVersion: 2 });
     assert.equal(exported.v2_count, 4);
     const jsonl = readStoredZip(readFileSync(exportOut))
       .entries.find((entry) => entry.name === 'memories.jsonl')!
@@ -356,7 +356,7 @@ describe('stage 1a-7 system end-to-end', () => {
     assert.equal(diskB.meta.schemaVersion === 2 && diskB.meta.personaId, 'research');
 
     const exportOut = join(tempDir(), 'export.zip');
-    createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut });
+    createAgentExport({ root, agentId: 'agent_a', outputPath: exportOut, formatVersion: 2 });
     const jsonl = readStoredZip(readFileSync(exportOut))
       .entries.find((entry) => entry.name === 'memories.jsonl')!
       .data.toString('utf8');

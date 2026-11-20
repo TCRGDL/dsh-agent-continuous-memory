@@ -239,6 +239,7 @@ describe('export v2', () => {
       root: f.root,
       agentId: 'agent_a',
       outputPath: f.output,
+      formatVersion: 2,
     });
     assert.equal(manifest.format_version, 2);
     assert.equal(manifest.v2_count, 1);
@@ -257,7 +258,7 @@ describe('export v2', () => {
       'utf8',
     );
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -271,7 +272,7 @@ describe('export v2', () => {
       'utf8',
     );
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -288,6 +289,7 @@ describe('export v2', () => {
       root: f.root,
       agentId: 'agent_a',
       outputPath: f.output,
+      formatVersion: 2,
     });
     assert.equal(manifest.v2_count, 1);
     assert.equal(verifyArchive(readFileSync(f.output), 'agentmemory-export').valid, true);
@@ -302,7 +304,7 @@ describe('export v2', () => {
       'utf8',
     );
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -315,7 +317,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000006-ffffff', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(
       f,
       (text) => text.replace('"record_format":"v2"', '"record_format":"v1"'),
@@ -326,7 +328,7 @@ describe('export v2', () => {
   test('export_v2_verifier_rejects_persona_on_v1_record', () => {
     const f = fixture();
     f.service.create({ contentClass: 'distilled', kind: 'event', title: 'v1', body: 'v1' });
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (text) => {
       const line = JSON.parse(text.trimEnd()) as Record<string, unknown>;
       (line['meta'] as Record<string, unknown>)['personaId'] = 'main';
@@ -343,7 +345,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000007-gggggg', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (text) => `${text}${text}`);
     assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
   });
@@ -356,7 +358,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000008-hhhhhh', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (text) => {
       const line = JSON.parse(text.trimEnd()) as Record<string, unknown>;
       line['personaId'] = 'main';
@@ -373,7 +375,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000009-iiiiii', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (text) => text.replace(/\n$/, ''));
     assert.equal(verifyArchive(tampered, 'agentmemory-export').valid, false);
   });
@@ -386,7 +388,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000010-jjjjjj', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const crlf = rezipWithJsonl(f, (text) => text.replace(/\n/g, '\r\n'));
     assert.equal(verifyArchive(crlf, 'agentmemory-export').valid, false);
     const blank = rezipWithJsonl(f, (text) => `${text}\n`);
@@ -401,7 +403,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000011-kkkkkk', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (text) => {
       const line = JSON.parse(text.trimEnd()) as Record<string, unknown>;
       delete (line['meta'] as Record<string, unknown>)['personaId'];
@@ -418,7 +420,7 @@ describe('export v2', () => {
       v2Card('mem-20261112-000012-llllll', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithManifest(f, (manifest) => {
       manifest['v2_count'] = 0;
       manifest['memory_count'] = manifest['legacy_count'] as number + (manifest['v1_count'] as number);
@@ -435,7 +437,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000001-aaaaaa', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithManifest(f, (manifest) => {
       manifest['unexpected'] = 'x';
     });
@@ -450,7 +452,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000002-bbbbbb', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const archive = readStoredZip(readFileSync(f.output));
     const manifestEntry = archive.entries.find((entry) => entry.name === 'manifest.json')!;
     const original = manifestEntry.data.toString('utf8');
@@ -470,7 +472,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000003-cccccc', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (value) =>
       value.replace('"body":', '"body":"duplicate","body":'),
     );
@@ -485,7 +487,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000004-dddddd', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (value) => {
       const line = JSON.parse(value.trimEnd()) as Record<string, unknown>;
       (line['meta'] as Record<string, unknown>)['agentId'] = 'agent_b';
@@ -502,7 +504,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000005-eeeeee', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithJsonl(f, (value) => {
       const line = JSON.parse(value.trimEnd()) as Record<string, unknown>;
       (line['meta'] as Record<string, unknown>)['personaId'] = 'Invalid Persona';
@@ -519,7 +521,7 @@ describe('export v2', () => {
       v2Card('mem-20261113-000006-ffffff', 'main'),
       'utf8',
     );
-    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output });
+    createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 });
     const tampered = rezipWithManifest(f, (manifest) => {
       manifest['status_counts'] = { active: 0, superseded: 1, archived: 0 };
     });
@@ -539,7 +541,7 @@ describe('export v2', () => {
       'utf8',
     );
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -557,7 +559,7 @@ describe('export v2', () => {
       'utf8',
     );
     assert.throws(
-      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output }),
+      () => createAgentExport({ root: f.root, agentId: 'agent_a', outputPath: f.output, formatVersion: 2 }),
       { name: 'IntegrityError' },
     );
   });
@@ -568,6 +570,7 @@ describe('export v2', () => {
       root: f.root,
       agentId: 'agent_a',
       outputPath: f.output,
+      formatVersion: 2,
     });
     assert.equal(manifest.memory_count, 0);
     assert.equal(manifest.legacy_count, 0);

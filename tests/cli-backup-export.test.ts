@@ -117,11 +117,11 @@ describe('backup/export CLI', () => {
 
     const result = run(['backup', 'verify', '--file', f.out]);
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /format: agentmemory-backup {2}version: 2/);
+    assert.match(result.stdout, /format: agentmemory-backup {2}version: 3/);
     assert.match(result.stdout, /archive entries: \d+/);
     assert.match(result.stdout, /payload files: \d+/);
     assert.match(result.stdout, /payload bytes: \d+/);
-    assert.match(result.stdout, /tombstone payload: 0 bytes; deletion history: unavailable_in_1a/);
+    assert.match(result.stdout, /tombstone payload: 0 bytes; deletion history: included; count 0; 0 bytes; durability file_fsync_only/);
     assert.match(result.stdout, /valid: true/);
   });
 

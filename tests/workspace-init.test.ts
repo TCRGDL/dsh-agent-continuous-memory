@@ -322,7 +322,7 @@ describe('agent workspace initialization', () => {
     f.lock.release();
     const backupLock = AgentLock.acquire(f.root, { command: 'backup create' });
     const output = join(tempDir(), 'backup.zip');
-    const manifest = createRootBackup({ root: f.root, outputPath: output, lock: backupLock });
+    const manifest = createRootBackup({ root: f.root, outputPath: output, lock: backupLock, formatVersion: 2 });
     backupLock.release();
     assert.equal(manifest.format_version, 2);
     assert.equal(manifest.workspace_registry, 'present');

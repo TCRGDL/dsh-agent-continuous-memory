@@ -1,0 +1,133 @@
+# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
+
+- **版本**：v1.0（2026-11-20）
+- **依据**：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）、Stage 1b-1 验收（review v0.4）
+- **范围**：共用 Tombstone JSONL parser、v3 Verifier、Backup v3 Creator、Export v3 Creator、CLI 默认 v3/显式 v2
+- **未做**：Tombstone writer、journal v2、index v2、active marker 写入、W1–W6 删除恢复、doctor、Restore/Import
+
+## 一、工作包 A：Verifier v3
+
+### 1.1 共用 Tombstone parser
+
+新增 `src/storage/tombstone-ledger.ts`：
+
+- 统一读取/解析全部 Tombstone 行，Backup/Export 不各自复制 schema；
+- 有界读取，复用 `TOMBSTONE_MAX_BYTES`（16 MiB）；
+- 接受 0 字节；严格 UTF-8、无 BOM、LF only、无空行、最后一行必须 LF；
+- 每行严格 10 个字段，拒绝未知/缺字段、重复 JSON key、错误类型/格式；
+- 全局 txid 唯一、`(agent_id,memory_id)` 唯一；每个 Agent seq 按物理行从 1 连续递增，跨 Agent 可交错；
+- 返回类型安全记录、每行原始 Buffer（含 LF）、bytes 和 SHA-256；
+- `readTombstoneSource(root, ops)` 通过 FsOps 读取：拒绝 symlink/hardlink/非普通文件/超限/读取期间身份变化；仅 `ENOENT` 映射为空账本，绝不创建源文件。
+
+固定 canonical fixture 已加入测试：
+
+```text
+339 bytes
+sha256 8101218d919a7e38e37219d1ce0f3138d998888c615aaec59a6094c1a039a806
+T.deleted_at === J.tombstone_at
+T 不含 tombstone_at 字段
+```
+
+### 1.2 v3 manifest
+
+- Backup/Export manifest 版本 union 扩展为 `1 | 2 | 3`。
+- v3 顶层字段集合与 v2 完全相同；`format_version=3`。
+- `deletion_ledger` v3 严格 7 字段：`status:"included"`、`complete:true`、count/path/bytes/sha256/ledger_durability；未知/缺字段拒绝。
+- v1/v2 继续走原 `unavailable_in_1a` 规则，不放宽 0 字节。
+
+### 1.3 v3 payload
+
+- Backup v3：`snapshot/tombstones.jsonl` 必填，可 0..N；每行 Agent 必须在 `manifest.agents[]`；count/bytes/sha256 同时匹配 payload、ledger 元数据和 `files[]`。
+- Export v3：`tombstones.jsonl` 必填，可为 0 字节；每行 `agent_id` 必须等于 `source_agent_id`；count/bytes/sha256 匹配。
+- Export v3 仍只允许 `memories.jsonl` 与 `tombstones.jsonl`；Backup v3 继续沿用 v2 payload allowlist。
+- Verifier 纯只读，不访问 memory root，不执行恢复/修复。
+
+## 二、工作包 B：Backup v3 Creator
+
+- `createRootBackup({ ... formatVersion?: 2|3, fsOps? })`，默认 3。
+- 根 allowlist 增加 `tombstones.jsonl`；Agent allowlist 识别 `deletion-active.json`，但 payload 不包含它。
+- 根 ledger 不存在：归档内合成 0 字节，不创建源文件；存在：严格读取并逐字节复制。
+- `deletion_ledger.path` 固定 `snapshot/tombstones.jsonl`；count/bytes/hash 对应完整根账本。
+- `ledger_durability` 从 `FsOpsV1b.durability()` 映射，`file_fsync_only` 合法且如实报告。
+- 每个 Agent 的 journal、active marker、quarantine 非空均阻断。
+- 发布前再次校验源账本；首次不存在、发布前出现 → 中止。
+- 生成 Buffer 先 `verifyArchive()` 自验证，再发布。
+
+## 三、工作包 C：Export v3 Creator
+
+- `createAgentExport({ ... formatVersion?: 2|3, fsOps? })`，默认 3。
+- 无锁乐观双扫描：
+  1. 扫描源 Agent 卡片；
+  2. 读取/严格验证完整根账本并记录 bytes/sha256；
+  3. 过滤 `agent_id === source_agent_id` 的原始行；
+  4. 第二次完整扫描并再次验证完整根账本；
+  5. 比较两次卡片快照与完整根账本指纹；
+  6. 最后 `assertUnlocked` 后才发布。
+- 其他 Agent append 即使源 Agent 过滤结果不变，也会因完整根账本指纹变化而中止。
+- 输出原始行 bytes（含 LF），不重新序列化、不排序。
+- 源 Agent 的 journal/marker/quarantine pending 阻断；其他 Agent pending 不直接阻断，但根账本必须完整合法。
+
+## 四、工作包 D：版本选择与 CLI
+
+- `createRootBackup` / `createAgentExport` 默认 v3。
+- 显式 `formatVersion:2` 保留：
+  - Backup 全根 ledger 非空时拒绝；
+  - Export 源 Agent 过滤结果非空时拒绝；
+  - v2 payload 仍 0 字节 / `unavailable_in_1a`。
+- CLI `backup create` / `export create` 默认 v3；`--format-version 2` 选择 v2。
+- 参数只接受 2/3；其他值、重复参数、未知参数由既有 strict 参数规则拒绝。
+- `verify` 自动识别 v1/v2/v3，输出 format/version、ledger 状态、tombstone count、bytes、durability。
+- help 文案已标注 `--format-version 2|3`。
+
+## 五、测试
+
+新增 `tests/tombstone-v3.test.ts`（10 条），覆盖：
+
+- canonical fixture bytes/SHA/时间映射；
+- 两 Agent 交错与 per-Agent seq；
+- truncation、CRLF、重复 txid；
+- 根账本缺失不创建源文件；
+- Backup v3 非空逐字节复制与自验证；
+- Backup v3 缺失账本合成 0 字节；
+- Export v3 源 Agent 过滤；
+- Export v3 空账本 0 字节；
+- v3 manifest ledger count 篡改拒绝；
+- v2 Creator 遇到非空历史拒绝。
+
+原有 v2 测试改为显式 `formatVersion:2`，保持历史语义；v1/v2 Verifier 回归不变。
+
+### 实测（Windows 11 / Node 24.21.0 / pnpm 11.28.5 / TS 5.9.3）
+
+```
+pnpm install --frozen-lockfile   exit=0
+pnpm typecheck                   exit=0
+pnpm test                        tests 472 / pass 459 / fail 0 / skipped 13
+pnpm test:single                 tests 472 / pass 459 / fail 0 / skipped 13
+```
+
+13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。Linux 由复审环境执行。
+
+## 六、限制与后续
+
+1. 本阶段只读 Tombstone，不写源账本；真实 append 在 1b-3。
+2. 未实现 journal v2/index v2/marker/tombstone 写入、W1–W6、doctor、Restore/Import。
+3. `file_fsync_only` 会写入 v3 manifest，不拒绝归档；它只报告源 root 当前能力，不追溯历史机器。
+4. canonical fixture 不自动重生成，测试直接固定 bytes/hash。
+5. 根账本读取仍受 16 MiB 上限；1b-3 writer 必须在 append 前检查 `current_size + line_bytes`。
+6. `openAppend` 文档签名已对齐 `openAppend(path, rootReal)`；不修改其行为。
+
+## 七、源码变更
+
+```text
+src/storage/tombstone-ledger.ts   共用 parser + 安全读取
+src/backup/verify.ts              v3 manifest/payload 分支、ledger/files/schema 校验
+src/backup/create.ts              Backup v3，逐字节根账本、默认 v3、v2 兼容
+src/backup/export.ts              Export v3，完整根账本双扫描、原始行过滤
+src/cli.ts                        默认 v3、--format-version、ledger 摘要
+src/index.ts                      导出类型（如需要）
+tests/tombstone-v3.test.ts        10 条
+tests/backup-*.test.ts            显式 v2 回归
+tests/export-*.test.ts            显式 v2 回归
+tests/cli-backup-export.test.ts   默认 v3 输出断言
+FSOPS_FAULT_INJECTION_v1.md       openAppend(path, rootReal) 签名对齐
+```
