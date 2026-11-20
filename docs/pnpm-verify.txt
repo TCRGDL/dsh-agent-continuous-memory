@@ -1850,7 +1850,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1b-2 rev3: blocker and N1 tests (476 tests)
+## HISTORICAL — stage 1b-2 rev3: blocker and N1 tests (476 tests)
 
 recorded_at: 2026-11-20T20:05:29.9477912+08:00
 source_sha256: 33945cbbcd2b4e4ecbe6d80b316dddf122adf03e616add4d8af50c028c52890d  (tracked files except this log)
@@ -1896,3 +1896,52 @@ skipped:
   ﹣ openAppend_close_rejects_symlink_swap_to_original_inode (1.6215ms) # cannot create file symlinks here
   ﹣ openAppend_close_rejects_parent_directory_symlink_swap (3.9926ms) # cannot rename an open directory here
   ﹣ cli_verify_rejects_symlinked_archive (236.1075ms) # cannot create file links in this environment
+
+---
+
+## CURRENT — stage 1b-2 rev4: coverage matrix and negative tests (478 tests)
+
+recorded_at: 2026-11-20T20:19:00.5383069+08:00
+source_sha256: 93fd3a382d3d0501b99d4c86b887ca85a04942e4f221ad03a1c07974ce40d433  (tracked files except this log)
+commit:        ce50dd0f7b0f55911a50effce91daaa3cf4257d9
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  ℹ tests 478
+  ℹ suites 32
+  ℹ pass 465
+  ℹ fail 0
+  ℹ skipped 13
+  exit=0
+
+pnpm test:single
+  ℹ tests 478
+  ℹ suites 32
+  ℹ pass 465
+  ℹ fail 0
+  ℹ skipped 13
+  exit=0
+
+skipped:
+  ﹣ refuses a file link to a memory file (2.9214ms) # cannot create file links here
+  ﹣ memory directories and files are owner-only on POSIX (0.2053ms) # POSIX mode bits are not meaningful on Windows; ACL inheritance applies
+  ﹣ the policy file is owner-only on POSIX (0.0793ms) # POSIX mode bits are not meaningful on Windows
+  ﹣ migrate_rejects_symlinked_identity (4.7634ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_identity (5.1236ms) # cannot create file links in this environment
+  ﹣ adopt_rejects_symlinked_current (5.0948ms) # cannot create file links in this environment
+  ﹣ migrate_noop_rejects_unsafe_initialized_workspace (29.6293ms) # cannot create file links in this environment
+  ﹣ backup_rejects_linked_policy_file (12.2804ms) # cannot create file links
+  ﹣ openAppend_rejects_symlink_when_platform_allows (1.0111ms) # cannot create file symlinks here
+  ﹣ openAppend_rejects_insecure_existing_mode_on_posix (0.1076ms) # POSIX mode bits do not apply on Windows
+  ﹣ openAppend_close_rejects_symlink_swap_to_original_inode (1.6692ms) # cannot create file symlinks here
+  ﹣ openAppend_close_rejects_parent_directory_symlink_swap (3.0954ms) # cannot rename an open directory here
+  ﹣ cli_verify_rejects_symlinked_archive (241.2648ms) # cannot create file links in this environment
