@@ -1,4 +1,4 @@
-﻿# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
+# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
 
 - **版本**：v1.0（2026-11-20）
 - **依据**：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）、Stage 1b-1 验收（review v0.4）
@@ -89,7 +89,7 @@ T 不含 tombstone_at 字段
 
 ## 五、测试
 
-新增 `tests/tombstone-v3.test.ts`（14 条），覆盖：
+新增 `tests/tombstone-v3.test.ts`（16 条），覆盖：
 
 - canonical fixture bytes/SHA/时间映射；
 - 两 Agent 交错与 per-Agent seq；
@@ -109,11 +109,15 @@ T 不含 tombstone_at 字段
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 476 / pass 463 / fail 0 / skipped 13
-pnpm test:single                 tests 476 / pass 463 / fail 0 / skipped 13
+pnpm test                        tests 478 / pass 465 / fail 0 / skipped 13
+pnpm test:single                 tests 478 / pass 465 / fail 0 / skipped 13
 ```
 
 13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。CLI durability 断言已按平台能力接受 `dir_sync` 或 `file_fsync_only`；Linux 由复审环境执行。
+
+## 五bis、覆盖矩阵
+
+`STAGE1B_02_TEST_MATRIX.md` 按任务书 §9.1–§9.6 列出每项测试证据与状态；PARTIAL/MISSING 不记为 PASS。
 
 ## 六、限制与后续
 
@@ -133,7 +137,7 @@ src/backup/create.ts              Backup v3，逐字节根账本、默认 v3、v
 src/backup/export.ts              Export v3，完整根账本双扫描、原始行过滤
 src/cli.ts                        默认 v3、--format-version、ledger 摘要
 src/index.ts                      导出类型（如需要）
-tests/tombstone-v3.test.ts        14 条
+tests/tombstone-v3.test.ts        16 条
 tests/backup-*.test.ts            显式 v2 回归
 tests/export-*.test.ts            显式 v2 回归
 tests/cli-backup-export.test.ts   默认 v3 输出断言

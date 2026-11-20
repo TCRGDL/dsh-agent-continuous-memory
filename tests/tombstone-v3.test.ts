@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  appendFileSync,
   existsSync,
   linkSync,
   mkdtempSync,
@@ -74,6 +75,36 @@ describe('tombstone ledger v3', () => {
       TombstoneLedgerError,
     );
     assert.throws(() => parseTombstoneLedger(Buffer.from(FIXTURE + FIXTURE)), TombstoneLedgerError);
+  });
+
+  test('parser_rejects_strict_negative_inputs', () => {
+    const bad = [
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(FIXTURE)]),
+      Buffer.from(FIXTURE.replace('\n', '\r\n')),
+      Buffer.from(FIXTURE.replace('\n', '\n\n')),
+      Buffer.from(FIXTURE.trimEnd()),
+      Buffer.from([0xff, 0xfe, 0x0a]),
+      Buffer.from(FIXTURE.replace('"format":"agentmemory-tombstone"', '"format":"x"')),
+      Buffer.from(FIXTURE.replace('"source_bytes":912', '"source_bytes":-1')),
+      Buffer.from(FIXTURE.replace('"deleted_at":"2026-11-16T00:00:00.000Z"', '"deleted_at":"not-a-date"')),
+      Buffer.from(FIXTURE.replace('"source_sha256":"0000000000000000000000000000000000000000000000000000000000000000"', '"source_sha256":"ABC"')),
+      Buffer.from(FIXTURE.replace('"deletion_commit_seq":1', '"deletion_commit_seq":2')),
+      Buffer.from(FIXTURE.replace('"txid":"del-m6x0abc-1a2b3c4d"', '"txid":"bad"')),
+      Buffer.from(FIXTURE.replace('"format":"agentmemory-tombstone"', '"format":"agentmemory-tombstone","extra":1')),
+      Buffer.from(FIXTURE.replace('"agent_id":"agent_a"', '"agent_id":"bad id"')),
+      Buffer.from(FIXTURE.replace('"txid":"del-m6x0abc-1a2b3c4d"', '"txid":"del-m6x0abc-1a2b3c4d","txid":"del-m6x0abc-1a2b3c4d"')),
+      Buffer.concat([
+        Buffer.from(FIXTURE),
+        Buffer.from(
+          FIXTURE.replace('"deletion_commit_seq":1', '"deletion_commit_seq":2').replace(
+            '"txid":"del-m6x0abc-1a2b3c4d"',
+            '"txid":"del-m6x0abd-1a2b3c4e"',
+          ),
+        ),
+      ]),
+    ];
+    for (const input of bad) assert.throws(() => parseTombstoneLedger(input), TombstoneLedgerError);
+    assert.throws(() => parseTombstoneLedger(Buffer.alloc(16 * 1024 * 1024 + 1)), TombstoneLedgerError);
   });
 
   test('read_source_absent_does_not_create_the_file', () => {
@@ -186,6 +217,34 @@ describe('tombstone ledger v3', () => {
     } finally {
       lock.release();
     }
+  });
+
+  test('export_aborts_when_other_agent_appends_between_scans', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const ledger = join(root, 'tombstones.jsonl');
+    writeFileSync(ledger, FIXTURE);
+    const other =
+      '{"format":"agentmemory-tombstone","format_version":1,"agent_id":"agent_b","memory_id":"mem-20261116-000000-bcdef0","txid":"del-m6x0abd-1a2b3c4e","deletion_commit_seq":1,"deleted_at":"2026-11-16T00:00:00.000Z","source_sha256":"0000000000000000000000000000000000000000000000000000000000000000","source_bytes":912,"source_persona_id":null}\n';
+    let opens = 0;
+    const ops = {
+      ...nodeFsOps,
+      openRead(path: string) {
+        if (path === ledger) {
+          opens += 1;
+          if (opens === 2) appendFileSync(ledger, other);
+        }
+        return nodeFsOps.openRead(path);
+      },
+    };
+    assert.throws(
+      () => createAgentExport({ root, agentId: 'agent_a', outputPath: join(tempDir(), 'out.zip'), fsOps: ops }),
+      (error: unknown) =>
+        error instanceof Error &&
+        (error.name === 'IntegrityError' || error.name === 'TombstoneLedgerError'),
+    );
   });
 
   test('backup_output_cannot_overwrite_root_tombstone_ledger', () => {
