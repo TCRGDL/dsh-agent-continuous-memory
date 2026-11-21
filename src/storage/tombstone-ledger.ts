@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Strict, bounded Tombstone JSONL parser and source-ledger reader.
  *
  * This module is the single schema implementation used by Backup/Export
@@ -243,6 +243,16 @@ export function readTombstoneSource(
       throw new TombstoneLedgerError('tombstones.jsonl changed while it was being opened');
     }
     bytes = ops.readAll(fd);
+    const afterRead = ops.fstat(fd);
+    if (
+      afterRead.dev !== before.dev ||
+      afterRead.ino !== before.ino ||
+      !afterRead.isFile() ||
+      afterRead.nlink > 1n ||
+      afterRead.size !== before.size
+    ) {
+      throw new TombstoneLedgerError('tombstones.jsonl changed while it was being read');
+    }
   } finally {
     ops.close(fd);
   }
@@ -252,6 +262,7 @@ export function readTombstoneSource(
     after.ino !== before.ino ||
     !after.isFile() ||
     after.nlink > 1n ||
+    after.size !== before.size ||
     bytes.length !== Number(before.size)
   ) {
     throw new TombstoneLedgerError('tombstones.jsonl changed while it was being read');

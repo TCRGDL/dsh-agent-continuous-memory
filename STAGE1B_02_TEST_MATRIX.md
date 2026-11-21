@@ -1,4 +1,4 @@
-# Stage 1b-2 测试覆盖矩阵
+﻿# Stage 1b-2 测试覆盖矩阵
 
 依据：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md` §9.1–§9.6。  
 状态：PASS = 有执行通过的测试；REF = 既有测试已覆盖；PARTIAL = 主路径覆盖但子项不全；MISSING = 未覆盖。  
@@ -26,7 +26,7 @@
 | 零记忆 Agent、混合 Legacy/v1/v2、registry present/absent | `backup_*`、`backup_v2_*`（v2 显式） | REF |
 | 非空全根 ledger、多 Agent 交错 | `backup_v3_default_copies...`（单 Agent）；`two_agents...`（parser） | PARTIAL：无多 Agent 的 v3 归档 fixture |
 | dir_sync 与 file_fsync_only | Windows 产出 `file_fsync_only`；`testFsOps` 的 supported 分支 | PARTIAL：无 v3 Backup manifest 的 `dir_sync` 正例 |
-| ledger metadata/path/bytes/hash/count 错误 | `backup_v3_tampered_ledger_count_is_rejected` | PARTIAL：仅 count |
+| ledger metadata/path/bytes/hash/count 错误 | `backup_v3_tampered_ledger_count_is_rejected`、`backup_v3_verifier_rejects_each_ledger_metadata_field` | PASS |
 | 未声明 Agent | 无独立 case | MISSING |
 | 非法/损坏 JSONL、唯一性/seq | parser 测试 + `backup_v3_tampered...` | PARTIAL |
 | 缺失/多余/错误路径 payload | 未独立覆盖 | MISSING |
@@ -38,9 +38,9 @@
 | 要求 | 测试证据 | 状态 |
 |---|---|---|
 | 空 ledger/source 无历史/source 非空 | `export_v3_absent_ledger_...`、`export_v3_filters...` | PASS |
-| 零记忆但全删除 Agent | 无独立 case | MISSING |
+| 零记忆但全删除 Agent | `export_v3_zero_memory_agent_can_carry_full_history` | PASS |
 | 历史 `source_persona_id` | fixture 含 `"main"`；无 Workspace 场景 | PARTIAL |
-| 其他 Agent 行拒绝 | 无归档 fixture | MISSING |
+| 其他 Agent 行拒绝 | `export_v3_verifier_rejects_other_agent_tombstone` | PASS |
 | count/bytes/hash/path/durability 错误 | `backup_v3_tampered...`；export 无 | PARTIAL |
 | payload 多/少文件 | 既有 export v2 测试 | REF（v3 未独立） |
 | 根账本全局唯一性/seq/UTF-8 | parser 测试 | REF |

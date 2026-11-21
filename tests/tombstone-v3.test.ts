@@ -18,6 +18,7 @@ import { verifyArchive } from '../src/backup/verify.ts';
 import { readStoredZip } from '../src/backup/archive.ts';
 import { createZip } from '../src/review/zip.ts';
 import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
+import { sha256 } from '../src/core/hash.ts';
 import { testService } from '../support/service-fixture.ts';
 import { testFsOps } from '../support/test-fsops.ts';
 import {
@@ -102,6 +103,8 @@ describe('tombstone ledger v3', () => {
           ),
         ),
       ]),
+      Buffer.from(FIXTURE.replace('"format_version":1', '"format_version":2')),
+      Buffer.from(FIXTURE.replace('"txid":"del-m6x0abc-1a2b3c4d"', '"txid":"del-m6x0abc-1a2b3c4d"').replace('"source_sha256"', '"source_sha2562"')),
     ];
     for (const input of bad) assert.throws(() => parseTombstoneLedger(input), TombstoneLedgerError);
     assert.throws(() => parseTombstoneLedger(Buffer.alloc(16 * 1024 * 1024 + 1)), TombstoneLedgerError);
@@ -245,6 +248,98 @@ describe('tombstone ledger v3', () => {
         error instanceof Error &&
         (error.name === 'IntegrityError' || error.name === 'TombstoneLedgerError'),
     );
+  });
+
+  test('reader_rejects_append_after_read_before_final_lstat', () => {
+    const root = tempDir();
+    const ledger = join(root, 'tombstones.jsonl');
+    writeFileSync(ledger, FIXTURE);
+    const ops = {
+      ...nodeFsOps,
+      readAll(fd: number) {
+        const bytes = nodeFsOps.readAll(fd);
+        appendFileSync(ledger, ' ');
+        return bytes;
+      },
+    };
+    assert.throws(() => readTombstoneSource(root, ops), TombstoneLedgerError);
+  });
+
+  test('backup_v3_verifier_rejects_each_ledger_metadata_field', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'tombstones.jsonl'), FIXTURE);
+    const out = join(tempDir(), 'backup.zip');
+    const lock = AgentLock.acquire(root);
+    try {
+      createRootBackup({ root, outputPath: out, lock });
+    } finally {
+      lock.release();
+    }
+    const archive = readStoredZip(readFileSync(out));
+    const mutate = (field: string, value: unknown) =>
+      createZip(
+        archive.entries.map((entry) => {
+          if (entry.name !== 'manifest.json') return { name: entry.name, data: entry.data };
+          const manifest = JSON.parse(entry.data.toString('utf8')) as Record<string, unknown>;
+          const ledger = manifest['deletion_ledger'] as Record<string, unknown>;
+          ledger[field] = value;
+          return { name: entry.name, data: Buffer.from(JSON.stringify(manifest), 'utf8') };
+        }),
+      );
+    assert.equal(verifyArchive(mutate('path', 'tombstones.jsonl'), 'agentmemory-backup').valid, false);
+    assert.equal(verifyArchive(mutate('bytes', 0), 'agentmemory-backup').valid, false);
+    assert.equal(verifyArchive(mutate('sha256', '0'.repeat(64)), 'agentmemory-backup').valid, false);
+    assert.equal(verifyArchive(mutate('ledger_durability', 'bogus'), 'agentmemory-backup').valid, false);
+  });
+
+  test('export_v3_verifier_rejects_other_agent_tombstone', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'tombstones.jsonl'), FIXTURE);
+    const out = join(tempDir(), 'export.zip');
+    createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    const other = Buffer.from(
+      FIXTURE.replace('"agent_id":"agent_a"', '"agent_id":"agent_b"').replace(
+        '"txid":"del-m6x0abc-1a2b3c4d"',
+        '"txid":"del-m6x0abd-1a2b3c4e"',
+      ),
+      'utf8',
+    );
+    const archive = readStoredZip(readFileSync(out));
+    const parts = archive.entries.map((entry) => {
+      if (entry.name === 'tombstones.jsonl') return { name: entry.name, data: other };
+      if (entry.name !== 'manifest.json') return { name: entry.name, data: entry.data };
+      const manifest = JSON.parse(entry.data.toString('utf8')) as Record<string, unknown>;
+      const ledger = manifest['deletion_ledger'] as Record<string, unknown>;
+      ledger['bytes'] = other.length;
+      ledger['sha256'] = sha256(other);
+      for (const file of manifest['files'] as Array<Record<string, unknown>>) {
+        if (file['path'] === 'tombstones.jsonl') {
+          file['bytes'] = other.length;
+          file['sha256'] = sha256(other);
+        }
+      }
+      return { name: entry.name, data: Buffer.from(JSON.stringify(manifest), 'utf8') };
+    });
+    assert.equal(verifyArchive(createZip(parts), 'agentmemory-export').valid, false);
+  });
+
+  test('export_v3_zero_memory_agent_can_carry_full_history', () => {
+    const root = tempDir();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    writeFileSync(join(root, 'tombstones.jsonl'), FIXTURE);
+    const out = join(tempDir(), 'export.zip');
+    const manifest = createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    assert.equal(manifest.memory_count, 0);
+    assert.equal(manifest.deletion_ledger.status, 'included');
+    assert.equal(entriesOf(out).get('tombstones.jsonl')!.toString('utf8'), FIXTURE);
+    assert.equal(verifyArchive(readFileSync(out), 'agentmemory-export').valid, true);
   });
 
   test('backup_output_cannot_overwrite_root_tombstone_ledger', () => {
