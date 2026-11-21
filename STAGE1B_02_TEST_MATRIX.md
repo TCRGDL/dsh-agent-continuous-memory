@@ -27,9 +27,9 @@
 | 非空全根 ledger、多 Agent 交错 | `backup_v3_default_copies...`（单 Agent）；`two_agents...`（parser） | PARTIAL：无多 Agent 的 v3 归档 fixture |
 | dir_sync 与 file_fsync_only | Windows 产出 `file_fsync_only`；`testFsOps` 的 supported 分支 | PARTIAL：无 v3 Backup manifest 的 `dir_sync` 正例 |
 | ledger metadata/path/bytes/hash/count 错误 | `backup_v3_tampered_ledger_count_is_rejected`、`backup_v3_verifier_rejects_each_ledger_metadata_field` | PASS |
-| 未声明 Agent | 无独立 case | MISSING |
+| 未声明 Agent | `backup_v3_verifier_rejects_undeclared_agent_unknown_field_and_missing_payload` | PASS |
 | 非法/损坏 JSONL、唯一性/seq | parser 测试 + `backup_v3_tampered...` | PARTIAL |
-| 缺失/多余/错误路径 payload | 未独立覆盖 | MISSING |
+| 缺失/多余/错误路径 payload | `backup_v3_verifier_rejects_undeclared_agent_unknown_field_and_missing_payload` | PASS |
 | v3 manifest unknown field | v2 unknown field 测试 | REF（v3 未独立） |
 | v1/v2 非空 Tombstone、v3 ledger 字段 | `v2_verifier_rejects_v3_ledger_fields`；v1/v2 非空约束原有测试 | PASS |
 
@@ -52,13 +52,13 @@
 | 要求 | 测试证据 | 状态 |
 |---|---|---|
 | 根 ledger 不存在 → 空 payload 不建源文件 | `backup_v3_absent_ledger_synthesizes_zero_bytes` | PASS |
-| 0 字节 ledger → included/complete/count0/hash-empty | 空账本同路径；无单独 0 字节目录测试 | PARTIAL |
+| 0 字节 ledger → included/complete/count0/hash-empty | `backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger` | PASS |
 | 非空逐字节复制 | `backup_v3_default_copies...` | PASS |
 | files[] 与 ledger 一致 | `backup_v3_default_copies...`、`backup_manifest_matches...` | PASS |
-| journal/marker/quarantine pending 中止 | `backup_rejects_pending_deletion`、`backup_rejects_nonempty_quarantine`（v2 显式）；无 active marker case | PARTIAL |
+| journal/marker/quarantine pending 中止 | `backup_v3_creator_rejects_active_marker_and_oversized_ledger`、既有 v2 pending 测试 | PASS |
 | ledger 超限/损坏/symlink/hardlink/路径替换/读错 | `source_reader_rejects_hardlink...`、`backup_final_ledger_recheck_uses_injected_fsops` | PARTIAL（无超限/ symlink 完整 creator case） |
 | 锁/输出越界/发布前变化 | `backup_requires_matching_active_root_lock`、`backup_refuses_output_inside_agents`、`backup_final_ledger...` | PARTIAL（无“从不存在变成存在”独立 case） |
-| dir_sync/file_fsync_only 都生成 v3 | Windows 实际 `file_fsync_only`；无 `dir_sync` 显式正例 | PARTIAL |
+| dir_sync/file_fsync_only 都生成 v3 | `backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger`（dir_sync）；Windows 默认 file_fsync_only | PASS |
 | 自验证失败不发布 | `backup_v3_tampered...` 是 Verifier；Creator 自验证失败未有独立注入 | PARTIAL |
 
 ## 9.5 Export v3 Creator
@@ -66,11 +66,11 @@
 | 要求 | 测试证据 | 状态 |
 |---|---|---|
 | 根 ledger 缺失/空 → 空 payload | `export_v3_absent_ledger_...` | PASS |
-| A/B 交错只留 A 原始行 | `export_v3_filters...` 单 Agent；无 A/B 交错过滤 case | PARTIAL |
+| A/B 交错只留 A 原始行 | `export_v3_interleaved_ledger_keeps_only_a_raw_lines` | PASS |
 | 完整根账本先验证 | `export_v3_filters...`、parser | PASS |
 | 两次扫描间其他 Agent append 中止 | `export_aborts_when_other_agent_appends_between_scans` | PASS |
-| source journal/marker/quarantine pending | 既有 export journal/quarantine 测试（v2 显式）；无 marker | PARTIAL |
-| 其他 Agent pending 不阻断 | 无独立 case | MISSING |
+| source journal/marker/quarantine pending | `export_v3_source_active_marker_blocks`、既有 journal/quarantine 测试 | PASS |
+| 其他 Agent pending 不阻断 | `export_v3_other_agent_pending_does_not_block_source_export` | PASS |
 | 根账本两次扫描间替换/截断/损坏/超限 | race 测试以 append 触发；无替换/截断/超限 | PARTIAL |
 | lock 初始/发布前检查、不修改 root | `export_aborts_when_root_lock...`、`export_rechecks_lock...`、`export_does_not_mutate_source...` | REF |
 | memories.jsonl v2 格式/统计 | `export_v2_*`、`export_v3_filters...` | REF |
@@ -81,8 +81,8 @@
 |---|---|---|
 | 既有 v1/v2 正反 fixture | `backup-v2.test.ts`、`export-v2.test.ts`、`export_v1_archive_remains_valid` | PASS |
 | CLI 默认 3 | `cli_backup_verify_accepts_valid_archive`（v3 输出）；create 默认 v3 | PASS |
-| CLI 显式 `--format-version 2` | 无 CLI 级测试 | MISSING |
-| 非法/重复版本参数 | 仅通用 strict arg 测试，无 `--format-version` case | PARTIAL |
+| CLI 显式 `--format-version 2` | `cli_backup_create_explicit_v2_and_verify`、`cli_export_create_explicit_v2_and_invalid_version` | PASS |
+| 非法/重复版本参数 | `cli_export_create_explicit_v2_and_invalid_version` | PASS |
 | v2 创建遇非空历史拒绝 | `v2_creators_refuse_nonempty_history` | PASS |
 | CLI verify v1/v2/v3 版本/ledger 摘要 | v3 verify；v1/v2 既有 verify 测试 | PARTIAL |
 | 不改写历史 fixture | 源码未改 fixture；测试回归通过 | PASS |

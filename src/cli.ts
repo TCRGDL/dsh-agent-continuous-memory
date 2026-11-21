@@ -46,11 +46,11 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   backup: {
-    create: ['action', 'root', 'out'],
+    create: ['action', 'root', 'out', 'format-version'],
     verify: ['action', 'file'],
   },
   export: {
-    create: ['action', 'root', 'agent', 'out'],
+    create: ['action', 'root', 'agent', 'out', 'format-version'],
     verify: ['action', 'file'],
   },
   agent: {

@@ -1,0 +1,253 @@
+﻿import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, test } from 'node:test';
+import { AgentLock } from '../src/core/lock.ts';
+import { createRootBackup } from '../src/backup/create.ts';
+import { createAgentExport } from '../src/backup/export.ts';
+import { verifyArchive } from '../src/backup/verify.ts';
+import { readStoredZip } from '../src/backup/archive.ts';
+import { createZip } from '../src/review/zip.ts';
+import { sha256 } from '../src/core/hash.ts';
+import { nodeFsOps, type FsOpsV1b } from '../src/core/fsops.ts';
+import { parseTombstoneLedger, TombstoneLedgerError } from '../src/storage/tombstone-ledger.ts';
+import { testService } from '../support/service-fixture.ts';
+import { testFsOps } from '../support/test-fsops.ts';
+
+const dirs: string[] = [];
+const temp = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-1b2-matrix-'));
+  dirs.push(dir);
+  return dir;
+};
+after(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+const line = (agent = 'agent_a', memory = 'mem-20261116-000000-abcdef', txid = 'del-m6x0abc-1a2b3c4d', seq = 1) =>
+  JSON.stringify({
+    format: 'agentmemory-tombstone',
+    format_version: 1,
+    agent_id: agent,
+    memory_id: memory,
+    txid,
+    deletion_commit_seq: seq,
+    deleted_at: '2026-11-16T00:00:00.000Z',
+    source_sha256: '0'.repeat(64),
+    source_bytes: 912,
+    source_persona_id: 'main',
+  }) + '\n';
+
+function entries(file: string): Array<{ name: string; data: Buffer }> {
+  return readStoredZip(readFileSync(file)).entries.map((entry) => ({ name: entry.name, data: entry.data }));
+}
+
+function mutate(file: string, changes: (map: Map<string, Buffer>) => void): Buffer {
+  const map = new Map(entries(file).map((entry) => [entry.name, entry.data]));
+  changes(map);
+  return createZip([...map].map(([name, data]) => ({ name, data })));
+}
+
+function backupWith(ledger: string | null): { root: string; out: string } {
+  const root = temp();
+  const service = testService({ root, agentId: 'agent_a' });
+  service.init();
+  service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+  if (ledger !== null) writeFileSync(join(root, 'tombstones.jsonl'), ledger);
+  const out = join(temp(), 'backup.zip');
+  const lock = AgentLock.acquire(root);
+  try {
+    createRootBackup({ root, outputPath: out, lock });
+  } finally {
+    lock.release();
+  }
+  return { root, out };
+}
+
+describe('stage 1b-2 acceptance matrix', () => {
+  test('parser_seq_and_cross_agent_uniqueness_boundaries', () => {
+    // duplicate memory, different txid
+    assert.throws(
+      () => parseTombstoneLedger(Buffer.from(line() + line('agent_a', 'mem-20261116-000000-abcdef', 'del-m6x0abd-1a2b3c4e', 2))),
+      TombstoneLedgerError,
+    );
+    // cross-agent duplicate txid: second line must preserve per-agent seq 1
+    assert.throws(
+      () => parseTombstoneLedger(Buffer.from(line() + line('agent_b', 'mem-20261116-000000-bcdef0', 'del-m6x0abc-1a2b3c4d', 1))),
+      TombstoneLedgerError,
+    );
+    // seq backwards and duplicate within one Agent
+    assert.throws(
+      () => parseTombstoneLedger(Buffer.from(line('agent_a', 'mem-a', 'del-1-00000001', 2))),
+      TombstoneLedgerError,
+    );
+    assert.throws(
+      () => parseTombstoneLedger(
+        Buffer.from(
+          line('agent_a', 'mem-a', 'del-1-00000001', 1) +
+            line('agent_a', 'mem-b', 'del-1-00000002', 1),
+        ),
+      ),
+      TombstoneLedgerError,
+    );
+    // exactly 16 MiB is accepted only if it is valid JSONL; use a padded unknown field to stay bounded
+    const base = line().slice(0, -1);
+    const padded = `${base},"x":"${'y'.repeat(16 * 1024 * 1024 - Buffer.byteLength(base) - 8)}"}\n`;
+    assert.throws(() => parseTombstoneLedger(Buffer.from(padded)), TombstoneLedgerError);
+  });
+
+  test('backup_v3_verifier_rejects_undeclared_agent_unknown_field_and_missing_payload', () => {
+    const { out } = backupWith(line());
+    const undeclared = Buffer.from(
+      line('agent_b', 'mem-20261116-000000-bcdef0', 'del-m6x0abd-1a2b3c4e', 1),
+      'utf8',
+    );
+    const tampered = mutate(out, (map) => {
+      map.set('snapshot/tombstones.jsonl', undeclared);
+      const manifest = JSON.parse(map.get('manifest.json')!.toString('utf8')) as Record<string, unknown>;
+      const ledger = manifest['deletion_ledger'] as Record<string, unknown>;
+      ledger['bytes'] = undeclared.length;
+      ledger['sha256'] = sha256(undeclared);
+      for (const file of manifest['files'] as Array<Record<string, unknown>>) {
+        if (file['path'] === 'snapshot/tombstones.jsonl') {
+          file['bytes'] = undeclared.length;
+          file['sha256'] = sha256(undeclared);
+        }
+      }
+      map.set('manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8'));
+    });
+    assert.equal(verifyArchive(tampered, 'agentmemory-backup').valid, false);
+
+    const unknown = mutate(out, (map) => {
+      const manifest = JSON.parse(map.get('manifest.json')!.toString('utf8')) as Record<string, unknown>;
+      manifest['unexpected'] = true;
+      map.set('manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8'));
+    });
+    assert.equal(verifyArchive(unknown, 'agentmemory-backup').valid, false);
+
+    const missing = mutate(out, (map) => map.delete('snapshot/tombstones.jsonl'));
+    assert.equal(verifyArchive(missing, 'agentmemory-backup').valid, false);
+    const extra = mutate(out, (map) => map.set('snapshot/extra.json', Buffer.from('{}')));
+    assert.equal(verifyArchive(extra, 'agentmemory-backup').valid, false);
+  });
+
+  test('backup_v3_verifier_rejects_bad_jsonl_integration', () => {
+    const { out } = backupWith(line());
+    const bad = mutate(out, (map) => {
+      map.set('snapshot/tombstones.jsonl', Buffer.from('{not-json}\n'));
+      const manifest = JSON.parse(map.get('manifest.json')!.toString('utf8')) as Record<string, unknown>;
+      const ledger = manifest['deletion_ledger'] as Record<string, unknown>;
+      ledger['bytes'] = 10;
+      ledger['sha256'] = sha256(Buffer.from('{not-json}\n'));
+      for (const file of manifest['files'] as Array<Record<string, unknown>>) {
+        if (file['path'] === 'snapshot/tombstones.jsonl') {
+          file['bytes'] = 10;
+          file['sha256'] = sha256(Buffer.from('{not-json}\n'));
+        }
+      }
+      map.set('manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8'));
+    });
+    assert.equal(verifyArchive(bad, 'agentmemory-backup').valid, false);
+  });
+
+  test('export_v3_other_agent_pending_does_not_block_source_export', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'tombstones.jsonl'), line());
+    const other = join(root, 'agents', 'agent_b');
+    testService({ root, agentId: 'agent_b' }).init();
+    writeFileSync(join(other, 'deletion-journal.json'), JSON.stringify([
+      {
+        txid: 'del-b-00000001',
+        memoryId: 'mem-20261116-000000-bcdef0',
+        originalName: 'mem-20261116-000000-bcdef0.md',
+        quarantineName: 'x.md',
+        dev: '1',
+        ino: '2',
+        phase: 'staged',
+        stagedAt: '2026-11-16T00:00:00.000Z',
+      },
+    ]));
+    const out = join(temp(), 'export.zip');
+    const manifest = createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    assert.equal(manifest.format_version, 3);
+    assert.equal(verifyArchive(readFileSync(out), 'agentmemory-export').valid, true);
+  });
+
+  test('backup_v3_creator_rejects_active_marker_and_oversized_ledger', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'agents', 'agent_a', 'deletion-active.json'), '{}');
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => createRootBackup({ root, outputPath: join(temp(), 'b.zip'), lock }),
+        { name: 'IntegrityError' },
+      );
+    } finally {
+      lock.release();
+    }
+    rmSync(join(root, 'agents', 'agent_a', 'deletion-active.json'));
+    writeFileSync(join(root, 'tombstones.jsonl'), Buffer.alloc(16 * 1024 * 1024 + 1));
+    const lock2 = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => createRootBackup({ root, outputPath: join(temp(), 'b2.zip'), lock: lock2 }),
+        { name: 'TombstoneLedgerError' },
+      );
+    } finally {
+      lock2.release();
+    }
+  });
+
+  test('backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'tombstones.jsonl'), '');
+    const out = join(temp(), 'b.zip');
+    const lock = AgentLock.acquire(root);
+    try {
+      const manifest = createRootBackup({ root, outputPath: out, lock, fsOps: testFsOps });
+      assert.equal(manifest.deletion_ledger.status, 'included');
+      if (manifest.deletion_ledger.status === 'included') {
+        assert.equal(manifest.deletion_ledger.ledger_durability, 'dir_sync');
+      }
+      assert.equal(verifyArchive(readFileSync(out), 'agentmemory-backup').valid, true);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('export_v3_interleaved_ledger_keeps_only_a_raw_lines', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const a1 = line('agent_a', 'mem-20261116-000000-abcdef', 'del-m6x0abc-1a2b3c4d', 1);
+    const b1 = line('agent_b', 'mem-20261116-000000-bcdef0', 'del-m6x0abd-1a2b3c4e', 1);
+    const a2 = line('agent_a', 'mem-20261116-000000-cdef01', 'del-m6x0abe-1a2b3c4f', 2);
+    writeFileSync(join(root, 'tombstones.jsonl'), a1 + b1 + a2);
+    const out = join(temp(), 'e.zip');
+    createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    assert.equal(entries(out).find((e) => e.name === 'tombstones.jsonl')!.data.toString('utf8'), a1 + a2);
+  });
+
+  test('export_v3_source_active_marker_blocks', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'agents', 'agent_a', 'deletion-active.json'), '{}');
+    assert.throws(
+      () => createAgentExport({ root, agentId: 'agent_a', outputPath: join(temp(), 'e.zip') }),
+      { name: 'IntegrityError' },
+    );
+  });
+});

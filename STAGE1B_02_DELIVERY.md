@@ -109,8 +109,8 @@ T 不含 tombstone_at 字段
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 482 / pass 469 / fail 0 / skipped 13
-pnpm test:single                 tests 482 / pass 469 / fail 0 / skipped 13
+pnpm test                        tests 492 / pass 479 / fail 0 / skipped 13
+pnpm test:single                 tests 492 / pass 479 / fail 0 / skipped 13
 ```
 
 13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。CLI durability 断言已按平台能力接受 `dir_sync` 或 `file_fsync_only`；Linux 由复审环境执行。

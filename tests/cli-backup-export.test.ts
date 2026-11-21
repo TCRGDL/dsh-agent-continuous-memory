@@ -98,6 +98,31 @@ describe('backup/export CLI', () => {
     }
   });
 
+  test('cli_backup_create_explicit_v2_and_verify', () => {
+    const f = fixture();
+    const created = run(['backup', 'create', '--root', f.root, '--out', f.out, '--format-version', '2']);
+    assert.equal(created.status, 0, created.stderr);
+    const report = verifyArchive(readArchiveBounded(f.out), 'agentmemory-backup');
+    assert.equal(report.manifest?.format_version, 2);
+    const verified = run(['backup', 'verify', '--file', f.out]);
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.match(verified.stdout, /format: agentmemory-backup {2}version: 2/);
+  });
+
+  test('cli_export_create_explicit_v2_and_invalid_version', () => {
+    const f = fixture();
+    const created = run(['export', 'create', '--root', f.root, '--agent', 'agent_a', '--out', f.out, '--format-version', '2']);
+    assert.equal(created.status, 0, created.stderr);
+    const report = verifyArchive(readArchiveBounded(f.out), 'agentmemory-export');
+    assert.equal(report.manifest?.format_version, 2);
+    const bad = join(tempDir(), 'bad.zip');
+    const invalid = run(['backup', 'create', '--root', f.root, '--out', bad, '--format-version', '1']);
+    assert.equal(invalid.status, 2, invalid.stderr);
+    assert.equal(existsSync(bad), false);
+    const duplicate = run(['export', 'create', '--root', f.root, '--agent', 'agent_a', '--out', join(tempDir(), 'dup.zip'), '--format-version', '2', '--format-version', '3']);
+    assert.equal(duplicate.status, 2, duplicate.stderr);
+  });
+
   test('cli_backup_policy_summary_is_dynamic', () => {
     const without = fixture();
     const first = run(['backup', 'create', '--root', without.root, '--out', without.out]);
