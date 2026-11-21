@@ -59,7 +59,7 @@
 | ledger 超限/损坏/symlink/hardlink/路径替换/读错 | `source_reader_rejects_hardlink...`、`backup_final_ledger_recheck_uses_injected_fsops` | PARTIAL（无超限/ symlink 完整 creator case） |
 | 锁/输出越界/发布前变化 | `backup_requires_matching_active_root_lock`、`backup_refuses_output_inside_agents`、`backup_final_ledger...` | PARTIAL（无“从不存在变成存在”独立 case） |
 | dir_sync/file_fsync_only 都生成 v3 | `backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger`（dir_sync）；Windows 默认 file_fsync_only | PASS |
-| 自验证失败不发布 | `backup_v3_tampered...` 是 Verifier；Creator 自验证失败未有独立注入 | PARTIAL |
+| 自验证失败不发布 | `creator_self_verification_failure_does_not_publish` | PASS |
 
 ## 9.5 Export v3 Creator
 

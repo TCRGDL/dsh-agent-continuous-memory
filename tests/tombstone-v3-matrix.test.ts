@@ -250,4 +250,110 @@ describe('stage 1b-2 acceptance matrix', () => {
       { name: 'IntegrityError' },
     );
   });
+  test('backup_v3_multi_agent_interleaved_positive', () => {
+    const root = temp();
+    const a = testService({ root, agentId: 'agent_a' });
+    a.init();
+    a.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
+    const b = testService({ root, agentId: 'agent_b' });
+    b.init();
+    b.create({ contentClass: 'distilled', kind: 'event', title: 'b', body: 'b' });
+    const a1 = line('agent_a', 'mem-20261116-000000-abcdef', 'del-m6x0abc-1a2b3c4d', 1);
+    const b1 = line('agent_b', 'mem-20261116-000000-bcdef0', 'del-m6x0abd-1a2b3c4e', 1);
+    const a2 = line('agent_a', 'mem-20261116-000000-cdef01', 'del-m6x0abe-1a2b3c4f', 2);
+    writeFileSync(join(root, 'tombstones.jsonl'), a1 + b1 + a2);
+    const out = join(temp(), 'multi.zip');
+    const lock = AgentLock.acquire(root);
+    try {
+      const manifest = createRootBackup({ root, outputPath: out, lock });
+      assert.equal(manifest.deletion_ledger.status, 'included');
+      if (manifest.deletion_ledger.status === 'included') {
+        assert.equal(manifest.deletion_ledger.tombstone_count, 3);
+      }
+      assert.equal(verifyArchive(readFileSync(out), 'agentmemory-backup').valid, true);
+      assert.equal(entries(out).find((e) => e.name === 'snapshot/tombstones.jsonl')!.data.toString('utf8'), a1 + b1 + a2);
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('parser_accepts_exact_16_mib_valid_line', () => {
+    const base = line().trimEnd();
+    const padding = 16 * 1024 * 1024 - Buffer.byteLength(base) - 1;
+    const exact = Buffer.from(base + ' '.repeat(padding) + '\n');
+    assert.equal(exact.length, 16 * 1024 * 1024);
+    const parsed = parseTombstoneLedger(exact);
+    assert.equal(parsed.records.length, 1);
+  });
+
+  test('export_aborts_on_replace_truncate_corrupt_oversize_between_scans', () => {
+    for (const kind of ['truncate', 'corrupt', 'oversize', 'replace'] as const) {
+      const root = temp();
+      const service = testService({ root, agentId: 'agent_a' });
+      service.init();
+      service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+      const ledger = join(root, 'tombstones.jsonl');
+      writeFileSync(ledger, line());
+      let opens = 0;
+      const ops = {
+        ...nodeFsOps,
+        openRead(path: string) {
+          if (path === ledger) {
+            opens += 1;
+            if (opens === 2) {
+              if (kind === 'truncate') writeFileSync(ledger, '');
+              else if (kind === 'corrupt') writeFileSync(ledger, '{bad}\n');
+              else if (kind === 'oversize') writeFileSync(ledger, Buffer.alloc(16 * 1024 * 1024 + 1));
+              else writeFileSync(ledger, line('agent_a', 'mem-20261116-000000-abcdef', 'del-m6x0abd-1a2b3c4e', 2));
+            }
+          }
+          return nodeFsOps.openRead(path);
+        },
+      };
+      assert.throws(
+        () => createAgentExport({ root, agentId: 'agent_a', outputPath: join(temp(), 'e.zip'), fsOps: ops }),
+        (error: unknown) =>
+          error instanceof Error &&
+          (error.name === 'IntegrityError' || error.name === 'TombstoneLedgerError'),
+        kind,
+      );
+    }
+  });
+
+  test('creator_self_verification_failure_does_not_publish', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const backupOut = join(temp(), 'backup.zip');
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () =>
+          createRootBackup({
+            root,
+            outputPath: backupOut,
+            lock,
+            verify: () => ({ valid: false, kind: 'agentmemory-backup', errors: ['forced'], entries: [] }),
+          }),
+        { name: 'IntegrityError' },
+      );
+      assert.equal(existsSync(backupOut), false);
+    } finally {
+      lock.release();
+    }
+    const exportOut = join(temp(), 'export.zip');
+    assert.throws(
+      () =>
+        createAgentExport({
+          root,
+          agentId: 'agent_a',
+          outputPath: exportOut,
+          verify: () => ({ valid: false, kind: 'agentmemory-export', errors: ['forced'], entries: [] }),
+        }),
+      { name: 'IntegrityError' },
+    );
+    assert.equal(existsSync(exportOut), false);
+  });
+
 });

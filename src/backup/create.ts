@@ -58,6 +58,8 @@ export interface CreateBackupOptions {
   formatVersion?: 2 | 3;
   /** Test injection; production defaults to nodeFsOps. */
   fsOps?: FsOpsV1b;
+  /** Test-only verifier seam; production defaults to verifyArchive. */
+  verify?: typeof verifyArchive;
 }
 
 interface SourceFile {
@@ -510,7 +512,7 @@ export function createRootBackup(options: CreateBackupOptions): BackupManifest {
     ...payload.map((entry) => ({ name: entry.name, data: entry.data })),
   ]);
 
-  const report = verifyArchive(buffer, 'agentmemory-backup');
+  const report = (options.verify ?? verifyArchive)(buffer, 'agentmemory-backup');
   if (!report.valid) {
     throw new IntegrityError(
       'the generated backup failed its own verification and was not written',
