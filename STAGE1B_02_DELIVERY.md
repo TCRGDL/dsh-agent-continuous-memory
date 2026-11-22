@@ -1,4 +1,4 @@
-# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
+﻿# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
 
 - **版本**：v1.0（2026-11-20）
 - **依据**：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）、Stage 1b-1 验收（review v0.4）
@@ -109,8 +109,8 @@ T 不含 tombstone_at 字段
 ```
 pnpm install --frozen-lockfile   exit=0
 pnpm typecheck                   exit=0
-pnpm test                        tests 501 / pass 488 / fail 0 / skipped 13（Windows）；Linux 501/500/0/1，见 docs/linux-ci.txt
-pnpm test:single                 tests 501 / pass 488 / fail 0 / skipped 13（Windows）；Linux 501/500/0/1，见 docs/linux-ci.txt
+pnpm test                        tests 507 / pass 494 / fail 0 / skipped 13（Windows）；Linux 见 docs/linux-ci.txt
+pnpm test:single                 tests 507 / pass 494 / fail 0 / skipped 13（Windows）；Linux 见 docs/linux-ci.txt
 ```
 
 13 条跳过：Windows 符号链接/打开目录 rename 限制与 POSIX mode/ACL 差异，未计为 PASS。CLI durability 断言已按平台能力接受 `dir_sync` 或 `file_fsync_only`；Linux 由复审环境执行。
@@ -199,7 +199,7 @@ Windows 与 Linux 的测试记录此前分属两个提交，缺少"测试的是�
 
 ```text
 pnpm typecheck   exit=0
-pnpm test        tests 507 / pass 494 / fail 0 / skipped 13
+pnpm test        tests 507 / pass 494 / fail 0 / skipped 13\npnpm test:single tests 507 / pass 494 / fail 0 / skipped 13
 ```
 
 13 条跳过与上轮相同（Windows 符号链接/目录 rename 限制 + POSIX mode/ACL 差异），未计 PASS。
