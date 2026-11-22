@@ -2141,3 +2141,48 @@ skipped:
   ﹣ openAppend_close_rejects_symlink_swap_to_original_inode (2.1143ms) # cannot create file symlinks here
   ﹣ openAppend_close_rejects_parent_directory_symlink_swap (3.6456ms) # cannot rename an open directory here
   ﹣ cli_verify_rejects_symlinked_archive (284.1701ms) # cannot create file links in this environment
+
+============================================================
+CURRENT (stage 1b-2 final wrap-up)
+============================================================
+recorded_at: 2026-11-22T22:10:40.739012+08:00
+source_sha256: b0180ef613d79956c5b228ccf813a582075fcf0f6643b1bdb43d32c67f1fd96d  (git blob contents, 136 tracked files, this log excluded)
+source_algorithm: sha256(tree of "<sha256 of git blob>  <path>" sorted, LF-joined)
+commit:        c6819a2a0368e0c3bdf57466f4dbcd5aff498f4d
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: Version 5.9.3
+
+pnpm install --frozen-lockfile
+  exit=0
+
+pnpm typecheck
+  exit=0
+
+pnpm test
+  tests 507
+  suites 35
+  pass 494
+  fail 0
+  skipped 13
+  exit=0
+
+skipped (13, platform capability; not counted as PASS):
+  - refuses a file link to a memory file
+  - memory directories and files are owner-only on POSIX
+  - the policy file is owner-only on POSIX
+  - migrate_rejects_symlinked_identity
+  - adopt_rejects_symlinked_identity
+  - adopt_rejects_symlinked_current
+  - migrate_noop_rejects_unsafe_initialized_workspace
+  - backup_rejects_linked_policy_file
+  - openAppend_rejects_symlink_when_platform_allows
+  - openAppend_rejects_insecure_existing_mode_on_posix
+  - openAppend_close_rejects_symlink_swap_to_original_inode
+  - openAppend_close_rejects_parent_directory_symlink_swap
+  - cli_verify_rejects_symlinked_archive
+
+notes:
+  - 本轮新增 tests/cli-verify-matrix.test.ts（6 条：Backup/Export × v1/v2/v3）
+  - 本轮新增 scripts/tree-hash.mjs；Linux 端复算命令相同，值相同即同源
