@@ -1,5 +1,5 @@
-﻿import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -354,6 +354,140 @@ describe('stage 1b-2 acceptance matrix', () => {
       { name: 'IntegrityError' },
     );
     assert.equal(existsSync(exportOut), false);
+  });
+
+  test('parser_rejects_seq_zero_jump_and_true_backwards', () => {
+    assert.throws(() => parseTombstoneLedger(Buffer.from(line('agent_a', 'mem-a', 'del-1-00000001', 0))), TombstoneLedgerError);
+    assert.throws(
+      () =>
+        parseTombstoneLedger(
+          Buffer.from(line('agent_a', 'mem-a', 'del-1-00000001', 1) + line('agent_a', 'mem-b', 'del-1-00000002', 3)),
+        ),
+      TombstoneLedgerError,
+    );
+    assert.throws(
+      () =>
+        parseTombstoneLedger(
+          Buffer.from(line('agent_a', 'mem-a', 'del-1-00000001', 2) + line('agent_a', 'mem-b', 'del-1-00000002', 1)),
+        ),
+      TombstoneLedgerError,
+    );
+  });
+
+  test('export_v3_verifier_rejects_each_ledger_field_and_payload_shape', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    writeFileSync(join(root, 'tombstones.jsonl'), line());
+    const out = join(temp(), 'e.zip');
+    createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    const mutate = (edit: (map: Map<string, Buffer>) => void) => {
+      const map = new Map(entries(out).map((e) => [e.name, e.data]));
+      edit(map);
+      return createZip([...map].map(([name, data]) => ({ name, data })));
+    };
+    const manifestMutate = (edit: (ledger: Record<string, unknown>) => void) => {
+      const map = new Map(entries(out).map((e) => [e.name, e.data]));
+      const manifest = JSON.parse(map.get('manifest.json')!.toString('utf8')) as Record<string, unknown>;
+      edit(manifest['deletion_ledger'] as Record<string, unknown>);
+      map.set('manifest.json', Buffer.from(JSON.stringify(manifest), 'utf8'));
+      return createZip([...map].map(([name, data]) => ({ name, data })));
+    };
+    for (const [field, value] of [
+      ['path', 'snapshot/tombstones.jsonl'],
+      ['tombstone_count', 2],
+      ['bytes', 1],
+      ['sha256', '0'.repeat(64)],
+      ['ledger_durability', 'bogus'],
+    ] as const) {
+      assert.equal(verifyArchive(manifestMutate((ledger) => { ledger[field] = value; }), 'agentmemory-export').valid, false, field);
+    }
+    const missing = mutate((map) => map.delete('tombstones.jsonl'));
+    assert.equal(verifyArchive(missing, 'agentmemory-export').valid, false);
+    const extraFile = mutate((map) => map.set('extra.json', Buffer.from('{}')));
+    assert.equal(verifyArchive(extraFile, 'agentmemory-export').valid, false);
+  });
+
+  test('export_v3_accepts_historical_persona_without_workspace', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    writeFileSync(join(root, 'tombstones.jsonl'), line().replace('"source_persona_id":"main"', '"source_persona_id":"ghost"'));
+    const out = join(temp(), 'e.zip');
+    const manifest = createAgentExport({ root, agentId: 'agent_a', outputPath: out });
+    assert.equal(manifest.deletion_ledger.status, 'included');
+    assert.equal(verifyArchive(readFileSync(out), 'agentmemory-export').valid, true);
+  });
+
+  test('backup_v3_absent_to_present_and_nonplain_ledger_fail_closed', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const ledger = join(root, 'tombstones.jsonl');
+    let once = false;
+    const ops: FsOpsV1b = {
+      ...nodeFsOps,
+      lstat(path: string) {
+        if (path === ledger && !once) {
+          once = true;
+          const error = Object.assign(new Error('missing'), { code: 'ENOENT' });
+          writeFileSync(ledger, line());
+          throw error;
+        }
+        return nodeFsOps.lstat(path);
+      },
+    };
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(
+        () => createRootBackup({ root, outputPath: join(temp(), 'b.zip'), lock, fsOps: ops }),
+        { name: 'IntegrityError' },
+      );
+    } finally {
+      lock.release();
+    }
+    const root2 = temp();
+    const service2 = testService({ root: root2, agentId: 'agent_a' });
+    service2.init();
+    mkdirSync(join(root2, 'tombstones.jsonl'));
+    const lock2 = AgentLock.acquire(root2);
+    try {
+      assert.throws(
+        () => createRootBackup({ root: root2, outputPath: join(temp(), 'b2.zip'), lock: lock2 }),
+        { name: 'TombstoneLedgerError' },
+      );
+    } finally {
+      lock2.release();
+    }
+  });
+
+  test('export_detects_true_inode_replacement_between_scans', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'card', body: 'body' });
+    const ledger = join(root, 'tombstones.jsonl');
+    writeFileSync(ledger, line());
+    const outside = join(temp(), 'new-ledger');
+    writeFileSync(outside, line('agent_a', 'mem-20261116-000000-abcdef', 'del-m6x0abd-1a2b3c4e', 2));
+    let opens = 0;
+    const ops = {
+      ...nodeFsOps,
+      openRead(path: string) {
+        if (path === ledger) {
+          opens += 1;
+          if (opens === 2) renameSync(outside, ledger);
+        }
+        return nodeFsOps.openRead(path);
+      },
+    };
+    assert.throws(
+      () => createAgentExport({ root, agentId: 'agent_a', outputPath: join(temp(), 'e.zip'), fsOps: ops }),
+      (error: unknown) =>
+        error instanceof Error && (error.name === 'IntegrityError' || error.name === 'TombstoneLedgerError'),
+    );
   });
 
 });

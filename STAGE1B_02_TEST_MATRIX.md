@@ -39,9 +39,9 @@
 |---|---|---|
 | 空 ledger/source 无历史/source 非空 | `export_v3_absent_ledger_...`、`export_v3_filters...` | PASS |
 | 零记忆但全删除 Agent | `export_v3_zero_memory_agent_can_carry_full_history` | PASS |
-| 历史 `source_persona_id` | fixture 含 `"main"`；无 Workspace 场景 | PARTIAL |
+| 历史 `source_persona_id` | `export_v3_accepts_historical_persona_without_workspace` | PASS |
 | 其他 Agent 行拒绝 | `export_v3_verifier_rejects_other_agent_tombstone` | PASS |
-| count/bytes/hash/path/durability 错误 | `backup_v3_tampered...`；export 无 | PARTIAL |
+| count/bytes/hash/path/durability 错误 | `export_v3_verifier_rejects_each_ledger_field_and_payload_shape` | PASS |
 | payload 多/少文件 | 既有 export v2 测试 | REF（v3 未独立） |
 | 根账本全局唯一性/seq/UTF-8 | parser 测试 | REF |
 | memories.jsonl v2 行格式/计数 | `export_v2_*`、`export_v3_filters...` | REF |
@@ -88,6 +88,10 @@
 | 不改写历史 fixture | 源码未改 fixture；测试回归通过 | PASS |
 
 ## 结论
+
+- 5.1 列出的新增测试已使以下项升级：多 Agent Backup v3 正例、`dir_sync`、v3 unknown top-level、active marker、Creator 自验证失败、Export A/B 交错、其他 Agent pending、CLI 显式 v2/非法/重复参数、精确 16 MiB 合法边界。
+- 5.2 剩余项继续标 PARTIAL/MISSING：parser seq=0/跳号/真正倒退、Export v3 专属 ledger 元数据与 payload 多/少文件、历史 Persona 缺失、Backup absent→present 竞争与 symlink/nonplain Creator、Export 真正 inode replacement、CLI Export v1/v2/v3 完整摘要、Linux Node >=22.18 正式记录。
+- 不得以 496 项全量测试通过推导 §9 全覆盖。
 
 - 已覆盖：canonical parser、主路径 v3 Creator/Verifier、B1–B4/N1 回归、关键竞态（其他 Agent append）。
 - 明确未覆盖或仅部分覆盖：多 Agent v3 Backup fixture、Export 其他 Agent 行拒绝、`dir_sync` 正例、active marker pending、精确 16 MiB 合法边界、CLI 显式 v2/版本参数、Export 其他 Agent pending 不阻断。
