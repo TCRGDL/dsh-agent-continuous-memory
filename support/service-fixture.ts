@@ -1,8 +1,8 @@
-import { resolveMemoryRoot } from '../src/core/paths.ts';
+﻿import { resolveMemoryRoot } from '../src/core/paths.ts';
 import { AgentLock } from '../src/core/lock.ts';
 import { LEGACY_MAINTENANCE, MemoryService } from '../src/core/memory-service.ts';
 import type { MemoryServiceOptions } from '../src/core/memory-service.ts';
-import { testFsOps } from './test-fsops.ts';
+import { testFsOps } from './fsops-fixture.ts';
 
 const WRITE_METHODS = new Set([
   'init',

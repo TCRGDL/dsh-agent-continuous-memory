@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import {
   appendFileSync,
   existsSync,
@@ -20,7 +20,7 @@ import { createZip } from '../src/review/zip.ts';
 import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { sha256 } from '../src/core/hash.ts';
 import { testService } from '../support/service-fixture.ts';
-import { testFsOps } from '../support/test-fsops.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 import {
   parseTombstoneLedger,
   readTombstoneSource,

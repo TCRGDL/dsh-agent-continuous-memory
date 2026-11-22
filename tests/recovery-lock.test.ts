@@ -8,7 +8,7 @@ import { MemoryService } from '../src/core/memory-service.ts';
 import { readDeletionJournal, stageDeletion } from '../src/storage/deletion.ts';
 import { agentIndexPath } from '../src/core/paths.ts';
 import { testService } from '../support/service-fixture.ts';
-import { testFsOps } from '../support/test-fsops.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 const dirs: string[] = [];
 
 function tempDir(): string {

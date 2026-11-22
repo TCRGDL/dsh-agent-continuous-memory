@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import {
   chmodSync,
   existsSync,
@@ -30,7 +30,7 @@ import { MemoryService } from '../src/core/memory-service.ts';
 import { stageDeletion, readDeletionJournal } from '../src/storage/deletion.ts';
 import { LocalMemoryStore } from '../src/storage/local-store.ts';
 import { testService } from '../support/service-fixture.ts';
-import { testFsOps } from '../support/test-fsops.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 
 const dirs: string[] = [];
 

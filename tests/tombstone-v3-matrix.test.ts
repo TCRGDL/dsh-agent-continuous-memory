@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ import { sha256 } from '../src/core/hash.ts';
 import { nodeFsOps, type FsOpsV1b } from '../src/core/fsops.ts';
 import { parseTombstoneLedger, TombstoneLedgerError } from '../src/storage/tombstone-ledger.ts';
 import { testService } from '../support/service-fixture.ts';
-import { testFsOps } from '../support/test-fsops.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 
 const dirs: string[] = [];
 const temp = () => {
