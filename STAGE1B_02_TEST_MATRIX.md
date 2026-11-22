@@ -1,4 +1,4 @@
-# Stage 1b-2 测试覆盖矩阵
+﻿# Stage 1b-2 测试覆盖矩阵
 
 依据：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md` §9.1–§9.6。  
 状态：PASS = 有执行通过的测试；REF = 既有测试已覆盖；PARTIAL = 主路径覆盖但子项不全；MISSING = 未覆盖。  
@@ -91,7 +91,7 @@
 
 - §9.1–§9.6 全部要求均已达到 PASS 或 REF（逐条证据见上表）。
 - §9.7 Linux 正式记录见 `docs/linux-ci.txt`：Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5，
-  `pnpm test` 与 `pnpm test:single` 均为 501 项 / 500 通过 / 0 失败 / 1 跳过（Windows 专属路径语义）。
+  `pnpm test` 与 `pnpm test:single` 均为 507 项 / 506 通过 / 0 失败 / 1 跳过（Windows 专属路径语义）。
 - 仅存的 REF：CLI verify 的 v1 归档必须由 fixture 构造（生产 CLI 明确拒绝创建 v1），
   因此该路径覆盖的是「验证」而非「创建」；版本与 ledger 摘要断言已在
   `tests/cli-verify-matrix.test.ts` 中补齐。

@@ -1,9 +1,9 @@
-# Linux 正式 CI 记录
+﻿# Linux 正式 CI 记录
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓，仅源码/测试/CI）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45028178998
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45032206389
 - 触发：`workflow_dispatch`
-- Commit：`70b1027de01230253318001b135cf17ef50e544f`（干净快照；对应项目提交 `d15b384` 的 tracked 文件）
+- Commit：`50bdd88c2e2386325d32d88c3cd0010b5c011662`（干净快照；对应项目提交 `cbbde0b` 的 tracked 文件；两端 tracked source tree SHA-256 均为 `bb4d93ee4da38eca647bda6172084ea3f34c315ce4374a701f46c7467e08675a`（排除 workflow 文件与 docs/pnpm-verify.txt））
 - OS：Ubuntu 24.04.5 LTS（`ubuntu-24.04` runner）
 - Node：`v24.21.0`
 - pnpm：`11.28.5`
@@ -14,8 +14,8 @@
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 501 / pass 500 / fail 0 / skipped 1
-pnpm test:single                tests 501 / pass 500 / fail 0 / skipped 1
+pnpm test                       tests 507 / pass 506 / fail 0 / skipped 1
+pnpm test:single                tests 507 / pass 506 / fail 0 / skipped 1
 ```
 
 唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
