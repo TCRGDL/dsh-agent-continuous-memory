@@ -80,7 +80,7 @@ describe('index', () => {
     assert.equal(indexIsFresh(service.store, first), false);
     const refreshed = ensureIndex(service.store);
     assert.equal(refreshed.entries.length, 1);
-    assert.notEqual(refreshed.generatedAt, first.generatedAt);
+    assert.notEqual(refreshed.entries[0]?.sha256, first.entries[0]?.sha256);
   });
 
   test('a deleted memory disappears from the rebuilt index', () => {
