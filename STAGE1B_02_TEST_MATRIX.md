@@ -1,4 +1,4 @@
-﻿# Stage 1b-2 测试覆盖矩阵
+# Stage 1b-2 测试覆盖矩阵
 
 依据：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md` §9.1–§9.6。  
 状态：PASS = 有执行通过的测试；REF = 既有测试已覆盖；PARTIAL = 主路径覆盖但子项不全；MISSING = 未覆盖。  
@@ -42,7 +42,7 @@
 | 历史 `source_persona_id` | `export_v3_accepts_historical_persona_without_workspace` | PASS |
 | 其他 Agent 行拒绝 | `export_v3_verifier_rejects_other_agent_tombstone` | PASS |
 | count/bytes/hash/path/durability 错误 | `export_v3_verifier_rejects_each_ledger_field_and_payload_shape` | PASS |
-| payload 多/少文件 | 既有 export v2 测试 | REF（v3 未独立） |
+| payload 多/少文件 | `export_v3_verifier_rejects_each_ledger_field_and_payload_shape`（v3 专属：缺 `tombstones.jsonl`、多 `extra.json` 均判 invalid） | PASS |
 | 根账本全局唯一性/seq/UTF-8 | parser 测试 | REF |
 | memories.jsonl v2 行格式/计数 | `export_v2_*`、`export_v3_filters...` | REF |
 | v1/v2 0-byte 规则不放宽 | `v2_verifier...`、原有 v1/v2 测试 | PASS |
@@ -84,19 +84,28 @@
 | CLI 显式 `--format-version 2` | `cli_backup_create_explicit_v2_and_verify`、`cli_export_create_explicit_v2_and_invalid_version` | PASS |
 | 非法/重复版本参数 | `cli_export_create_explicit_v2_and_invalid_version` | PASS |
 | v2 创建遇非空历史拒绝 | `v2_creators_refuse_nonempty_history` | PASS |
-| CLI verify v1/v2/v3 版本/ledger 摘要 | v2/v3 CLI 有断言；v1 走既有 v1 fixture + verifier | REF |
+| CLI verify v1/v2/v3 版本/ledger 摘要 | `tests/cli-verify-matrix.test.ts`：Backup 与 Export 各三条参数化用例，逐版本断言 `format: … version: N` 与 ledger 摘要（v1/v2 `unavailable_in_1a`，v3 `included; count 0; 0 bytes; durability …`）；v1 由 fixture 构造，v2/v3 走真实创建 | PASS |
 | 不改写历史 fixture | 源码未改 fixture；测试回归通过 | PASS |
 
-## 结论
+## 结论（唯一权威结论）
 
-- §9.1–§9.6 的测试证据已补齐到 PASS/REF；§9.7 Linux 正式记录见 docs/linux-ci.txt：Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5，pnpm test 与 	est:single 均 501/500/0/1。
-- 剩余 REF：CLI verify v1 复用既有 v1 fixture/verifier，不另建 v1 Creator。
-- 不再保留没有证据的 PARTIAL/MISSING。
+- §9.1–§9.6 全部要求均已达到 PASS 或 REF（逐条证据见上表）。
+- §9.7 Linux 正式记录见 `docs/linux-ci.txt`：Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5，
+  `pnpm test` 与 `pnpm test:single` 均为 501 项 / 500 通过 / 0 失败 / 1 跳过（Windows 专属路径语义）。
+- 仅存的 REF：CLI verify 的 v1 归档必须由 fixture 构造（生产 CLI 明确拒绝创建 v1），
+  因此该路径覆盖的是「验证」而非「创建」；版本与 ledger 摘要断言已在
+  `tests/cli-verify-matrix.test.ts` 中补齐。
+- 本矩阵只有这一份结论；旧版的 PARTIAL/MISSING 清单已移入附录 A，**不得再作为当前状态引用**。
 
-- 5.1 列出的新增测试已使以下项升级：多 Agent Backup v3 正例、`dir_sync`、v3 unknown top-level、active marker、Creator 自验证失败、Export A/B 交错、其他 Agent pending、CLI 显式 v2/非法/重复参数、精确 16 MiB 合法边界。
-- 5.2 剩余项继续标 PARTIAL/MISSING：parser seq=0/跳号/真正倒退、Export v3 专属 ledger 元数据与 payload 多/少文件、历史 Persona 缺失、Backup absent→present 竞争与 symlink/nonplain Creator、Export 真正 inode replacement、CLI Export v1/v2/v3 完整摘要、Linux Node >=22.18 正式记录。
-- 不得以 496 项全量测试通过推导 §9 全覆盖。
+---
 
-- 已覆盖：canonical parser、主路径 v3 Creator/Verifier、B1–B4/N1 回归、关键竞态（其他 Agent append）。
-- 明确未覆盖或仅部分覆盖：多 Agent v3 Backup fixture、Export 其他 Agent 行拒绝、`dir_sync` 正例、active marker pending、精确 16 MiB 合法边界、CLI 显式 v2/版本参数、Export 其他 Agent pending 不阻断。
-- 上表 MISSING/PARTIAL 不记为 PASS；后续可继续补，不影响本轮已通过的代码路径。
+## 附录 A：历史覆盖状态（已被上方最终矩阵取代，仅存档）
+
+以下内容是矩阵早期版本的记录，保留原因仅是审计可追溯；其中的 PARTIAL/MISSING 判定
+**不代表当前状态**，当前状态一律以上方 §9.1–§9.6 与结论为准。
+
+- 5.1 列出的新增测试曾使以下项升级：多 Agent Backup v3 正例、`dir_sync`、v3 unknown top-level、active marker、Creator 自验证失败、Export A/B 交错、其他 Agent pending、CLI 显式 v2/非法/重复参数、精确 16 MiB 合法边界。
+- 5.2 当时剩余项：parser seq=0/跳号/真正倒退、Export v3 专属 ledger 元数据与 payload 多/少文件、历史 Persona 缺失、Backup absent→present 竞争与 symlink/nonplain Creator、Export 真正 inode replacement、CLI Export v1/v2/v3 完整摘要、Linux Node >=22.18 正式记录。
+  → 其中 Export v3 payload 多/少文件、CLI 三版本摘要、Linux 正式记录在本轮已关闭。
+- 旧版结论曾写「不得以 496 项全量测试通过推导 §9 全覆盖」——该提醒在当时成立，现以 §9.1–§9.6 的逐条证据替代。
+- 旧版曾列出「明确未覆盖或仅部分覆盖」：多 Agent v3 Backup fixture、Export 其他 Agent 行拒绝、`dir_sync` 正例、active marker pending、精确 16 MiB 合法边界、CLI 显式 v2/版本参数、Export 其他 Agent pending 不阻断——上述各项现已全部转为 PASS/REF。

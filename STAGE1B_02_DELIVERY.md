@@ -1,4 +1,4 @@
-﻿# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
+# Stage 1b-2 交付：Backup v3 / Export v3 Creator 与 Verifier
 
 - **版本**：v1.0（2026-11-20）
 - **依据**：`AgentMemory_STAGE1B_02_TASKBOOK_v1.0.md`、Stage 1b-0 冻结设计（review v0.6）、Stage 1b-1 验收（review v0.4）
@@ -143,3 +143,64 @@ tests/export-*.test.ts            显式 v2 回归
 tests/cli-backup-export.test.ts   默认 v3 输出断言
 FSOPS_FAULT_INJECTION_v1.md       openAppend(path, rootReal) 签名对齐
 ```
+
+## 八、终审收尾（2026-11-22）
+
+本轮只做三件收尾事项，不重写已通过的生产代码、不进入 Stage 1b-3。
+
+### 8.1 源码一致性证据：新增 `scripts/tree-hash.mjs`
+
+Windows 与 Linux 的测试记录此前分属两个提交，缺少"测试的是同一份源码"的直接证据。本轮补一个两端可复算的规范摘要：
+
+```text
+算法：对 tracked 文件（排除 docs/pnpm-verify.txt）逐文件 sha256，
+     拼成 "<sha256>  <path>"，按整行字节序排序，用 LF 连接（末尾不加换行），
+     再对结果取 sha256。
+
+用法：node scripts/tree-hash.mjs
+```
+
+- 清单来源：有 git 时用 `git ls-files -z`；无 git 时解析 `.git/index`（等价）。
+- 输出 JSON 含 `files` / `excluded` / `source_sha256` / `dirty`；
+  `dirty > 0` 表示工作区与索引不一致，此时摘要不得用于跨环境比对。
+- **本机（Windows）实测值与对应提交号记录在 `docs/pnpm-verify.txt` 的 CURRENT 区块**；
+  该文件本身被排除在摘要之外，因此追加日志不会改变摘要值。
+- Linux 端复算命令相同：`node scripts/tree-hash.mjs`。两个 `source_sha256` 相同即证明同源；
+  若不同，则按任务书要求把本提交的干净快照重新推到验证仓库再跑一次 CI。
+
+### 8.2 覆盖矩阵：只留一个权威结论
+
+`STAGE1B_02_TEST_MATRIX.md` 末尾原有一批旧版 PARTIAL/MISSING 清单（其中仍写着 Linux 正式记录未完成），
+与文件开头的 PASS/REF 判定自相矛盾。本轮：
+
+- 结论段重写为**唯一权威结论**；
+- 旧清单移入「附录 A：历史覆盖状态（已被取代，仅存档）」，并逐条标注哪些已在本轮关闭；
+- 修正 `pnpm test 与 test:single` 的排版错误（`t` 被吞掉）。
+
+### 8.3 CLI verify 参数化集成测试
+
+新增 `tests/cli-verify-matrix.test.ts`，Backup / Export 各 3 条，共 6 条：
+
+| 归档 | 版本 | 归档来源 | 断言 |
+|---|---|---|---|
+| Backup | v1 | fixture（生产 CLI 拒绝创建 v1） | `version: 1` + `deletion history: unavailable_in_1a` |
+| Backup | v2 | 真实 `backup create --format-version 2` | `version: 2` + 同上 |
+| Backup | v3 | 真实 `backup create` | `version: 3` + `included; count 0; 0 bytes; durability (dir_sync\|file_fsync_only)` |
+| Export | v1 | fixture | `version: 1` + `unavailable_in_1a` |
+| Export | v2 | 真实 `export create --format-version 2` | `version: 2` + 同上 |
+| Export | v3 | 真实 `export create` | `version: 3` + 含 count/bytes/durability 的 included 摘要 |
+
+关于 Export v3「payload 多/少文件」：既有 `tombstone-v3-matrix.test.ts` 的
+`export_v3_verifier_rejects_each_ledger_field_and_payload_shape` **已覆盖 v3 分支**
+（删除 `tombstones.jsonl`、追加 `extra.json` 均判 invalid），矩阵中原本标为
+「REF（v3 未独立）」是错的，本轮已更正为 PASS，未新增重复测试。
+
+### 8.4 本轮实测
+
+```text
+pnpm typecheck   exit=0
+pnpm test        tests 507 / pass 494 / fail 0 / skipped 13
+```
+
+13 条跳过与上轮相同（Windows 符号链接/目录 rename 限制 + POSIX mode/ACL 差异），未计 PASS。
+本轮新增的 6 条测试来自 8.3。
