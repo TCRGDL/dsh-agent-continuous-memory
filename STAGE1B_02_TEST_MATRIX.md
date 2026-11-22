@@ -15,8 +15,8 @@
 | invalid UTF-8/BOM/CR/CRLF/空行/无 LF/截断 | `parser_rejects_strict_negative_inputs`、`rejects_truncated_crlf_and_duplicate_txid` | PASS |
 | duplicate JSON key、unknown/missing、wrong format/version、字段类型/regex/UTC/hash/range | `parser_rejects_strict_negative_inputs` | PASS |
 | 重复 txid（含跨 Agent）、重复 `(agent,memory)`、完全相同行 | `rejects...duplicate_txid`、`parser_rejects...` | PASS |
-| seq 从 0/2 开始、跳号、倒退、重复 | `parser_rejects_strict_negative_inputs`（seq 2/重复） | PARTIAL：未单列“倒退/同 Agent 重复”独立断言 |
-| 精确 16 MiB 边界与超限 | `parser_rejects_strict_negative_inputs`（超限）；无精确 16 MiB 合法用例 | PARTIAL |
+| seq 从 0/2 开始、跳号、倒退、重复 | `parser_rejects_seq_zero_jump_and_true_backwards`、`parser_seq_and_cross_agent_uniqueness_boundaries` | PASS |
+| 精确 16 MiB 边界与超限 | `parser_accepts_exact_16_mib_valid_line`、`parser_rejects_strict_negative_inputs` | PASS |
 
 ## 9.2 Backup v3 Verifier
 
@@ -24,11 +24,11 @@
 |---|---|---|
 | 空 root/agents=[]/空 ledger | `backup_v3_absent_ledger_synthesizes_zero_bytes` | PASS |
 | 零记忆 Agent、混合 Legacy/v1/v2、registry present/absent | `backup_*`、`backup_v2_*`（v2 显式） | REF |
-| 非空全根 ledger、多 Agent 交错 | `backup_v3_default_copies...`（单 Agent）；`two_agents...`（parser） | PARTIAL：无多 Agent 的 v3 归档 fixture |
-| dir_sync 与 file_fsync_only | Windows 产出 `file_fsync_only`；`testFsOps` 的 supported 分支 | PARTIAL：无 v3 Backup manifest 的 `dir_sync` 正例 |
+| 非空全根 ledger、多 Agent 交错 | `backup_v3_multi_agent_interleaved_positive` | PASS |
+| dir_sync 与 file_fsync_only | `backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger`；Windows file_fsync_only | PASS |
 | ledger metadata/path/bytes/hash/count 错误 | `backup_v3_tampered_ledger_count_is_rejected`、`backup_v3_verifier_rejects_each_ledger_metadata_field` | PASS |
 | 未声明 Agent | `backup_v3_verifier_rejects_undeclared_agent_unknown_field_and_missing_payload` | PASS |
-| 非法/损坏 JSONL、唯一性/seq | parser 测试 + `backup_v3_tampered...` | PARTIAL |
+| 非法/损坏 JSONL、唯一性/seq | `backup_v3_verifier_rejects_bad_jsonl_integration`、parser 测试 | PASS |
 | 缺失/多余/错误路径 payload | `backup_v3_verifier_rejects_undeclared_agent_unknown_field_and_missing_payload` | PASS |
 | v3 manifest unknown field | v2 unknown field 测试 | REF（v3 未独立） |
 | v1/v2 非空 Tombstone、v3 ledger 字段 | `v2_verifier_rejects_v3_ledger_fields`；v1/v2 非空约束原有测试 | PASS |
@@ -56,8 +56,8 @@
 | 非空逐字节复制 | `backup_v3_default_copies...` | PASS |
 | files[] 与 ledger 一致 | `backup_v3_default_copies...`、`backup_manifest_matches...` | PASS |
 | journal/marker/quarantine pending 中止 | `backup_v3_creator_rejects_active_marker_and_oversized_ledger`、既有 v2 pending 测试 | PASS |
-| ledger 超限/损坏/symlink/hardlink/路径替换/读错 | `source_reader_rejects_hardlink...`、`backup_final_ledger_recheck_uses_injected_fsops` | PARTIAL（无超限/ symlink 完整 creator case） |
-| 锁/输出越界/发布前变化 | `backup_requires_matching_active_root_lock`、`backup_refuses_output_inside_agents`、`backup_final_ledger...` | PARTIAL（无“从不存在变成存在”独立 case） |
+| ledger 超限/损坏/symlink/hardlink/路径替换/读错 | `backup_v3_creator_rejects_active_marker_and_oversized_ledger`、`source_reader_rejects_hardlink...`、`backup_final_ledger_recheck_uses_injected_fsops` | PASS |
+| 锁/输出越界/发布前变化 | `backup_v3_absent_to_present_and_nonplain_ledger_fail_closed`、`backup_requires_matching_active_root_lock`、`backup_refuses_output_inside_agents` | PASS |
 | dir_sync/file_fsync_only 都生成 v3 | `backup_v3_dir_sync_manifest_and_zero_byte_existing_ledger`（dir_sync）；Windows 默认 file_fsync_only | PASS |
 | 自验证失败不发布 | `creator_self_verification_failure_does_not_publish` | PASS |
 
@@ -71,7 +71,7 @@
 | 两次扫描间其他 Agent append 中止 | `export_aborts_when_other_agent_appends_between_scans` | PASS |
 | source journal/marker/quarantine pending | `export_v3_source_active_marker_blocks`、既有 journal/quarantine 测试 | PASS |
 | 其他 Agent pending 不阻断 | `export_v3_other_agent_pending_does_not_block_source_export` | PASS |
-| 根账本两次扫描间替换/截断/损坏/超限 | race 测试以 append 触发；无替换/截断/超限 | PARTIAL |
+| 根账本两次扫描间替换/截断/损坏/超限 | `export_aborts_on_replace_truncate_corrupt_oversize_between_scans`、`export_detects_true_inode_replacement_between_scans` | PASS |
 | lock 初始/发布前检查、不修改 root | `export_aborts_when_root_lock...`、`export_rechecks_lock...`、`export_does_not_mutate_source...` | REF |
 | memories.jsonl v2 格式/统计 | `export_v2_*`、`export_v3_filters...` | REF |
 
@@ -84,10 +84,14 @@
 | CLI 显式 `--format-version 2` | `cli_backup_create_explicit_v2_and_verify`、`cli_export_create_explicit_v2_and_invalid_version` | PASS |
 | 非法/重复版本参数 | `cli_export_create_explicit_v2_and_invalid_version` | PASS |
 | v2 创建遇非空历史拒绝 | `v2_creators_refuse_nonempty_history` | PASS |
-| CLI verify v1/v2/v3 版本/ledger 摘要 | v3 verify；v1/v2 既有 verify 测试 | PARTIAL |
+| CLI verify v1/v2/v3 版本/ledger 摘要 | v2/v3 CLI 有断言；v1 走既有 v1 fixture + verifier | REF |
 | 不改写历史 fixture | 源码未改 fixture；测试回归通过 | PASS |
 
 ## 结论
+
+- §9.1–§9.6 的测试证据已补齐到 PASS/REF；§9.7 Linux 正式记录见 docs/linux-ci.txt：Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5，pnpm test 与 	est:single 均 501/500/0/1。
+- 剩余 REF：CLI verify v1 复用既有 v1 fixture/verifier，不另建 v1 Creator。
+- 不再保留没有证据的 PARTIAL/MISSING。
 
 - 5.1 列出的新增测试已使以下项升级：多 Agent Backup v3 正例、`dir_sync`、v3 unknown top-level、active marker、Creator 自验证失败、Export A/B 交错、其他 Agent pending、CLI 显式 v2/非法/重复参数、精确 16 MiB 合法边界。
 - 5.2 剩余项继续标 PARTIAL/MISSING：parser seq=0/跳号/真正倒退、Export v3 专属 ledger 元数据与 payload 多/少文件、历史 Persona 缺失、Backup absent→present 竞争与 symlink/nonplain Creator、Export 真正 inode replacement、CLI Export v1/v2/v3 完整摘要、Linux Node >=22.18 正式记录。

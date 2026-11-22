@@ -1,0 +1,28 @@
+# Linux 正式 CI 记录
+
+- 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓，仅源码/测试/CI）
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45028178998
+- 触发：`workflow_dispatch`
+- Commit：`70b1027de01230253318001b135cf17ef50e544f`（干净快照；对应项目提交 `d15b384` 的 tracked 文件）
+- OS：Ubuntu 24.04.5 LTS（`ubuntu-24.04` runner）
+- Node：`v24.21.0`
+- pnpm：`11.28.5`
+- TypeScript：5.9.3
+
+## 结果
+
+```text
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 501 / pass 500 / fail 0 / skipped 1
+pnpm test:single                tests 501 / pass 500 / fail 0 / skipped 1
+```
+
+唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
+两个入口测试集合与统计一致；没有失败。
+
+## 说明
+
+- 该仓库只包含 `git archive HEAD` 导出的 tracked 文件、测试和 workflow；不含 `review_outbox/`、`.artifacts/`、zip、真实 memory root、Workspace、凭据或 `.env`。
+- workflow 仅 `workflow_dispatch` 手动触发；默认 `GITHUB_TOKEN` 只读。
+- 这份记录满足 Stage 1b-2 §9.7 的 Linux Node >=22.18.0 正式回归要求。
