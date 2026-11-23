@@ -1,4 +1,4 @@
-# Install / typecheck / test records
+﻿# Install / typecheck / test records
 
 Every batch below was produced by a real run on the Windows target machine and
 is kept for the record. Later batches do not delete earlier ones; only the block
@@ -2095,7 +2095,7 @@ skipped:
 
 ---
 
-## CURRENT — stage 1b-2 rev8: final matrix evidence (501 tests)
+## HISTORICAL — stage 1b-2 rev8: final matrix evidence (501 tests)
 
 recorded_at: 2026-11-22T19:57:00.1637053+08:00
 source_sha256: 9051c1b1d1dd96bcca7d322da0d73c87e027ef1d4a87cd16936552986c6cfd83  (tracked files except this log)
@@ -2186,3 +2186,25 @@ skipped (13, platform capability; not counted as PASS):
 notes:
   - 本轮新增 tests/cli-verify-matrix.test.ts（6 条：Backup/Export × v1/v2/v3）
   - 本轮新增 scripts/tree-hash.mjs；Linux 端复算命令相同，值相同即同源
+
+## CURRENT — stage 1b-2 rev9: cross-platform source hash aligned (507 tests)
+
+recorded_at: 2026-11-23T20:45:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: cd87d3ae866303d2c9f9bbec37db128b0b33dde8
+source_sha256: e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":135,"excluded":["docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"cd87d3ae866303d2c9f9bbec37db128b0b33dde8","source_sha256":"e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553","dirty":null}
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                 exit=0
+pnpm test                       tests 507 / pass 494 / fail 0 / skipped 13
+pnpm test:single                tests 507 / pass 494 / fail 0 / skipped 13
+
+Platform: Windows skip 13; not counted as PASS. Linux formal evidence:
+docs/linux-ci.txt (Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5):
+pnpm test 507 / pass 506 / fail 0 / skipped 1
+pnpm test:single 507 / pass 506 / fail 0 / skipped 1
+Linux source_sha256: e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553 (same)

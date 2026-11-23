@@ -199,8 +199,8 @@ Windows 与 Linux 的测试记录此前分属两个提交，缺少"测试的是�
 
 ```text
 pnpm typecheck   exit=0
-pnpm test        tests 507 / pass 494 / fail 0 / skipped 13\npnpm test:single tests 507 / pass 494 / fail 0 / skipped 13
-```
+pnpm test        tests 507 / pass 494 / fail 0 / skipped 13
+pnpm test:single tests 507 / pass 494 / fail 0 / skipped 13
 
 13 条跳过与上轮相同（Windows 符号链接/目录 rename 限制 + POSIX mode/ACL 差异），未计 PASS。
 本轮新增的 6 条测试来自 8.3。

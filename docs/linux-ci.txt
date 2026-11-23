@@ -1,12 +1,14 @@
 ﻿# Linux 正式 CI 记录
 
-- 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓，仅源码/测试/CI）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45032206389
-- 触发：`workflow_dispatch`
-- Commit：`50bdd88c2e2386325d32d88c3cd0010b5c011662`（干净快照；对应项目提交 `cbbde0b` 的 tracked 文件；两端 tracked source tree SHA-256 均为 `bb4d93ee4da38eca647bda6172084ea3f34c315ce4374a701f46c7467e08675a`（排除 workflow 文件与 docs/pnpm-verify.txt））
-- OS：Ubuntu 24.04.5 LTS（`ubuntu-24.04` runner）
-- Node：`v24.21.0`
-- pnpm：`11.28.5`
+- 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45176360740
+- 项目源码 commit：`cd87d3ae866303d2c9f9bbec37db128b0b33dde8`
+- 验证仓快照 commit：`9d5ae7442834a38d634cab8751a12fa7bfe368f3`
+- source tree SHA-256：`e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553`
+- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`.github/workflows/stage1b2-linux.yml`
+- OS：Ubuntu 24.04.5 LTS
+- Node：v24.21.0
+- pnpm：11.28.5
 - TypeScript：5.9.3
 
 ## 结果
@@ -19,10 +21,15 @@ pnpm test:single                tests 507 / pass 506 / fail 0 / skipped 1
 ```
 
 唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
-两个入口测试集合与统计一致；没有失败。
 
-## 说明
+## 同源证明
 
-- 该仓库只包含 `git archive HEAD` 导出的 tracked 文件、测试和 workflow；不含 `review_outbox/`、`.artifacts/`、zip、真实 memory root、Workspace、凭据或 `.env`。
-- workflow 仅 `workflow_dispatch` 手动触发；默认 `GITHUB_TOKEN` 只读。
-- 这份记录满足 Stage 1b-2 §9.7 的 Linux Node >=22.18.0 正式回归要求。
+Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用同一
+`scripts/tree-hash.mjs`，完整 JSON 输出均为：
+
+```json
+{"files":135,"excluded":["docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"cd87d3ae866303d2c9f9bbec37db128b0b33dde8","source_sha256":"e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553","dirty":null}
+```
+
+Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，该文件在两端 tree-hash 中均被排除。
+`docs/linux-ci.txt` 与 `docs/pnpm-verify.txt` 是证据日志，也排除，避免自指。
