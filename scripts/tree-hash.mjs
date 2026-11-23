@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 计算「tracked 源码树」的规范摘要，用于证明两个环境测试的是同一份代码。
  *
@@ -26,7 +26,7 @@ import { resolve } from 'node:path';
 
 const ALGORITHM =
   'sha256(tree of "<sha256 of git blob>  <path>" sorted, LF-joined)';
-const DEFAULT_EXCLUDES = ['docs/pnpm-verify.txt'];
+const DEFAULT_EXCLUDES = [\n  'docs/pnpm-verify.txt',\n  'docs/linux-ci.txt',\n  '.github/workflows/stage1b2-linux.yml',\n];
 
 function parseArgs(argv) {
   const out = { root: process.cwd(), excludes: [...DEFAULT_EXCLUDES] };
