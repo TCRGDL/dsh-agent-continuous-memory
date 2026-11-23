@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * 计算「tracked 源码树」的规范摘要，用于证明两个环境测试的是同一份代码。
  *
@@ -29,6 +29,8 @@ const ALGORITHM =
 const DEFAULT_EXCLUDES = [
   'docs/pnpm-verify.txt',
   'docs/linux-ci.txt',
+  'STAGE1B_02_DELIVERY.md',
+  'STAGE1B_02_TEST_MATRIX.md',
   '.github/workflows/stage1b2-linux.yml',
 ];
 
