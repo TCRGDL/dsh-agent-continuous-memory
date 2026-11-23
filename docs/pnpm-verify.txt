@@ -2194,9 +2194,9 @@ os: Windows 11 (win32 x64)
 node: v24.21.0
 pnpm: 11.28.5
 tsc: 5.9.3
-commit: cd87d3ae866303d2c9f9bbec37db128b0b33dde8
-source_sha256: e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553
-tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":135,"excluded":["docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"cd87d3ae866303d2c9f9bbec37db128b0b33dde8","source_sha256":"e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553","dirty":null}
+commit: ad416db591eba4e9aac0b9807795dab8651e435c
+source_sha256: 116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":133,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"ad416db591eba4e9aac0b9807795dab8651e435c","source_sha256":"116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3","dirty":null}
 
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                 exit=0
@@ -2207,4 +2207,4 @@ Platform: Windows skip 13; not counted as PASS. Linux formal evidence:
 docs/linux-ci.txt (Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5):
 pnpm test 507 / pass 506 / fail 0 / skipped 1
 pnpm test:single 507 / pass 506 / fail 0 / skipped 1
-Linux source_sha256: e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553 (same)
+Linux source_sha256: 116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3 (same)

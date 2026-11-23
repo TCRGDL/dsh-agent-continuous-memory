@@ -1,10 +1,10 @@
 ﻿# Linux 正式 CI 记录
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45176360740
-- 项目源码 commit：`cd87d3ae866303d2c9f9bbec37db128b0b33dde8`
-- 验证仓快照 commit：`9d5ae7442834a38d634cab8751a12fa7bfe368f3`
-- source tree SHA-256：`e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45176982209
+- 项目源码 commit：`ad416db591eba4e9aac0b9807795dab8651e435c`
+- 验证仓快照 commit：`22eb1fdb742575a45700fd0debedf96be090b5e6`
+- source tree SHA-256：`116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3`
 - 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`.github/workflows/stage1b2-linux.yml`
 - OS：Ubuntu 24.04.5 LTS
 - Node：v24.21.0
@@ -28,7 +28,7 @@ Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用�
 `scripts/tree-hash.mjs`，完整 JSON 输出均为：
 
 ```json
-{"files":135,"excluded":["docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"cd87d3ae866303d2c9f9bbec37db128b0b33dde8","source_sha256":"e8537f9aa4589cff892863790ca263fe924a3b3164f0d61b6410c531eefba553","dirty":null}
+{"files":133,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"ad416db591eba4e9aac0b9807795dab8651e435c","source_sha256":"116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3","dirty":null}
 ```
 
 Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，该文件在两端 tree-hash 中均被排除。
