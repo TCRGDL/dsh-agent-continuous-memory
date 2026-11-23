@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * 计算「tracked 源码树」的规范摘要，用于证明两个环境测试的是同一份代码。
  *
