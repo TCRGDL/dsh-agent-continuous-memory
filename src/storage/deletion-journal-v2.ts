@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Deletion Journal v2: strict envelope, record schema and atomic writer.
  *
  * The journal is the transaction identity/phase authority. Tombstones prove
@@ -317,7 +317,7 @@ export function writeJournalV2(
   path: string,
 ): void {
   const text = serializeJournalV2(value);
-  writeFileAtomic(dirname(path), path.slice(path.lastIndexOf('\\') + 1), text, store.fsOps);
+  writeFileAtomic(dirname(path), basename(path), text, store.fsOps);
   syncDirectory(store.fsOps, dirname(path));
   const readback = readJournalFile(path, value.agent_id, store.fsOps);
   if (readback === null) throw new JournalCorruptError('deletion journal disappeared after write');
