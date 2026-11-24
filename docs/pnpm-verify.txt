@@ -2254,7 +2254,7 @@ pnpm test:single                tests 549 / pass 536 / fail 0 / skipped 13
 Windows skip 13: symlink/open-directory rename/POSIX capability differences; not counted PASS.
 Linux formal evidence: docs/linux-ci.txt (same source hash required).
 
-## CURRENT — stage 1b-3 rev7: final matrix + hash exclusions (549 tests)
+## HISTORICAL — stage 1b-3 rev7
 
 recorded_at: 2026-11-24T23:47:00+08:00
 os: Windows 11 (win32 x64)
@@ -2271,3 +2271,21 @@ pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
 pnpm test                       tests 549 / pass 536 / fail 0 / skipped 13
 pnpm test:single                tests 549 / pass 536 / fail 0 / skipped 13
+
+## CURRENT — stage 1b-3 rev8: registry semantics (551 tests)
+
+recorded_at: 2026-11-24T23:56:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: dd0870131351c459dd631041020924054ad49c0d
+source_sha256: b286ed880b46f2f1616acc792b4908d347a211de29b932cee4b76364668d35d4
+files: 160
+dirty: null
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":160,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","STAGE1B_03_DELIVERY.md","STAGE1B_03_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"dd0870131351c459dd631041020924054ad49c0d","source_sha256":"b286ed880b46f2f1616acc792b4908d347a211de29b932cee4b76364668d35d4","dirty":null}
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 551 / pass 538 / fail 0 / skipped 13
+pnpm test:single                tests 551 / pass 538 / fail 0 / skipped 13
