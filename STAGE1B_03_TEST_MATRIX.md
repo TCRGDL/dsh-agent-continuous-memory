@@ -23,10 +23,10 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 |---|---|---|
 | `[]` 持锁迁移 | `tests/journal-migrate.test.ts` | PASS |
 | 单条 staged，Q 存在 | 同上 | PASS |
-| 单条 staged，O 存在 | 迁移代码路径，未独立 fixture | PARTIAL |
-| O/Q 同在/都无/身份不符 | 代码 blocked；O/Q 独立用例未穷举 | PARTIAL |
+| 单条 staged，O 存在 | `tests/journal-migrate-cases.test.ts` | PASS |
+| O/Q 同在/都无/身份不符 | `tests/journal-migrate-cases.test.ts` | PASS |
 | 单条 indexed | 同上，`LEGACY_INDEXED_UNPROVABLE` | PASS |
-| 多条 records | 代码 blocked，未独立用例 | PARTIAL |
+| 多条 records | `tests/journal-migrate-cases.test.ts` | PASS |
 | v1 损坏 | 代码 blocked，旧测试覆盖读取拒绝 | PASS |
 | 未持锁不迁移 | `migrateJournalV1` 只在 `remove()` 的 `assertWriteLock()` 之后调用 | PASS（结构约束） |
 
@@ -72,8 +72,8 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 |---|---|---|
 | v2 卡删除 | `tests/deletion-v2.test.ts` | PASS |
 | 连续 seq 1→2 | 同上 | PASS |
-| 多 Agent 独立 seq | `tests/index-v2.test.ts` 高水位；删除多 Agent 未独立 | PARTIAL |
-| 同 memory_id 多 Agent | 未独立 | PARTIAL |
+| 多 Agent 独立 seq | `tests/deletion-multi-agent.test.ts` | PASS |
+| 同 memory_id 多 Agent | `tests/tombstone-writer.test.ts` | PASS |
 | 已有 T 不再删 | `tests/deletion-v2.test.ts` 全现场字节对比 | PASS |
 | 当前 pending 拒绝 | `tests/deletion-v2.test.ts` | PASS |
 | 其他 Agent pending 允许 | `tests/deletion-multi-agent.test.ts`；全局扫描见 preflight | PASS |
