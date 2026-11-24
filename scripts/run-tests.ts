@@ -33,6 +33,8 @@ import '../tests/schema-v2.test.ts';
 import '../tests/write-authorization.test.ts';
 import '../tests/journal-v2.test.ts';
 import '../tests/journal-migrate.test.ts';
+import '../tests/journal-migrate-cases.test.ts';
+import '../tests/deletion-multi-agent.test.ts';
 import '../tests/index-v2.test.ts';
 import '../tests/deletion-marker.test.ts';
 import '../tests/deletion-v2.test.ts';

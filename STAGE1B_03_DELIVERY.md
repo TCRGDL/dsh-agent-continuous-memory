@@ -1,4 +1,4 @@
-# AgentMemory Stage 1b-3 交付说明
+﻿# AgentMemory Stage 1b-3 交付说明
 
 - 阶段：Stage 1b-3 — Index v2、Journal v2、Active Marker 与 Tombstone 写入
 - 基线：Stage 1b-2 验收提交 `ad416db591eba4e9aac0b9807795dab8651e435c`
@@ -116,8 +116,8 @@ Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3：
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 526 / pass 514 / fail 0 / skipped 12
-pnpm test:single                tests 526 / pass 514 / fail 0 / skipped 12
+pnpm test                       tests 530 / pass 518 / fail 0 / skipped 12
+pnpm test:single                tests 530 / pass 518 / fail 0 / skipped 12
 ```
 
 12 个 skip 为 Windows 符号链接/目录 rename/POSIX 权限差异；不计 PASS。
