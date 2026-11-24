@@ -6,8 +6,8 @@ import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
 import { testService } from '../support/service-fixture.ts';
 import { appendTombstone, serializeTombstone } from '../src/storage/tombstone-writer.ts';
+import { readTombstoneSource } from '../src/storage/tombstone-ledger.ts';
 import type { TombstoneRecord } from '../src/storage/tombstone-ledger.ts';
-
 const dirs: string[] = [];
 function temp(): string {
   const dir = mkdtempSync(join(tmpdir(), 'acm-tomb-writer-'));
@@ -96,6 +96,31 @@ describe('tombstone writer', () => {
       assert.throws(
         () => appendTombstone(service.store, root, record(2, 'del-1-00000002', 'mem-20261116-000000-bbbbbb')),
         { name: 'IntegrityError' },
+      );
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('same memory_id is independently deletable per Agent', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const lock = AgentLock.acquire(root);
+    try {
+      const memory = 'mem-20261116-000000-aaaaaa';
+      appendTombstone(service.store, root, record(1, 'del-1-00000001', memory));
+      appendTombstone(service.store, root, {
+        ...record(1, 'del-2-00000001', memory),
+        agent_id: 'agent_b',
+      });
+      const rows = readTombstoneSource(root).ledger.records;
+      assert.deepEqual(
+        rows.map((row) => [row.agent_id, row.memory_id, row.deletion_commit_seq]),
+        [
+          ['agent_a', memory, 1],
+          ['agent_b', memory, 1],
+        ],
       );
     } finally {
       lock.release();

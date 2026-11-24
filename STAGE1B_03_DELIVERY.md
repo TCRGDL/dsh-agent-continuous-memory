@@ -116,8 +116,8 @@ Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3：
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 530 / pass 518 / fail 0 / skipped 12
-pnpm test:single                tests 530 / pass 518 / fail 0 / skipped 12
+pnpm test                       tests 534 / pass 522 / fail 0 / skipped 12
+pnpm test:single                tests 534 / pass 522 / fail 0 / skipped 12
 ```
 
 12 个 skip 为 Windows 符号链接/目录 rename/POSIX 权限差异；不计 PASS。

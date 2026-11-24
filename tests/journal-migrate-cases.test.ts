@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+﻿import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -62,5 +62,58 @@ describe('journal v1 migration cases', () => {
       lock.release();
     }
     assert.equal(existsSync(staged.quarantinePath), true);
+  });
+
+  test('O and Q both present are blocked without touching evidence', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    const staged = stageDeletion(service.store, card.meta.id);
+    copyFileSync(staged.quarantinePath, card.filePath);
+    const before = readFileSync(journalPath(root));
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(() => migrateJournalV1(service.store), { code: 'RECOVERY_INCOMPLETE' });
+      assert.deepEqual(readFileSync(journalPath(root)), before);
+    } finally {
+      lock.release();
+    }
+    assert.equal(existsSync(card.filePath), true);
+    assert.equal(existsSync(staged.quarantinePath), true);
+  });
+
+  test('neither O nor Q is blocked', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    const staged = stageDeletion(service.store, card.meta.id);
+    unlinkSync(staged.quarantinePath);
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(() => migrateJournalV1(service.store), { code: 'RECOVERY_INCOMPLETE' });
+    } finally {
+      lock.release();
+    }
+  });
+
+  test('dev/ino mismatch is blocked', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    const staged = stageDeletion(service.store, card.meta.id);
+    const raw = JSON.parse(readFileSync(journalPath(root), 'utf8')) as Array<Record<string, unknown>>;
+    raw[0]!.dev = '0';
+    const before = JSON.stringify(raw);
+    writeFileSync(journalPath(root), before);
+    const lock = AgentLock.acquire(root);
+    try {
+      assert.throws(() => migrateJournalV1(service.store), { code: 'INTEGRITY' });
+      assert.equal(readFileSync(journalPath(root), 'utf8'), before);
+    } finally {
+      lock.release();
+    }
   });
 });
