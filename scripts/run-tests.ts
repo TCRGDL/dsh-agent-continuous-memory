@@ -32,6 +32,7 @@ import '../tests/export-v2.test.ts';
 import '../tests/schema-v2.test.ts';
 import '../tests/write-authorization.test.ts';
 import '../tests/journal-v2.test.ts';
+import '../tests/deletion-marker.test.ts';
 import '../tests/tombstone-v3.test.ts';
 import '../tests/tombstone-v3-matrix.test.ts';
 import '../tests/cli-lock-fixes.test.ts';
