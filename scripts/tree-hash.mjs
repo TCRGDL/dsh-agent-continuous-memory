@@ -30,10 +30,10 @@ const DEFAULT_EXCLUDES = [
   'docs/pnpm-verify.txt',
   'docs/linux-ci.txt',
   'STAGE1B_02_DELIVERY.md',
-  'STAGE1B_02_TEST_MATRIX.md',\n  'STAGE1B_03_DELIVERY.md',\n  'STAGE1B_03_TEST_MATRIX.md',
+  'STAGE1B_02_TEST_MATRIX.md',
+  'STAGE1B_03_DELIVERY.md',
+  'STAGE1B_03_TEST_MATRIX.md',
   '.github/workflows/stage1b2-linux.yml',
-];
-
 function parseArgs(argv) {
   const out = { root: process.cwd(), excludes: [...DEFAULT_EXCLUDES] };
   for (let i = 0; i < argv.length; i += 1) {
