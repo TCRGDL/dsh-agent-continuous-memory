@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { testService } from '../support/service-fixture.ts';
-import { nodeFsOps } from '../src/core/fsops.ts';
+import { createFaultFsOps, nodeFsOps } from '../src/core/fsops.ts';
 import { readJournalFileAny } from '../src/storage/deletion-journal-v2.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 
 const dirs: string[] = [];
 function temp(): string {
@@ -45,4 +46,22 @@ describe('file_fsync_only deletion boundary', () => {
     assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
     assert.equal(existsSync(join(root, 'tombstones.jsonl')), true);
   });
+
+  for (const at of [1, 2, 3]) {
+    test(`journal/marker/rename failure at rename call ${at} preserves O`, () => {
+      const root = temp();
+      const base = testService({ root, agentId: 'agent_a' });
+      base.init();
+      const card = base.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+      const ops = createFaultFsOps(testFsOps, [{ op: 'rename', at }]);
+      const service = testService({ root, agentId: 'agent_a', fsOps: ops });
+      assert.throws(() => service.remove(card.meta.id));
+      assert.equal(existsSync(card.filePath), true);
+      const journal = existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json'));
+      if (at >= 2) assert.equal(journal, true);
+      const marker = existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json'));
+      if (at === 3) assert.equal(marker, true);
+
+    });
+  }
 });

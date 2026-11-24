@@ -1,5 +1,5 @@
-import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+﻿import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -59,4 +59,33 @@ describe('normal v2 deletion', () => {
     assert.equal(journal?.kind, 'v2');
     assert.throws(() => service.remove(card.meta.id), RecoveryIncompleteError);
   });
+
+  test('re-deleting a memory that already has a Tombstone is refused without touching evidence', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    service.remove(card.meta.id);
+    const t = join(root, 'tombstones.jsonl');
+    const idx = join(root, 'agents', 'agent_a', 'index.json');
+    const j = join(root, 'agents', 'agent_a', 'deletion-journal.json');
+    const m = join(root, 'agents', 'agent_a', 'deletion-active.json');
+    const q = join(root, 'agents', 'agent_a', 'quarantine');
+    const tombBefore = readFileSync(t);
+    const indexBefore = readFileSync(idx);
+    assert.equal(existsSync(j), false);
+    assert.equal(existsSync(m), false);
+    assert.equal(existsSync(card.filePath), false);
+    assert.deepEqual(readdirSync(q), []);
+
+    assert.throws(() => service.remove(card.meta.id));
+
+    assert.deepEqual(readFileSync(t), tombBefore);
+    assert.deepEqual(readFileSync(idx), indexBefore);
+    assert.equal(existsSync(j), false);
+    assert.equal(existsSync(m), false);
+    assert.equal(existsSync(card.filePath), false);
+    assert.deepEqual(readdirSync(q), []);
+  });
+
 });
