@@ -1,11 +1,11 @@
-﻿# Linux 正式 CI 记录
+﻿# Linux 正式 CI 记录 — Stage 1b-3
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45176982209
-- 项目源码 commit：`ad416db591eba4e9aac0b9807795dab8651e435c`
-- 验证仓快照 commit：`22eb1fdb742575a45700fd0debedf96be090b5e6`
-- source tree SHA-256：`116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3`
-- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`.github/workflows/stage1b2-linux.yml`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45410284122
+- 项目源码 commit：`f48ed699428bb7c4968e8d03f9ec47b906a41fb8`
+- 验证仓快照 commit：`0431d9675912bfcafd41b84708333ec9e3502f57`
+- source tree SHA-256：`79807d868eaa45660ffd1c2906c1e4f936f33f69cc624b1a08abbec41e766315`
+- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_DELIVERY.md`、`STAGE1B_02_TEST_MATRIX.md`、`.github/workflows/stage1b2-linux.yml`
 - OS：Ubuntu 24.04.5 LTS
 - Node：v24.21.0
 - pnpm：11.28.5
@@ -16,20 +16,18 @@
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 507 / pass 506 / fail 0 / skipped 1
-pnpm test:single                tests 507 / pass 506 / fail 0 / skipped 1
+pnpm test                       tests 526 / pass 525 / fail 0 / skipped 1
+pnpm test:single                tests 526 / pass 525 / fail 0 / skipped 1
 ```
 
 唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
 
 ## 同源证明
 
-Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用同一
-`scripts/tree-hash.mjs`，完整 JSON 输出均为：
+Windows 最终记录与本次 Linux 使用同一 `scripts/tree-hash.mjs`，`source_sha256` 完全相同：
 
 ```json
-{"files":133,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"ad416db591eba4e9aac0b9807795dab8651e435c","source_sha256":"116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3","dirty":null}
+{"files":156,"source_sha256":"79807d868eaa45660ffd1c2906c1e4f936f33f69cc624b1a08abbec41e766315","dirty":null}
 ```
 
-Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，该文件在两端 tree-hash 中均被排除。
-`docs/linux-ci.txt` 与 `docs/pnpm-verify.txt` 是证据日志，也排除，避免自指。
+Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，两端均排除该文件。

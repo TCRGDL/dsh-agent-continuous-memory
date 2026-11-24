@@ -2208,3 +2208,26 @@ docs/linux-ci.txt (Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5):
 pnpm test 507 / pass 506 / fail 0 / skipped 1
 pnpm test:single 507 / pass 506 / fail 0 / skipped 1
 Linux source_sha256: 116788f292d8dba8ebb656414f8a890fec7b025d846b1e178d200a417e753bf3 (same)
+
+## CURRENT — stage 1b-3 rev1: forward deletion transaction (526 tests)
+
+recorded_at: 2026-11-24T22:06:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: f48ed699428bb7c4968e8d03f9ec47b906a41fb8
+source_sha256: 79807d868eaa45660ffd1c2906c1e4f936f33f69cc624b1a08abbec41e766315
+files: 156
+dirty: null
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 526 / pass 514 / fail 0 / skipped 12
+pnpm test:single                tests 526 / pass 514 / fail 0 / skipped 12
+
+Linux (Ubuntu 24.04.5 / Node 24.21.0 / pnpm 11.28.5):
+https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45410284122
+pnpm test 526 / pass 525 / fail 0 / skipped 1
+pnpm test:single 526 / pass 525 / fail 0 / skipped 1
+same source_sha256: 79807d868eaa45660ffd1c2906c1e4f936f33f69cc624b1a08abbec41e766315
