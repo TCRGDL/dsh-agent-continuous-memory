@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Index v2: entries plus the deletion commit high-water.
  *
  * The high-water is derived from the full validated Tombstone ledger. It must
@@ -7,12 +7,13 @@
 
 import { basename, relative } from 'node:path';
 import { agentIndexPath } from '../core/paths.ts';
-import { readFileVerified, syncDirectory, writeFileAtomic } from '../core/fs-safe.ts';
+import { lstatOrNull, readFileVerified, syncDirectory, writeFileAtomic } from '../core/fs-safe.ts';
 import { IntegrityError } from '../core/errors.ts';
 import { isCanonicalUtc, findDuplicateJsonKey, isRecord } from '../backup/json.ts';
 import { kindOf, personaIdOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type {
   IndexEntry,
+  MemoryIndexV1,
   MemoryIndexV2,
   MemoryRecord,
 } from '../core/memory-types.ts';
@@ -146,6 +147,46 @@ export function parseIndexV2(text: string, agentId: string): MemoryIndexV2 {
     deletion_commit_seq: seq,
     entries: raw['entries'],
   };
+}
+
+export type IndexReadState =
+  | { kind: 'missing' }
+  | { kind: 'v1'; value: MemoryIndexV1 }
+  | { kind: 'v2'; value: MemoryIndexV2 };
+
+/** Read an index without treating corruption as absence. */
+export function readIndexState(
+  store: LocalMemoryStore,
+  ops: FsOpsV1b = store.fsOps,
+): IndexReadState {
+  const file = agentIndexPath(store.root, store.agentId);
+  if (lstatOrNull(file, ops) === null) return { kind: 'missing' };
+  const text = readFileVerified(file, 'index file', ops).toString('utf8');
+  const duplicate = findDuplicateJsonKey(text);
+  if (duplicate !== null) throw new IntegrityError(`index has a duplicate key: ${duplicate}`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new IntegrityError('index is not valid JSON');
+  }
+  if (!isRecord(raw)) throw new IntegrityError('index must be an object');
+  if (raw['version'] === 2) return { kind: 'v2', value: parseIndexV2(text, store.agentId) };
+  if (raw['version'] === 1) {
+    if (raw['agentId'] !== store.agentId || !soundEntries(raw['entries'])) {
+      throw new IntegrityError('index v1 is malformed');
+    }
+    return {
+      kind: 'v1',
+      value: {
+        version: 1,
+        agentId: store.agentId,
+        generatedAt: raw['generatedAt'] as string,
+        entries: raw['entries'],
+      },
+    };
+  }
+  throw new IntegrityError('index version is unsupported');
 }
 
 export function readIndexV2(

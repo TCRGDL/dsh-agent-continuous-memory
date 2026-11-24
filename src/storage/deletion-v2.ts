@@ -6,7 +6,7 @@
  * operations must fail closed until Stage 1b-4 implements W1–W6.
  */
 
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   DurabilityLimitedError,
   IntegrityError,
@@ -32,7 +32,9 @@ import {
 } from './deletion-marker.ts';
 import type { DeletionMarker } from './deletion-marker.ts';
 import { readTombstoneSource } from './tombstone-ledger.ts';
-import { highWaterFromLedger, buildIndexV2, writeIndexV2 } from '../indexing/index-v2.ts';
+import { parseWorkspaceRegistry } from '../backup/workspace.ts';
+import { assertAgentId } from '../core/access-policy.ts';
+import { highWaterFromLedger, buildIndexV2, readIndexState, writeIndexV2 } from '../indexing/index-v2.ts';
 import { appendTombstone } from './tombstone-writer.ts';
 import type { TombstoneRecord } from './tombstone-ledger.ts';
 import { parseStoredCard } from './frontmatter.ts';
@@ -50,12 +52,48 @@ export function deletionMarkerPath(store: LocalMemoryStore): string {
 /** Collect txids held by any pending Journal, Marker, or quarantine name. */
 export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
   const out = new Set<string>();
-  const agentsDir = join(store.root, 'agents');
-  if (lstatOrNull(agentsDir, store.fsOps) === null) return out;
-  for (const agent of store.fsOps.readdir(agentsDir)) {
+  const rootReal = store.fsOps.realpath(store.root);
+  const agentsDir = join(rootReal, 'agents');
+  const agentsStat = lstatOrNull(agentsDir, store.fsOps);
+  if (agentsStat === null) return out;
+  if (agentsStat.isSymbolicLink() || !agentsStat.isDirectory()) {
+    throw new SecurityError('agents directory is not a trusted directory');
+  }
+  const agentsReal = store.fsOps.realpath(agentsDir);
+  if (agentsReal !== resolve(agentsDir)) {
+    throw new SecurityError('agents directory resolves outside the memory root');
+  }
+
+  const names = store.fsOps.readdir(agentsDir);
+  const registryPath = join(rootReal, 'workspace-registry.json');
+  if (lstatOrNull(registryPath, store.fsOps) !== null) {
+    const registry = parseWorkspaceRegistry(
+      readFileVerified(registryPath, 'workspace registry', store.fsOps),
+    );
+    const registered = [...registry.agents.keys()].sort();
+    if (JSON.stringify(registered) !== JSON.stringify([...names].sort())) {
+      throw new IntegrityError(
+        'workspace-registry.json and agents/ disagree about the Agent set',
+      );
+    }
+  }
+
+  for (const agent of names) {
+    try {
+      assertAgentId(agent);
+    } catch {
+      throw new SecurityError(`unsafe Agent directory name: ${agent}`);
+    }
     const dir = join(agentsDir, agent);
     const stat = lstatOrNull(dir, store.fsOps);
-    if (stat === null || !stat.isDirectory() || stat.isSymbolicLink()) continue;
+    if (stat === null || stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new SecurityError(`Agent directory is not trusted: ${agent}`);
+    }
+    const dirReal = store.fsOps.realpath(dir);
+    const rel = relative(agentsReal, dirReal);
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      throw new SecurityError(`Agent directory escapes the memory root: ${agent}`);
+    }
     const journal = readJournalFileAny(join(dir, JOURNAL), agent, store.fsOps);
     if (journal !== null) {
       const records = journal.kind === 'v2' ? journal.value.records : journal.records;
@@ -67,11 +105,22 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
     const marker = readDeletionMarker(join(dir, MARKER), agent, store.fsOps);
     if (marker !== null) out.add(marker.txid);
     const quarantine = join(dir, 'quarantine');
-    if (lstatOrNull(quarantine, store.fsOps) !== null) {
-      for (const name of store.fsOps.readdir(quarantine)) {
-        const match = /\.(del-[a-z0-9]+-[0-9a-f]{8})\.md$/.exec(name);
-        if (match !== null) out.add(match[1]!);
+    const qStat = lstatOrNull(quarantine, store.fsOps);
+    if (qStat === null) continue;
+    if (qStat.isSymbolicLink() || !qStat.isDirectory()) {
+      throw new SecurityError(`quarantine is not a trusted directory: ${agent}`);
+    }
+    const qReal = store.fsOps.realpath(quarantine);
+    const qRel = relative(dirReal, qReal);
+    if (qRel.startsWith('..') || isAbsolute(qRel)) {
+      throw new SecurityError(`quarantine escapes the Agent directory: ${agent}`);
+    }
+    for (const name of store.fsOps.readdir(quarantine)) {
+      const match = /^mem-\d{8}-\d{6}-[a-z0-9]{4,6}\.(del-[a-z0-9]+-[0-9a-f]{8})\.md$/.exec(name);
+      if (match === null) {
+        throw new IntegrityError(`unexplained quarantine entry: ${agent}/quarantine/${name}`);
       }
+      out.add(match[1]!);
     }
   }
   return out;
@@ -119,8 +168,8 @@ function persist(
   if (readJournal === null || readJournal.kind !== 'v2') {
     throw new IntegrityError('journal v2 disappeared after write');
   }
-  writeDeletionMarker(store, markerPath, markerFor(record, now));
   store.fsOps.checkpoint(`deletion:journal-${record.phase.replace('_', '-')}`);
+  writeDeletionMarker(store, markerPath, markerFor(record, now));
   store.fsOps.checkpoint(`deletion:marker-${record.phase.replace('_', '-')}`);
 }
 
@@ -166,6 +215,18 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     throw new IntegrityError(`memory ${memoryId} already has a Tombstone`);
   }
 
+  const high = highWaterFromLedger(source.ledger, store.agentId);
+  const indexState = readIndexState(store);
+  if (
+    indexState.kind === 'v2' &&
+    (indexState.value.deletion_commit_seq !== high.seq ||
+      indexState.value.last_committed_transaction_id !== high.lastTxid)
+  ) {
+    throw new IntegrityError(
+      'index v2 high-water conflicts with the Tombstone ledger; refusing to start a deletion',
+    );
+  }
+
   const record = store.read(memoryId);
   if (record.meta.agentId !== store.agentId || record.meta.id !== memoryId) {
     throw new IntegrityError('source card identity does not match the requested memory');
@@ -186,7 +247,7 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     throw new IntegrityError('generated txid collides with an existing or pending transaction');
   }
   const quarantineName = `${memoryId}.${txid}.md`;
-  const high = highWaterFromLedger(source.ledger, store.agentId);
+
   const sequence = high.seq + 1;
   const base: JournalV2Record = {
     txid,
@@ -215,8 +276,8 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
   if (quarantine === null) throw new SecurityError('could not create quarantine directory');
 
   writeJournalV2(store, journalWith(base), journalPath);
-  writeDeletionMarker(store, markerPath, markerFor(base, now));
   store.fsOps.checkpoint('deletion:journal-prepared');
+  writeDeletionMarker(store, markerPath, markerFor(base, now));
   store.fsOps.checkpoint('deletion:marker-prepared');
 
   const quarantinePath = join(quarantine, quarantineName);
@@ -241,8 +302,6 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     quarantined_at: store.fsOps.clock().toISOString(),
   };
   persist(store, journalPath, markerPath, quarantined, store.fsOps.clock());
-  store.fsOps.checkpoint('deletion:journal-quarantined');
-  store.fsOps.checkpoint('deletion:marker-quarantined');
 
   const scan = store.scan();
   const integrity = scan.issues.filter((issue) => issue.severity === 'integrity');
@@ -260,8 +319,6 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     index_committed_at: store.fsOps.clock().toISOString(),
   };
   persist(store, journalPath, markerPath, committed, store.fsOps.clock());
-  store.fsOps.checkpoint('deletion:journal-index-committed');
-  store.fsOps.checkpoint('deletion:marker-index-committed');
 
   const tombstoneAt = store.fsOps.clock().toISOString();
   const timeFixed: JournalV2Record = { ...committed, tombstone_at: tombstoneAt };
@@ -302,8 +359,6 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     durability: 'dir_sync',
   };
   persist(store, journalPath, markerPath, cleanup, store.fsOps.clock());
-  store.fsOps.checkpoint('deletion:journal-cleanup-pending');
-  store.fsOps.checkpoint('deletion:marker-cleanup-pending');
 
   const qIdentity = fileIdentity(quarantinePath, store.fsOps);
   if (

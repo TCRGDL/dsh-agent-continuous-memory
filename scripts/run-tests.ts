@@ -40,6 +40,8 @@ import '../tests/deletion-marker.test.ts';
 import '../tests/deletion-v2.test.ts';
 import '../tests/deletion-durability.test.ts';
 import '../tests/deletion-atomic-faults.test.ts';
+import '../tests/deletion-preflight.test.ts';
+import '../tests/checkpoint-order.test.ts';
 import '../tests/tombstone-writer.test.ts';
 import '../tests/tombstone-v3.test.ts';
 import '../tests/tombstone-v3-matrix.test.ts';

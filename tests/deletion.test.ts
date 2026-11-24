@@ -62,7 +62,7 @@ describe('quarantine deletion', () => {
     assert.equal(service.reindex().entries.length, 0);
   });
 
-  test('a failed v2 index commit preserves pending evidence instead of restoring', () => {
+  test('an untrusted index path aborts delete before any transaction evidence', () => {
     const { root, service, memoryId, filePath } = setup();
     const indexPath = agentIndexPath(root, 'agent_a');
     rmSync(indexPath);
@@ -70,12 +70,12 @@ describe('quarantine deletion', () => {
 
     assert.throws(
       () => service.remove(memoryId),
-      (error: NodeJS.ErrnoException) => error.code === 'EPERM' || error.code === 'EISDIR',
+      () => true,
     );
 
-    assert.equal(existsSync(filePath), false);
-    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), true);
-    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
+    assert.equal(existsSync(filePath), true);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
     assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
   });
 

@@ -9,6 +9,8 @@ import { readTombstoneSource } from '../src/storage/tombstone-ledger.ts';
 import { collectPendingTxids } from '../src/storage/deletion-v2.ts';
 import { writeDeletionMarker } from '../src/storage/deletion-marker.ts';
 import { RecoveryIncompleteError } from '../src/core/errors.ts';
+import { createFaultFsOps } from '../src/core/fsops.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 const dirs: string[] = [];
 function temp(): string {
   const dir = mkdtempSync(join(tmpdir(), 'acm-del-v2-'));
@@ -43,22 +45,21 @@ describe('normal v2 deletion', () => {
 
   test('v2 pending journal blocks normal remove and reads', () => {
     const root = temp();
-    const service = testService({ root, agentId: 'agent_a' });
-    service.init();
-    const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
-    const indexPath = join(root, 'agents', 'agent_a', 'index.json');
-    rmSync(indexPath);
-    mkdirSync(indexPath); // force the v2 index commit to fail after quarantine
-
+    const base = testService({ root, agentId: 'agent_a' });
+    base.init();
+    const card = base.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
+    const ops = createFaultFsOps(testFsOps, [{ op: 'rename', at: 3 }]);
+    const service = testService({ root, agentId: 'agent_a', fsOps: ops });
     assert.throws(() => service.remove(card.meta.id));
     const journal = readJournalFileAny(
       join(root, 'agents', 'agent_a', 'deletion-journal.json'),
       'agent_a',
-      service.store.fsOps,
+      base.store.fsOps,
     );
     assert.equal(journal?.kind, 'v2');
     assert.throws(() => service.remove(card.meta.id), RecoveryIncompleteError);
   });
+
 
   test('re-deleting a memory that already has a Tombstone is refused without touching evidence', () => {
     const root = temp();

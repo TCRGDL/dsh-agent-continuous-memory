@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Controlled v1 -> v2 Journal migration.
  *
  * Only a single legacy `staged` record can be classified from O/Q identity
@@ -31,7 +31,7 @@ import type { JournalV2, JournalV2Record } from './deletion-journal-v2.ts';
 import { readDeletionMarker, writeDeletionMarker } from './deletion-marker.ts';
 import { readTombstoneSource } from './tombstone-ledger.ts';
 import { highWaterFromLedger } from '../indexing/index-v2.ts';
-import { readIndexV2 } from '../indexing/index-v2.ts';
+import { readIndexState } from '../indexing/index-v2.ts';
 import { rebuildIndexV2 } from '../indexing/indexer.ts';
 import { parseStoredCard } from './frontmatter.ts';
 
@@ -87,6 +87,13 @@ export function migrateJournalV1(store: LocalMemoryStore): MigrationResult {
       `legacy indexed transaction ${legacy.txid} cannot be proven committed; manual audit required`,
     );
   }
+  // A v1 journal has no marker_nonce. An existing marker therefore cannot be
+  // proven to belong to this transaction; never overwrite it during migration.
+  if (lstatOrNull(markerPath, store.fsOps) !== null) {
+    throw new RecoveryIncompleteError(
+      'an active marker already exists; legacy v1 journal cannot prove marker ownership',
+    );
+  }
 
   const originalPath = store.memoryFilePathFor(legacy.memoryId);
   const quarantineDir = store.quarantineDirPath(false);
@@ -118,23 +125,23 @@ export function migrateJournalV1(store: LocalMemoryStore): MigrationResult {
 
   const ledger = readTombstoneSource(store.root, store.fsOps);
   const highWater = highWaterFromLedger(ledger.ledger, store.agentId);
-  let index: ReturnType<typeof readIndexV2> = null;
-  try {
-    index = readIndexV2(store);
-  } catch {
-    // An old v1 index is not commit evidence; it is replaced by the migration scan.
-    index = null;
-  }
-  if (index === null) {
-    // Migration-only exception: build v2 from a real scan + ledger high-water.
+  const state = readIndexState(store);
+  let index;
+  if (state.kind === 'v2') {
+    index = state.value;
+    if (
+      index.deletion_commit_seq !== highWater.seq ||
+      index.last_committed_transaction_id !== highWater.lastTxid
+    ) {
+      throw new IntegrityError('existing index v2 high-water conflicts with the Tombstone ledger');
+    }
+    if (index.agentId !== store.agentId) throw new IntegrityError('index agent mismatch');
+  } else if (state.kind === 'v1') {
+    // v1 index has no txid commit evidence; rebuild from real cards + ledger.
     index = rebuildIndexV2(store);
-  } else if (
-    index.deletion_commit_seq !== highWater.seq ||
-    index.last_committed_transaction_id !== highWater.lastTxid
-  ) {
-    throw new IntegrityError('existing index v2 high-water conflicts with the Tombstone ledger');
+  } else {
+    index = rebuildIndexV2(store);
   }
-  if (index.agentId !== store.agentId) throw new IntegrityError('index agent mismatch');
 
   const persona = personaIdOf(parsed.meta);
   const base: JournalV2Record = {

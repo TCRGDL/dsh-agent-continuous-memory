@@ -1,34 +1,37 @@
 # Stage 1b-3 checkpoint 映射
 
-本表把正常删除路径的 checkpoint 映射到它之前必须完成的持久化操作和现有故障证据。
-不要求每个 checkpoint 重复建测试；关键操作有真实 fault injection 和磁盘现场断言即可。
+15 个 checkpoint 对应 15 个真实持久化边界；名称在一次正常删除中恰好出现一次。
+Journal checkpoint 总是在同阶段 Marker 写入之前。
 
-| # | checkpoint | 前置持久化操作 | 现场断言 | 证据 |
+| # | checkpoint | 前置持久化操作 | 触发时可见现场 | 证据 |
 |---|---|---|---|---|
-| 1 | `deletion:journal-prepared` | Journal v2 写完、fsync、Agent 目录同步、读回 | J 为 prepared；O 仍在 | `deletion-atomic-faults.test.ts` journal open/fsync/rename/dir-sync |
-| 2 | `deletion:marker-prepared` | Marker 写完、fsync、目录同步、读回 | M phase=prepared；J 已存在 | `deletion-atomic-faults.test.ts` marker open/fsync/rename/dir-sync |
-| 3 | `deletion:quarantine-renamed` | O→Q rename、memories/quarantine 目录同步 | O 无、Q 在、dev/ino/bytes 匹配 | `fsops-v1b.test.ts` rename 故障；`deletion-v2.test.ts` 正常现场 |
-| 4 | `deletion:journal-quarantined` | Journal phase=quarantined + fsync/读回 | J phase=quarantined；M 同步 | `deletion-durability.test.ts` fsyncDir 故障 |
-| 5 | `deletion:marker-quarantined` | Marker phase=quarantined + fsync/读回 | M phase=quarantined | `deletion-atomic-faults.test.ts` marker 故障 |
-| 6 | `deletion:index-written` | Index v2 原子写、fsync、目录同步、读回 | I seq=Lmax+1、last=txid | `deletion-v2.test.ts` index 失败现场 |
-| 7 | `deletion:journal-index-committed` | Journal phase=index_committed + seq/txid + fsync | J phase=index_committed | `deletion-durability.test.ts` |
-| 8 | `deletion:marker-index-committed` | Marker phase=index_committed | M phase=index_committed | `deletion-atomic-faults.test.ts` marker 故障 |
-| 9 | `deletion:tombstone-time-fixed` | Journal `tombstone_at` 写入/读回 | J tombstone_at 非空、sha 可空 | `deletion-durability.test.ts` file-only 现场 |
-| 10 | `deletion:tombstone-durable` | openAppend/writeAll/fsync/close/root fsyncDir/读回 | T 行存在且 bytes/hash 匹配 | `tombstone-writer.test.ts`；`deletion-durability.test.ts` |
-| 11 | `deletion:journal-cleanup-pending` | Journal phase=cleanup_pending + hash/durability | J phase=cleanup_pending | `deletion-v2.test.ts` 正常 complete |
-| 12 | `deletion:quarantine-purged` | removeIfSameFile(Q)、quarantine 目录同步 | Q 无 | `deletion-v2.test.ts` 正常 complete |
-| 13 | `deletion:journal-removed` | unlink M、unlink J、Agent 目录同步 | J/M 均无 | `deletion-v2.test.ts` 正常 complete |
+| 1 | `deletion:journal-prepared` | Journal prepared write + fsync + Agent dir sync + readback | J=prepared；M 尚不存在 | `checkpoint-order.test.ts`，`deletion-atomic-faults.test.ts` |
+| 2 | `deletion:marker-prepared` | Marker prepared write + fsync + dir sync + readback | J=prepared；M=prepared | 同上 |
+| 3 | `deletion:quarantine-renamed` | O→Q rename；memories + quarantine dir sync；dev/ino/bytes 复核 | O 无、Q 在 | `fsops-v1b.test.ts` rename 故障 |
+| 4 | `deletion:journal-quarantined` | Journal quarantined + fsync + readback | J=quarantined；M 仍 prepared | `checkpoint-order.test.ts`（关键 Journal→Marker 窗口） |
+| 5 | `deletion:marker-quarantined` | Marker quarantined + fsync + readback | J/M 均 quarantined | 同上 |
+| 6 | `deletion:index-written` | Index v2 atomic write + fsync + dir sync + readback | I seq=Lmax+1/last=txid | `deletion-v2.test.ts`、`deletion-preflight.test.ts` |
+| 7 | `deletion:journal-index-committed` | Journal index_committed + seq/txid + fsync | J=index_committed；M 仍 quarantined | `checkpoint-order.test.ts` |
+| 8 | `deletion:marker-index-committed` | Marker index_committed + fsync | J/M 均 index_committed | 同上 |
+| 9 | `deletion:tombstone-time-fixed` | Journal tombstone_at write + fsync | J tombstone_at 非空、sha 可空 | `deletion-durability.test.ts` |
+| 10 | `deletion:tombstone-durable` | openAppend/writeAll/fsync/close/root fsyncDir/readback | T canonical line durable | `tombstone-writer.test.ts`、`deletion-durability.test.ts` |
+| 11 | `deletion:journal-cleanup-pending` | Journal cleanup_pending + sha/durability + fsync | J=cleanup_pending；M 仍 index_committed | `checkpoint-order.test.ts` |
+| 12 | `deletion:marker-cleanup-pending` | Marker cleanup_pending + fsync | J/M 均 cleanup_pending | 同上 |
+| 13 | `deletion:quarantine-purged` | removeIfSameFile(Q) + quarantine dir sync | Q 无 | `deletion-v2.test.ts` 正常 complete |
+| 14 | `deletion:marker-removed` | unlink Marker + Agent dir sync | M 无；J 仍在 | `deletion-v2.test.ts` 正常 complete |
+| 15 | `deletion:journal-removed` | unlink Journal + Agent dir sync | J/M 均无 | 同上 |
 
 ## 关键故障路径
 
-| 操作 | 注入方式 | 结果 |
+| 操作 | 注入 | 期望 |
 |---|---|---|
 | Journal atomic replace | `openExclusive`/`fsync`/`rename` at 1 | 旧 Journal bytes 不变 |
 | Journal dir sync | `fsyncDir` at 1 | 新 Journal 保留，不删除 |
 | Marker atomic replace | `openExclusive`/`fsync`/`rename` at 1 | 旧 Marker bytes 不变 |
 | Marker dir sync | `fsyncDir` at 1 | 新 Marker 保留 |
-| Q rename | `rename` at 1/2/3 | O 或 J/M 现场保留，不报成功 |
-| Index commit | index 路径被目录占用 | Q/J/M 保留，v2 pending 阻断 |
+| Journal→Marker 窗口 | `fsyncDir`/rename 故障 | Journal 已推进、Marker 仍滞后；1b-4 可定位 |
+| Q rename | `rename` at 1/2/3 | O 或 J/M 现场保留 |
+| Index preflight conflict | Index v2 seq/last 篡改 | J/M/Q/T 均不创建，卡片与 Index bytes 不变 |
 | Tombstone dir sync | durability unsupported | 停在 index_committed，Q/J/M/T 保留 |
 
 真实 SIGKILL / W1–W6 不在 1b-3 范围。

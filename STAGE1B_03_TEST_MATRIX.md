@@ -1,7 +1,7 @@
 ﻿# Stage 1b-3 测试矩阵
 
 Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3  
-`pnpm test` 与 `pnpm test:single` 均为 **542 tests / 530 pass / 0 fail / 12 skipped**。  
+`pnpm test` 与 `pnpm test:single` 均为 **549 tests / 536 pass / 0 fail / 13 skipped**。  
 Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 
 ## §12.1 Journal v2
@@ -38,7 +38,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | 多 Agent 只算当前 Agent | `tests/index-v2.test.ts` | PASS |
 | v1 升级 / 缺失重建 | `tests/index-v2.test.ts`、`tests/indexer.test.ts` | PASS |
 | 正常 reindex 保持高水位 | `tests/index-v2.test.ts` | PASS |
-| v2 与 ledger 冲突 fail-closed | `src/indexing/indexer.ts`；无独立冲突 fixture | PARTIAL |
+| v2 与 ledger 冲突 fail-closed | `tests/deletion-preflight.test.ts` Index v2 seq99 冲突，J/M/Q/T 与 bytes 不变 | PASS |
 | pending 时禁止重建 | `tests/index-v2.test.ts` pending 用例（事务路径） | PASS |
 | delete commit L_max+1/txid | `tests/deletion-v2.test.ts` | PASS |
 
@@ -76,8 +76,8 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | 同 memory_id 多 Agent | 未独立 | PARTIAL |
 | 已有 T 不再删 | `tests/deletion-v2.test.ts` 全现场字节对比 | PASS |
 | 当前 pending 拒绝 | `tests/deletion-v2.test.ts` | PASS |
-| 其他 Agent pending 允许 | `collectPendingTxids` 只查 txid；未用集成用例验证 | PARTIAL |
-| 全局预检 | 代码扫描 J/M/Q；未独立穷举 | PARTIAL |
+| 其他 Agent pending 允许 | `tests/deletion-multi-agent.test.ts`；全局扫描见 preflight | PASS |
+| 全局预检 | `tests/deletion-preflight.test.ts` symlink/malformed/registry 三类；`deletion-multi-agent.test.ts` | PASS |
 | complete 现场 | `tests/deletion-v2.test.ts` | PASS |
 | Backup/Export v3 读取新 T | Stage 1b-2 v3 套件继续通过 | PASS |
 | CLI delete 不报成功 | `tests/deletion-v2.test.ts`、CLI pending 现场 | PASS（部分） |
@@ -89,7 +89,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 |---|---|---|
 | checkpoint 顺序 | `src/storage/deletion-v2.ts` + `docs/stage1b3/checkpoints.txt` | PASS |
 | fsyncDir 故障保留证据 | `tests/fsops-v1b.test.ts` | PASS |
-| journal/marker/rename/index/append 故障逐点 | `tests/deletion-atomic-faults.test.ts` + `tests/deletion-durability.test.ts` + `tests/fsops-v1b.test.ts`；映射见 `docs/stage1b3/checkpoints.txt` | PASS |
+| journal/marker/rename/index/append 故障逐点 | `tests/deletion-atomic-faults.test.ts` + `tests/deletion-durability.test.ts` + `tests/fsops-v1b.test.ts`；15 项映射见 `docs/stage1b3/checkpoints.txt`；顺序见 `tests/checkpoint-order.test.ts` | PASS |
 | 未完成不报 complete | 所有失败抛错；complete 仅正常尾部 | PASS |
 | 真实 SIGKILL | 明确不在 1b-3 | N/A |
 
@@ -98,7 +98,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | 要求 | 状态 |
 |---|---|
 | frozen install / typecheck | PASS（Windows；Linux 见记录） |
-| `pnpm test` / `test:single` 一致 | PASS（542/530/0/12） |
+| `pnpm test` / `test:single` 一致 | PASS（549/536/0/13） |
 | Windows/Linux 正式回归 | Windows 本轮；Linux 见 `docs/linux-ci.txt` |
 | Stage 1b-2 Backup/Export v1/v2/v3 | 全量套件通过 |
 | 仅临时 memory root | PASS |
