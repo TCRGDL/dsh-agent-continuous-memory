@@ -63,7 +63,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | persona 映射 / deleted_at | `tests/deletion-v2.test.ts`、writer | PASS |
 | 全根 ledger 预检/重复 txid/同 memory | writer 测试 | PASS |
 | 16 MiB 精确边界 | Stage 1b-2 parser 测试继承 | PASS（stage 1b-2 套件） |
-| partial write/ENOSPC/EIO/fsync/close | `tests/tombstone-v3-matrix.test.ts` + fsops 套件 | PARTIAL（writer 自身故障矩阵未穷举） |
+| partial write/ENOSPC/EIO/fsync/close | `tests/tombstone-faults.test.ts`（openAppend/write/fsync/close 参数化，append 失败绝不返回成功）；helper 语义引用 fs-safe | PASS |
 | dirSync supported/unsupported | `tests/tombstone-writer.test.ts`、`tests/deletion-durability.test.ts` | PASS |
 
 ## §12.6 正常 Delete
