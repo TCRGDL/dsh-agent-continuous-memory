@@ -1,11 +1,11 @@
-﻿# Linux 正式 CI 记录 — Stage 1b-3
+# Linux 正式 CI 记录 — Stage 1b-3
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45426567804
-- 项目源码 commit：`3339d5d73f38685b0193b4ca4fe70fa0f9b37971`
-- 验证仓快照 commit：`59efdcfb17b2c0446bcb43bb2911d36c57589aa8`
-- source tree SHA-256：`8193b2cc559901e08f7dc65ad4407e1e8b2558ff3363fb502942462d0b57abe5`
-- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_DELIVERY.md`、`STAGE1B_02_TEST_MATRIX.md`、`.github/workflows/stage1b2-linux.yml`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45427573432
+- 项目源码 commit：`1710a1e4beaca274f454c5782b673a490b352253`
+- 验证仓快照 commit：`6e7714e21ddad74c2093011ea9de7e3c77add624`
+- source tree SHA-256：`d5db719e49f446b856430c6fa4fe66fdec6ca8a30a6d6fc22270a8584d1c5c8d`
+- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_DELIVERY.md`、`STAGE1B_02_TEST_MATRIX.md`、`STAGE1B_03_DELIVERY.md`、`STAGE1B_03_TEST_MATRIX.md`、`.github/workflows/stage1b2-linux.yml`
 - OS：Ubuntu 24.04.5 LTS
 - Node：v24.21.0
 - pnpm：11.28.5
@@ -24,10 +24,12 @@ pnpm test:single                tests 549 / pass 548 / fail 0 / skipped 1
 
 ## 同源证明
 
-Windows 最终记录与本次 Linux 使用同一 `scripts/tree-hash.mjs`，`source_sha256` 完全相同：
+Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用同一
+`scripts/tree-hash.mjs`，`source_sha256`、文件数、dirty 状态完全相同：
 
 ```json
-{"files":162,"source_sha256":"8193b2cc559901e08f7dc65ad4407e1e8b2558ff3363fb502942462d0b57abe5","dirty":null}
+{"files":160,"source_sha256":"d5db719e49f446b856430c6fa4fe66fdec6ca8a30a6d6fc22270a8584d1c5c8d","dirty":null}
 ```
 
+Windows 正式回归 commit：`1710a1e4beaca274f454c5782b673a490b352253`。  
 Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，两端均排除该文件。
