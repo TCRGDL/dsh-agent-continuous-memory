@@ -1,10 +1,10 @@
 ﻿# Linux 正式 CI 记录 — Stage 1b-3
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45416024108
-- 项目源码 commit：`5107804dd139e848488c5b3711393d7b25e452e2`
-- 验证仓快照 commit：`0bf39b528a4c65cffbb35e5ec47e30db71d9e603`
-- source tree SHA-256：`70d474de3555afb5d5b920c59140a41f21473f20f656454a456d96d5fa9aae49`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45426567804
+- 项目源码 commit：`3339d5d73f38685b0193b4ca4fe70fa0f9b37971`
+- 验证仓快照 commit：`59efdcfb17b2c0446bcb43bb2911d36c57589aa8`
+- source tree SHA-256：`8193b2cc559901e08f7dc65ad4407e1e8b2558ff3363fb502942462d0b57abe5`
 - 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_DELIVERY.md`、`STAGE1B_02_TEST_MATRIX.md`、`.github/workflows/stage1b2-linux.yml`
 - OS：Ubuntu 24.04.5 LTS
 - Node：v24.21.0
@@ -16,8 +16,8 @@
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 542 / pass 541 / fail 0 / skipped 1
-pnpm test:single                tests 542 / pass 541 / fail 0 / skipped 1
+pnpm test                       tests 549 / pass 548 / fail 0 / skipped 1
+pnpm test:single                tests 549 / pass 548 / fail 0 / skipped 1
 ```
 
 唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
@@ -27,7 +27,7 @@ pnpm test:single                tests 542 / pass 541 / fail 0 / skipped 1
 Windows 最终记录与本次 Linux 使用同一 `scripts/tree-hash.mjs`，`source_sha256` 完全相同：
 
 ```json
-{"files":160,"source_sha256":"70d474de3555afb5d5b920c59140a41f21473f20f656454a456d96d5fa9aae49","dirty":null}
+{"files":162,"source_sha256":"8193b2cc559901e08f7dc65ad4407e1e8b2558ff3363fb502942462d0b57abe5","dirty":null}
 ```
 
 Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，两端均排除该文件。
