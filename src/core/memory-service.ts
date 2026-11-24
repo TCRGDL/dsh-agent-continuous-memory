@@ -11,6 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import {
   DurabilityLimitedError,
   IntegrityError,
@@ -37,6 +38,7 @@ import {
 } from '../storage/deletion.ts';
 import { deleteMemoryV2 } from '../storage/deletion-v2.ts';
 import { migrateJournalV1 } from '../storage/deletion-journal-migrate.ts';
+import { readJournalFileAny } from '../storage/deletion-journal-v2.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
 import type { AgentLock } from './lock.ts';
@@ -127,6 +129,12 @@ function assertSingleLine(value: unknown, field: string, max: number): string {
   if (trimmed.length > max) throw new ValidationError(`${field} is longer than ${max} characters`);
   if (/[\r\n]/.test(trimmed)) throw new ValidationError(`${field} must be a single line`);
   return trimmed;
+}
+
+export interface PendingDeletion {
+  txid: string;
+  memoryId: string;
+  phase: string;
 }
 
 export class MemoryService {
@@ -440,9 +448,29 @@ export class MemoryService {
     deleteMemoryV2(this.store, memoryId);
   }
 
-  /** Deletions that are logically done but whose quarantined file is still there. */
-  pendingDeletions(): DeletionRecord[] {
-    return readDeletionJournal(this.store).filter((record) => record.phase === 'indexed');
+  /** Every non-terminal deletion, including v2 phases; never projects v2 as legacy. */
+  pendingDeletions(): PendingDeletion[] {
+    const journal = readJournalFileAny(
+      join(this.store.agentDirPath(), 'deletion-journal.json'),
+      this.store.agentId,
+      this.store.fsOps,
+    );
+    if (journal === null) return [];
+    if (journal.kind === 'v2') {
+      return journal.value.records.map((record) => ({
+        txid: record.txid,
+        memoryId: record.memory_id,
+        phase: record.phase,
+      }));
+    }
+    return journal.records.map((record) => {
+      const value = record as { txid?: unknown; memoryId?: unknown; phase?: unknown };
+      return {
+        txid: typeof value.txid === 'string' ? value.txid : '',
+        memoryId: typeof value.memoryId === 'string' ? value.memoryId : '',
+        phase: typeof value.phase === 'string' ? value.phase : 'unknown',
+      };
+    });
   }
 
   /** Finish or roll back deletions interrupted by a crash. Call at startup. */
