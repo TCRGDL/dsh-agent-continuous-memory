@@ -203,4 +203,13 @@ describe('delete preflight trust boundaries', () => {
     }));
     assert.doesNotThrow(() => collectPendingTxids(a.store));
   });
+
+  test('registry declares Agents but agents directory is missing', () => {
+    const root = temp();
+    const a = testService({ root, agentId: 'agent_a' });
+    a.init();
+    writeFileSync(join(root, 'workspace-registry.json'), registry(['agent_a']));
+    rmSync(join(root, 'agents'), { recursive: true, force: true });
+    assert.throws(() => collectPendingTxids(a.store), { name: 'IntegrityError' });
+  });
 });

@@ -116,11 +116,11 @@ Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3：
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 551 / pass 538 / fail 0 / skipped 13
-pnpm test:single                tests 551 / pass 538 / fail 0 / skipped 13
+pnpm test                       tests 558 / pass 545 / fail 0 / skipped 13
+pnpm test:single                tests 558 / pass 545 / fail 0 / skipped 13
 ```
 
-12 个 skip 为 Windows 符号链接/目录 rename/POSIX 权限差异；不计 PASS。
+13 个 skip 为 Windows 符号链接/目录 rename/POSIX 权限差异；不计 PASS。
 
 Linux：见 `docs/linux-ci.txt`。
 

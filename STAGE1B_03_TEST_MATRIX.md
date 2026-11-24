@@ -1,7 +1,7 @@
-# Stage 1b-3 测试矩阵
+﻿# Stage 1b-3 测试矩阵
 
 Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3  
-`pnpm test` 与 `pnpm test:single` 均为 **551 tests / 538 pass / 0 fail / 13 skipped**。  
+`pnpm test` 与 `pnpm test:single` 均为 **558 tests / 545 pass / 0 fail / 13 skipped**。  
 Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 
 ## §12.1 Journal v2
@@ -98,7 +98,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | 要求 | 状态 |
 |---|---|
 | frozen install / typecheck | PASS（Windows；Linux 见记录） |
-| `pnpm test` / `test:single` 一致 | PASS（551/538/0/13） |
+| `pnpm test` / `test:single` 一致 | PASS（558/545/0/13） |
 | Windows/Linux 正式回归 | Windows 本轮；Linux 见 `docs/linux-ci.txt` |
 | Stage 1b-2 Backup/Export v1/v2/v3 | 全量套件通过 |
 | 仅临时 memory root | PASS |

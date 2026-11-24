@@ -35,6 +35,7 @@ import { readTombstoneSource } from './tombstone-ledger.ts';
 import { parseWorkspace, parseWorkspaceRegistry } from '../backup/workspace.ts';
 import { assertAgentId } from '../core/access-policy.ts';
 import { highWaterFromLedger, buildIndexV2, readIndexState, writeIndexV2 } from '../indexing/index-v2.ts';
+import { rebuildIndexV2 } from '../indexing/indexer.ts';
 import { appendTombstone } from './tombstone-writer.ts';
 import type { TombstoneRecord } from './tombstone-ledger.ts';
 import { parseStoredCard } from './frontmatter.ts';
@@ -54,17 +55,6 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
   const out = new Set<string>();
   const rootReal = store.fsOps.realpath(store.root);
   const agentsDir = join(rootReal, 'agents');
-  const agentsStat = lstatOrNull(agentsDir, store.fsOps);
-  if (agentsStat === null) return out;
-  if (agentsStat.isSymbolicLink() || !agentsStat.isDirectory()) {
-    throw new SecurityError('agents directory is not a trusted directory');
-  }
-  const agentsReal = store.fsOps.realpath(agentsDir);
-  if (agentsReal !== resolve(agentsDir)) {
-    throw new SecurityError('agents directory resolves outside the memory root');
-  }
-
-  const names = store.fsOps.readdir(agentsDir);
   const registryPath = join(rootReal, 'workspace-registry.json');
   const registryStat = lstatOrNull(registryPath, store.fsOps);
   let registry: ReturnType<typeof parseWorkspaceRegistry> | null = null;
@@ -80,6 +70,25 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
       'workspace-registry.json is absent but a Workspace file exists (registry_absent_with_workspace)',
     );
   }
+
+  const agentsStat = lstatOrNull(agentsDir, store.fsOps);
+  if (agentsStat === null) {
+    if (registry !== null && registry.agents.size > 0) {
+      throw new IntegrityError(
+        'workspace-registry.json declares initialized Agents, but agents/ is missing',
+      );
+    }
+    return out;
+  }
+  if (agentsStat.isSymbolicLink() || !agentsStat.isDirectory()) {
+    throw new SecurityError('agents directory is not a trusted directory');
+  }
+  const agentsReal = store.fsOps.realpath(agentsDir);
+  if (agentsReal !== resolve(agentsDir)) {
+    throw new SecurityError('agents directory resolves outside the memory root');
+  }
+
+  const names = store.fsOps.readdir(agentsDir);
 
   for (const agent of names) {
     try {
@@ -271,6 +280,16 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     throw new IntegrityError(
       'index v2 high-water conflicts with the Tombstone ledger; refusing to start a deletion',
     );
+  }
+  if (indexState.kind !== 'v2') {
+    // W2 requires a durable pre-commit Index v2 high-water before J/M/rename.
+    const upgraded = rebuildIndexV2(store);
+    if (
+      upgraded.deletion_commit_seq !== high.seq ||
+      upgraded.last_committed_transaction_id !== high.lastTxid
+    ) {
+      throw new IntegrityError('index v2 upgrade did not preserve the ledger high-water');
+    }
   }
 
   const record = store.read(memoryId);
