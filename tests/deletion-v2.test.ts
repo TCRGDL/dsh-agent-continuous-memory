@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,8 @@ import { after, describe, test } from 'node:test';
 import { testService } from '../support/service-fixture.ts';
 import { readJournalFileAny } from '../src/storage/deletion-journal-v2.ts';
 import { readTombstoneSource } from '../src/storage/tombstone-ledger.ts';
-import { nodeFsOps } from '../src/core/fsops.ts';
+import { collectPendingTxids } from '../src/storage/deletion-v2.ts';
+import { writeDeletionMarker } from '../src/storage/deletion-marker.ts';
 import { RecoveryIncompleteError } from '../src/core/errors.ts';
 const dirs: string[] = [];
 function temp(): string {

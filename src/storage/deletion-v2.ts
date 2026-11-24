@@ -47,6 +47,36 @@ export function deletionMarkerPath(store: LocalMemoryStore): string {
   return join(store.agentDirPath(), MARKER);
 }
 
+/** Collect txids held by any pending Journal, Marker, or quarantine name. */
+export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
+  const out = new Set<string>();
+  const agentsDir = join(store.root, 'agents');
+  if (lstatOrNull(agentsDir, store.fsOps) === null) return out;
+  for (const agent of store.fsOps.readdir(agentsDir)) {
+    const dir = join(agentsDir, agent);
+    const stat = lstatOrNull(dir, store.fsOps);
+    if (stat === null || !stat.isDirectory() || stat.isSymbolicLink()) continue;
+    const journal = readJournalFileAny(join(dir, JOURNAL), agent, store.fsOps);
+    if (journal !== null) {
+      const records = journal.kind === 'v2' ? journal.value.records : journal.records;
+      for (const record of records) {
+        const txid = (record as { txid?: unknown }).txid;
+        if (typeof txid === 'string') out.add(txid);
+      }
+    }
+    const marker = readDeletionMarker(join(dir, MARKER), agent, store.fsOps);
+    if (marker !== null) out.add(marker.txid);
+    const quarantine = join(dir, 'quarantine');
+    if (lstatOrNull(quarantine, store.fsOps) !== null) {
+      for (const name of store.fsOps.readdir(quarantine)) {
+        const match = /\.(del-[a-z0-9]+-[0-9a-f]{8})\.md$/.exec(name);
+        if (match !== null) out.add(match[1]!);
+      }
+    }
+  }
+  return out;
+}
+
 function assertDurability(store: LocalMemoryStore): void {
   if (store.fsOps.durability().dirSync !== 'supported') {
     throw new DurabilityLimitedError(
@@ -152,8 +182,8 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
   const now = store.fsOps.clock();
   const txid = store.fsOps.newTxid(now);
   const nonce = store.fsOps.nonce();
-  if (source.ledger.lines.some((line) => line.record.txid === txid)) {
-    throw new IntegrityError('generated txid collides with the existing Tombstone ledger');
+  if (source.ledger.lines.some((line) => line.record.txid === txid) || collectPendingTxids(store).has(txid)) {
+    throw new IntegrityError('generated txid collides with an existing or pending transaction');
   }
   const quarantineName = `${memoryId}.${txid}.md`;
   const high = highWaterFromLedger(source.ledger, store.agentId);
