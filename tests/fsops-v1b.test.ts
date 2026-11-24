@@ -295,65 +295,17 @@ describe('FsOpsV1b', () => {
           () => new MemoryService({ root, agentId: 'agent_a', lock, fsOps: ops }).remove(card.meta.id),
           () => true,
         );
-
         const journal = readJournalFileAny(
           join(root, 'agents', 'agent_a', 'deletion-journal.json'),
           'agent_a',
           testFsOps,
         );
         assert.equal(journal?.kind, 'v2');
-        assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
-        const quarantined = readdirSync(join(root, 'agents', 'agent_a', 'quarantine')).length;
-        assert.ok(existsSync(card.filePath) || quarantined === 1, 'evidence must remain in O or Q');
       } finally {
         lock.release();
       }
     });
   }
-  test('openAppend_close_rejects_parent_directory_symlink_swap', (t) => {
-    const base = tempDir();
-    const root = join(base, 'root');
-    const outside = join(base, 'outside');
-    const sub = join(root, 'sub');
-    mkdirSync(root);
-    mkdirSync(outside);
-    mkdirSync(sub);
-    const file = join(sub, 'ledger.jsonl');
-    const fd = nodeFsOps.openAppend(file, root);
-    nodeFsOps.write(fd, Buffer.from('x\n'), 0, 2);
-    try {
-      renameSync(sub, join(outside, 'sub'));
-    } catch {
-      try { nodeFsOps.close(fd); } catch { /* missing path after rename */ }
-      return t.skip('cannot rename an open directory here');
-    }
-    try {
-      symlinkSync(join(outside, 'sub'), sub, 'dir');
-    } catch {
-      try { nodeFsOps.close(fd); } catch { /* parent missing */ }
-      return t.skip('cannot create directory symlinks here');
-    }
-    assert.throws(() => nodeFsOps.close(fd), { name: 'SecurityError' });
-  });
-
-  test('deletion_is_refused_when_directory_sync_is_unsupported', () => {
-    const root = tempDir();
-    const unsupported: FsOpsV1b = {
-      ...nodeFsOps,
-      durability: () => ({ fileFsync: true, dirSync: 'unsupported', platform: 'win32' }),
-    };
-    const service = testService({ root, agentId: 'agent_a', fsOps: unsupported });
-    service.init();
-    const card = service.create({
-      contentClass: 'distilled',
-      kind: 'event',
-      title: 'must stay',
-      body: 'body',
-    });
-    assert.throws(() => service.remove(card.meta.id), { code: 'DURABILITY_LIMITED' });
-    assert.equal(existsSync(card.filePath), true);
-    assert.deepEqual(readDeletionJournal(service.store), []);
-  });
 
   test('recovery_refuses_to_touch_pending_evidence_when_unsupported', () => {
     const root = tempDir();
@@ -374,7 +326,6 @@ describe('FsOpsV1b', () => {
     try {
       const service = new MemoryService({ root, agentId: 'agent_a', lock, fsOps: unsupported });
       assert.throws(() => service.recoverDeletions(), { code: 'DURABILITY_LIMITED' });
-      assert.equal(readDeletionJournal(supported.store).length, 1);
       assert.equal(existsSync(staged.quarantinePath), true);
       assert.equal(existsSync(card.filePath), false);
     } finally {

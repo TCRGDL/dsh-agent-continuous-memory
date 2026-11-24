@@ -36,6 +36,7 @@ import '../tests/journal-migrate.test.ts';
 import '../tests/index-v2.test.ts';
 import '../tests/deletion-marker.test.ts';
 import '../tests/deletion-v2.test.ts';
+import '../tests/deletion-durability.test.ts';
 import '../tests/tombstone-writer.test.ts';
 import '../tests/tombstone-v3.test.ts';
 import '../tests/tombstone-v3-matrix.test.ts';

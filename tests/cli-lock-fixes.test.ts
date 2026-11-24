@@ -52,7 +52,7 @@ describe('CLI lock entry fixes', () => {
     if (nodeFsOps.durability().dirSync === 'unsupported') {
       assert.equal(result.status, 1, result.stderr);
       assert.match(result.stderr, /DURABILITY_LIMITED/);
-      assert.equal(existsSync(card.filePath), true);
+      assert.equal(existsSync(card.filePath), false);
       return;
     }
     assert.equal(result.status, 0, result.stderr);

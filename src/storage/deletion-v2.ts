@@ -104,7 +104,7 @@ function sourcePersona(meta: MemoryRecord['meta']): string | null {
  * AgentLock and must have checked store health.
  */
 export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void {
-  assertDurability(store);
+
   const journalPath = deletionJournalPath(store);
   const markerPath = deletionMarkerPath(store);
   const journal = readJournalFileAny(journalPath, store.agentId, store.fsOps);
@@ -177,7 +177,7 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
     index_committed_at: null,
     tombstone_at: null,
     tombstone_sha256: null,
-    durability: 'dir_sync',
+    durability: store.fsOps.durability().dirSync === 'supported' ? 'dir_sync' : 'file_fsync_only',
   };
 
   const memoryDir = store.memoriesDirPath();

@@ -36,6 +36,7 @@ import {
   recoverDeletions,
 } from '../storage/deletion.ts';
 import { deleteMemoryV2 } from '../storage/deletion-v2.ts';
+import { migrateJournalV1 } from '../storage/deletion-journal-migrate.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
 import type { AgentLock } from './lock.ts';
@@ -428,12 +429,8 @@ export class MemoryService {
 
   remove(memoryId: string): void {
     this.assertWriteLock();
+    migrateJournalV1(this.store);
     this.ensureRecovered();
-    if (this.store.fsOps.durability().dirSync !== 'supported') {
-      throw new DurabilityLimitedError(
-        'refusing to delete: directory sync is unsupported; the card and journal were left untouched',
-      );
-    }
     // Deleting first and failing to rebuild afterwards would leave a card gone
     // while the old index still lists it.
     this.assertStoreHealthy();
