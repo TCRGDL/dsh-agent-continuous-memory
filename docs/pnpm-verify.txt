@@ -2289,3 +2289,21 @@ pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
 pnpm test                       tests 551 / pass 538 / fail 0 / skipped 13
 pnpm test:single                tests 551 / pass 538 / fail 0 / skipped 13
+
+## CURRENT — stage 1b-3 rev9: Index pre-upgrade + registry guard (558 tests)
+
+recorded_at: 2026-11-25T00:15:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: fe505087899a99704d133ed42625a195c8ffa143
+source_sha256: c60c67e5608a480316fb24680d5d2fe91da748d1d9c6e59051c13b319eb10cec
+files: 162
+dirty: null
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":162,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","STAGE1B_03_DELIVERY.md","STAGE1B_03_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"fe505087899a99704d133ed42625a195c8ffa143","source_sha256":"c60c67e5608a480316fb24680d5d2fe91da748d1d9c6e59051c13b319eb10cec","dirty":null}
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 558 / pass 545 / fail 0 / skipped 13
+pnpm test:single                tests 558 / pass 545 / fail 0 / skipped 13
