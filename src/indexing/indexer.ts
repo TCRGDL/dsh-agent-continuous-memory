@@ -29,12 +29,7 @@ function toIndexPath(store: LocalMemoryStore, filePath: string): string {
 
 /** Scan every trustworthy memory file and rewrite `index.json` atomically. */
 export function rebuildIndex(store: LocalMemoryStore): MemoryIndex {
-  // A scan that hits a filesystem error throws here, before anything is
-  // written: the previous index stays untouched rather than being replaced by
-  // a partial view of the store.
-  const scan = store.scan();
-  assertNoIntegrityIssues(scan);
-  return writeIndex(store, scan.records);
+  return rebuildIndexV2(store);
 }
 
 function hasIntegrityIssues(scan: ScanResult): boolean {
@@ -102,7 +97,14 @@ export function rebuildIndexV2(store: LocalMemoryStore): MemoryIndexV2 {
   assertNoIntegrityIssues(scan);
   const source = readTombstoneSource(store.root, store.fsOps);
   const highWater = highWaterFromLedger(source.ledger, store.agentId);
-  const existing = loadIndex(store);
+  let existing: MemoryIndex | null = null;
+  try {
+    existing = loadIndex(store);
+  } catch {
+    // A linked/hardlinked or unreadable index is a cache artifact. A v2
+    // rebuild may replace it atomically when there is no pending transaction.
+    existing = null;
+  }
   if (existing !== null && existing.version === 2) {
     if (
       existing.deletion_commit_seq !== highWater.seq ||
@@ -220,7 +222,8 @@ export function ensureIndex(store: LocalMemoryStore, persist = true): MemoryInde
     return existing;
   }
   assertNoIntegrityIssues(scan);
-  return persist ? writeIndex(store, scan.records) : buildIndex(store, scan.records);
+  if (persist) return rebuildIndexV2(store);
+  return buildIndex(store, scan.records);
 }
 
 /**
