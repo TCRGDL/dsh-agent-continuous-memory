@@ -7,14 +7,17 @@
  */
 
 import { existsSync } from 'node:fs';
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import { IntegrityError } from '../core/errors.ts';
 import { agentIndexPath } from '../core/paths.ts';
 import { readFileVerified, syncDirectory, writeFileAtomic } from '../core/fs-safe.ts';
-import type { IndexEntry, MemoryIndex, MemoryRecord, MemoryStatus } from '../core/memory-types.ts';
+import type { IndexEntry, MemoryIndex, MemoryIndexV2, MemoryRecord, MemoryStatus } from '../core/memory-types.ts';
 import { kindOf, personaIdOf, sourceRefsOf, statusOf } from '../core/meta.ts';
 import type { LocalMemoryStore } from '../storage/local-store.ts';
 import type { ScanResult } from '../storage/scan.ts';
+import { readTombstoneSource } from '../storage/tombstone-ledger.ts';
+import { readJournalFileAny } from '../storage/deletion-journal-v2.ts';
+import { buildIndexV2, highWaterFromLedger, parseIndexV2, writeIndexV2 } from './index-v2.ts';
 
 function sameRefs(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
@@ -76,6 +79,43 @@ function buildIndex(store: LocalMemoryStore, records: readonly MemoryRecord[]): 
   };
 }
 
+
+/**
+ * V2 rebuild for a store with no v2 pending transaction.
+ *
+ * The high-water comes from the full validated Tombstone ledger, never from an
+ * old v1 index. This function does not recover a pending delete; callers must
+ * check v2 pending evidence before invoking it.
+ */
+export function rebuildIndexV2(store: LocalMemoryStore): MemoryIndexV2 {
+  const journal = readJournalFileAny(
+    join(store.agentDirPath(), 'deletion-journal.json'),
+    store.agentId,
+    store.fsOps,
+  );
+  if (journal !== null && journal.kind === 'v2' && journal.value.records.length > 0) {
+    throw new IntegrityError(
+      'refusing to rebuild index while a v2 deletion transaction is pending; recovery is not implemented in 1b-3',
+    );
+  }
+  const scan = store.scan();
+  assertNoIntegrityIssues(scan);
+  const source = readTombstoneSource(store.root, store.fsOps);
+  const highWater = highWaterFromLedger(source.ledger, store.agentId);
+  const existing = loadIndex(store);
+  if (existing !== null && existing.version === 2) {
+    if (
+      existing.deletion_commit_seq !== highWater.seq ||
+      existing.last_committed_transaction_id !== highWater.lastTxid
+    ) {
+      throw new IntegrityError(
+        'index v2 high-water conflicts with the Tombstone ledger; refusing to guess which is newer',
+      );
+    }
+  }
+  return writeIndexV2(store, buildIndexV2(store, scan.records, highWater));
+}
+
 export function writeIndex(
   store: LocalMemoryStore,
   records: readonly MemoryRecord[],
@@ -106,6 +146,14 @@ export function loadIndex(store: LocalMemoryStore): MemoryIndex | null {
   }
 
   if (typeof raw !== 'object' || raw === null) return null;
+  const version = (raw as { version?: unknown }).version;
+  if (version === 2) {
+    try {
+      return parseIndexV2(text, store.agentId);
+    } catch {
+      return null;
+    }
+  }
   const index = raw as MemoryIndex;
   if (index.version !== 1 || index.agentId !== store.agentId || !Array.isArray(index.entries)) {
     return null;

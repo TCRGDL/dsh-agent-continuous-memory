@@ -340,3 +340,29 @@ export function journalErrorDetails(error: unknown): string[] {
 }
 
 export type { AppError };
+
+/** Read either the legacy v1 array shape or a v2 envelope without converting. */
+export function readJournalFileAny(
+  path: string,
+  expectedAgentId: string,
+  ops: FsOpsV1b,
+): JournalFile | null {
+  if (lstatOrNull(path, ops) === null) return null;
+  let text: string;
+  try {
+    text = readFileVerified(path, 'deletion journal', ops).toString('utf8');
+  } catch (error) {
+    throw new JournalCorruptError(
+      'the deletion journal exists but cannot be read safely',
+      [error instanceof Error ? error.message : String(error)],
+    );
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    fail('deletion journal is not valid JSON');
+  }
+  if (Array.isArray(raw)) return { kind: 'v1', records: raw };
+  return { kind: 'v2', value: parseJournalV2(text, expectedAgentId) };
+}

@@ -1,9 +1,10 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
+import { rebuildIndexV2 } from '../src/indexing/indexer.ts';
 import { agentIndexPath } from '../src/core/paths.ts';
 import { testService } from '../support/service-fixture.ts';
 import { parseTombstoneLedger } from '../src/storage/tombstone-ledger.ts';
@@ -98,4 +99,24 @@ describe('index v2', () => {
       lock.release();
     }
   });
+  test('v2 rebuild uses ledger high-water and preserves seq=0 on empty history', () => {
+    const root = temp();
+    const service = testService({ root, agentId: 'agent_a' });
+    service.init();
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'a', body: 'a' });
+    service.create({ contentClass: 'distilled', kind: 'event', title: 'b', body: 'b' });
+    const lock = AgentLock.acquire(root);
+    try {
+      const first = rebuildIndexV2(service.store);
+      assert.equal(first.version, 2);
+      assert.equal(first.deletion_commit_seq, 0);
+      assert.equal(first.last_committed_transaction_id, null);
+      const second = rebuildIndexV2(service.store);
+      assert.equal(second.deletion_commit_seq, 0);
+      assert.equal(second.entries.length, 2);
+    } finally {
+      lock.release();
+    }
+  });
+
 });
