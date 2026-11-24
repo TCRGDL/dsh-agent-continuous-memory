@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Typed error hierarchy.
  *
  * Every error carries a stable `code` so callers (and tests) can assert on the
@@ -145,5 +145,15 @@ export class LockError extends AppError {
     super('LOCKED', message);
     this.name = 'LockError';
     this.details = details;
+  }
+}
+
+/**
+ * Legacy v1 indexed journal: the old index has no txid, so commit cannot be
+ * proven. Never auto-map this to v2 index_committed.
+ */
+export class LegacyIndexedUnprovableError extends AppError {
+  constructor(message: string) {
+    super('LEGACY_INDEXED_UNPROVABLE', message);
   }
 }
