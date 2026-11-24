@@ -1,4 +1,4 @@
-﻿# Stage 1b-3 测试矩阵
+# Stage 1b-3 测试矩阵
 
 Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3  
 `pnpm test` 与 `pnpm test:single` 均为 **551 tests / 538 pass / 0 fail / 13 skipped**。  
@@ -77,7 +77,7 @@ Linux 结果见 `docs/linux-ci.txt`。skip 不计 PASS。
 | 已有 T 不再删 | `tests/deletion-v2.test.ts` 全现场字节对比 | PASS |
 | 当前 pending 拒绝 | `tests/deletion-v2.test.ts` | PASS |
 | 其他 Agent pending 允许 | `tests/deletion-multi-agent.test.ts`；全局扫描见 preflight | PASS |
-| 全局预检 | `tests/deletion-preflight.test.ts` symlink/malformed/registry 三类；`deletion-multi-agent.test.ts` | PASS |
+| 全局预检 | `tests/deletion-preflight.test.ts`：quarantine symlink、malformed entry、registry 缺失但存在 Workspace、合法 uninitialized Agent；`tests/deletion-multi-agent.test.ts` | PASS |
 | complete 现场 | `tests/deletion-v2.test.ts` | PASS |
 | Backup/Export v3 读取新 T | Stage 1b-2 v3 套件继续通过 | PASS |
 | CLI delete 不报成功 | `tests/deletion-v2.test.ts`、CLI pending 现场 | PASS（部分） |
