@@ -1,0 +1,6 @@
+{
+  "format": "agentmemory-deletion-journal",
+  "format_version": 2,
+  "agent_id": "agent_a",
+  "records": []
+}

@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "agentId": "agent_a",
+  "generatedAt": "2026-11-16T00:00:00.000Z",
+  "last_committed_transaction_id": "del-m6x0abc-1a2b3c4d",
+  "deletion_commit_seq": 1,
+  "entries": []
+}

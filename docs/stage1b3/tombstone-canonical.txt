@@ -1,0 +1,1 @@
+{"format":"agentmemory-tombstone","format_version":1,"agent_id":"agent_a","memory_id":"mem-20261116-000000-abcdef","txid":"del-m6x0abc-1a2b3c4d","deletion_commit_seq":1,"deleted_at":"2026-11-16T00:00:00.000Z","source_sha256":"0000000000000000000000000000000000000000000000000000000000000000","source_bytes":912,"source_persona_id":"main"}

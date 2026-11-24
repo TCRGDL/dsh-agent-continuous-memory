@@ -1,0 +1,28 @@
+{
+  "format": "agentmemory-deletion-journal",
+  "format_version": 2,
+  "agent_id": "agent_a",
+  "records": [
+    {
+      "txid": "del-m6x0abc-1a2b3c4d",
+      "marker_nonce": "0123456789abcdef",
+      "agent_id": "agent_a",
+      "memory_id": "mem-20261116-000000-abcdef",
+      "original_name": "mem-20261116-000000-abcdef.md",
+      "quarantine_name": "mem-20261116-000000-abcdef.del-m6x0abc-1a2b3c4d.md",
+      "dev": "123456",
+      "ino": "987654",
+      "source_bytes": 912,
+      "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "source_persona_id": "main",
+      "phase": "prepared",
+      "deletion_commit_seq": null,
+      "prepared_at": "2026-11-16T00:00:00.000Z",
+      "quarantined_at": null,
+      "index_committed_at": null,
+      "tombstone_at": null,
+      "tombstone_sha256": null,
+      "durability": "dir_sync"
+    }
+  ]
+}
