@@ -120,6 +120,16 @@ export function readDeletionJournalFile(
     );
   }
 
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    const shape = raw as { format?: unknown; format_version?: unknown; records?: unknown };
+    if (shape.format === 'agentmemory-deletion-journal' && shape.format_version === 2) {
+      if (Array.isArray(shape.records) && shape.records.length === 0) return [];
+      throw new RecoveryIncompleteError(
+        'a v2 deletion transaction is pending; automatic recovery is not implemented in 1b-3',
+      );
+    }
+    throw new JournalCorruptError('the deletion journal is not a supported array or v2 envelope');
+  }
   if (!Array.isArray(raw)) {
     throw new JournalCorruptError('the deletion journal is not an array');
   }

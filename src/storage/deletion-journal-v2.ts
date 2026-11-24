@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Deletion Journal v2: strict envelope, record schema and atomic writer.
  *
  * The journal is the transaction identity/phase authority. Tombstones prove
@@ -144,8 +144,8 @@ function checkPhaseShape(record: JournalV2Record, label: string): void {
     if (record.tombstone_sha256 !== null && !HASH_RE.test(record.tombstone_sha256)) {
       fail(`${label}.tombstone_sha256 is invalid`);
     }
-    if ((record.tombstone_at === null) !== (record.tombstone_sha256 === null)) {
-      fail(`${label}.tombstone_at and tombstone_sha256 must both be null or both be present`);
+    if (record.tombstone_sha256 !== null && record.tombstone_at === null) {
+      fail(`${label}.tombstone_sha256 requires a fixed tombstone_at`);
     }
   }
   if (record.phase === 'cleanup_pending') {

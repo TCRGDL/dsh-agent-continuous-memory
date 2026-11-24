@@ -1,0 +1,304 @@
+﻿/**
+ * Stage 1b-3 normal forward deletion transaction.
+ *
+ * This is deliberately not a recovery engine. If a step fails, the journal,
+ * marker, quarantine and tombstone evidence stay on disk; subsequent normal
+ * operations must fail closed until Stage 1b-4 implements W1–W6.
+ */
+
+import { dirname, join } from 'node:path';
+import {
+  DurabilityLimitedError,
+  IntegrityError,
+  RecoveryIncompleteError,
+  SecurityError,
+} from '../core/errors.ts';
+import { readFileVerified, fileIdentity, lstatOrNull, removeIfSameFile, renameWithRetry, syncDirectory } from '../core/fs-safe.ts';
+import { sha256 } from '../core/hash.ts';
+import { personaIdOf } from '../core/meta.ts';
+import type { MemoryRecord } from '../core/memory-types.ts';
+import type { LocalMemoryStore } from './local-store.ts';
+import {
+  DELETION_JOURNAL_MAX_BYTES,
+  emptyJournalV2,
+  readJournalFileAny,
+  writeJournalV2,
+} from './deletion-journal-v2.ts';
+import type { DeletionPhase, JournalV2, JournalV2Record } from './deletion-journal-v2.ts';
+import {
+  ACTIVE_MARKER_MAX_BYTES,
+  readDeletionMarker,
+  writeDeletionMarker,
+} from './deletion-marker.ts';
+import type { DeletionMarker } from './deletion-marker.ts';
+import { readTombstoneSource } from './tombstone-ledger.ts';
+import { highWaterFromLedger, buildIndexV2, writeIndexV2 } from '../indexing/index-v2.ts';
+import { appendTombstone } from './tombstone-writer.ts';
+import type { TombstoneRecord } from './tombstone-ledger.ts';
+import { parseStoredCard } from './frontmatter.ts';
+
+const JOURNAL = 'deletion-journal.json';
+const MARKER = 'deletion-active.json';
+
+export function deletionJournalPath(store: LocalMemoryStore): string {
+  return join(store.agentDirPath(), JOURNAL);
+}
+export function deletionMarkerPath(store: LocalMemoryStore): string {
+  return join(store.agentDirPath(), MARKER);
+}
+
+function assertDurability(store: LocalMemoryStore): void {
+  if (store.fsOps.durability().dirSync !== 'supported') {
+    throw new DurabilityLimitedError(
+      'deletion requires directory-sync durability; original card and evidence were left untouched',
+    );
+  }
+}
+
+function markerFor(record: JournalV2Record, now: Date): DeletionMarker {
+  return {
+    format: 'agentmemory-deletion-active',
+    format_version: 1,
+    agent_id: record.agent_id,
+    txid: record.txid,
+    phase: record.phase,
+    nonce: record.marker_nonce,
+    updated_at: now.toISOString(),
+  };
+}
+
+function journalWith(record: JournalV2Record): JournalV2 {
+  return {
+    format: 'agentmemory-deletion-journal',
+    format_version: 2,
+    agent_id: record.agent_id,
+    records: [record],
+  };
+}
+
+function persist(
+  store: LocalMemoryStore,
+  journalPath: string,
+  markerPath: string,
+  record: JournalV2Record,
+  now: Date,
+): void {
+  const journal = journalWith(record);
+  writeJournalV2(store, journal, journalPath);
+  const readJournal = readJournalFileAny(journalPath, record.agent_id, store.fsOps);
+  if (readJournal === null || readJournal.kind !== 'v2') {
+    throw new IntegrityError('journal v2 disappeared after write');
+  }
+  writeDeletionMarker(store, markerPath, markerFor(record, now));
+  store.fsOps.checkpoint(`deletion:journal-${record.phase.replace('_', '-')}`);
+  store.fsOps.checkpoint(`deletion:marker-${record.phase.replace('_', '-')}`);
+}
+
+function sourcePersona(meta: MemoryRecord['meta']): string | null {
+  const persona = personaIdOf(meta);
+  return persona === undefined ? null : persona;
+}
+
+/**
+ * Execute one normal forward delete. The caller must already hold the root
+ * AgentLock and must have checked store health.
+ */
+export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void {
+  assertDurability(store);
+  const journalPath = deletionJournalPath(store);
+  const markerPath = deletionMarkerPath(store);
+  const journal = readJournalFileAny(journalPath, store.agentId, store.fsOps);
+  if (journal !== null && journal.kind === 'v2' && journal.value.records.length > 0) {
+    throw new RecoveryIncompleteError(
+      'a v2 deletion transaction is pending; automatic recovery is not implemented in 1b-3',
+      journal.value.records.map((record) => `${record.memory_id}: ${record.phase}`),
+    );
+  }
+  if (journal !== null && journal.kind === 'v1' && journal.records.length > 0) {
+    throw new RecoveryIncompleteError(
+      'a legacy v1 deletion journal is pending; migration is required before a new delete',
+    );
+  }
+  if (lstatOrNull(markerPath, store.fsOps) !== null) {
+    throw new RecoveryIncompleteError('an active deletion marker exists; refusing a second transaction');
+  }
+  const quarantineDir = store.quarantineDirPath(false);
+  if (quarantineDir !== null && store.fsOps.readdir(quarantineDir).length > 0) {
+    throw new RecoveryIncompleteError('quarantine is not empty; refusing a new transaction');
+  }
+
+  const source = readTombstoneSource(store.root, store.fsOps);
+  if (
+    source.ledger.records.some(
+      (record) => record.agent_id === store.agentId && record.memory_id === memoryId,
+    )
+  ) {
+    throw new IntegrityError(`memory ${memoryId} already has a Tombstone`);
+  }
+
+  const record = store.read(memoryId);
+  if (record.meta.agentId !== store.agentId || record.meta.id !== memoryId) {
+    throw new IntegrityError('source card identity does not match the requested memory');
+  }
+  const originalPath = store.memoryFilePathFor(memoryId);
+  const bytes = readFileVerified(originalPath, `card ${memoryId}`, store.fsOps);
+  const parsed = parseStoredCard(bytes.toString('utf8'), originalPath);
+  if (parsed.meta.id !== memoryId || parsed.meta.agentId !== store.agentId) {
+    throw new IntegrityError('source card metadata does not match the requested memory');
+  }
+  const identity = fileIdentity(originalPath, store.fsOps);
+  if (identity === null) throw new IntegrityError('source card disappeared before deletion');
+
+  const now = store.fsOps.clock();
+  const txid = store.fsOps.newTxid(now);
+  const nonce = store.fsOps.nonce();
+  if (source.ledger.lines.some((line) => line.record.txid === txid)) {
+    throw new IntegrityError('generated txid collides with the existing Tombstone ledger');
+  }
+  const quarantineName = `${memoryId}.${txid}.md`;
+  const high = highWaterFromLedger(source.ledger, store.agentId);
+  const sequence = high.seq + 1;
+  const base: JournalV2Record = {
+    txid,
+    marker_nonce: nonce,
+    agent_id: store.agentId,
+    memory_id: memoryId,
+    original_name: `${memoryId}.md`,
+    quarantine_name: quarantineName,
+    dev: identity.dev.toString(10),
+    ino: identity.ino.toString(10),
+    source_bytes: bytes.length,
+    source_sha256: sha256(bytes),
+    source_persona_id: sourcePersona(parsed.meta),
+    phase: 'prepared',
+    deletion_commit_seq: null,
+    prepared_at: now.toISOString(),
+    quarantined_at: null,
+    index_committed_at: null,
+    tombstone_at: null,
+    tombstone_sha256: null,
+    durability: 'dir_sync',
+  };
+
+  const memoryDir = store.memoriesDirPath();
+  const quarantine = store.quarantineDirPath(true);
+  if (quarantine === null) throw new SecurityError('could not create quarantine directory');
+
+  writeJournalV2(store, journalWith(base), journalPath);
+  writeDeletionMarker(store, markerPath, markerFor(base, now));
+  store.fsOps.checkpoint('deletion:journal-prepared');
+  store.fsOps.checkpoint('deletion:marker-prepared');
+
+  const quarantinePath = join(quarantine, quarantineName);
+  renameWithRetry(originalPath, quarantinePath, 6, store.fsOps);
+  syncDirectory(store.fsOps, memoryDir);
+  syncDirectory(store.fsOps, quarantine);
+  const moved = fileIdentity(quarantinePath, store.fsOps);
+  const movedBytes = readFileVerified(quarantinePath, 'quarantined card', store.fsOps);
+  if (
+    moved === null ||
+    moved.dev !== identity.dev ||
+    moved.ino !== identity.ino ||
+    !movedBytes.equals(bytes)
+  ) {
+    throw new IntegrityError('quarantined file identity or bytes changed');
+  }
+  store.fsOps.checkpoint('deletion:quarantine-renamed');
+
+  const quarantined: JournalV2Record = {
+    ...base,
+    phase: 'quarantined',
+    quarantined_at: store.fsOps.clock().toISOString(),
+  };
+  persist(store, journalPath, markerPath, quarantined, store.fsOps.clock());
+  store.fsOps.checkpoint('deletion:journal-quarantined');
+  store.fsOps.checkpoint('deletion:marker-quarantined');
+
+  const scan = store.scan();
+  const integrity = scan.issues.filter((issue) => issue.severity === 'integrity');
+  if (integrity.length > 0) {
+    throw new IntegrityError('scan found integrity issues before index commit', integrity.map((i) => i.file));
+  }
+  const committedIndex = buildIndexV2(store, scan.records, { seq: sequence, lastTxid: txid });
+  writeIndexV2(store, committedIndex);
+  store.fsOps.checkpoint('deletion:index-written');
+
+  const committed: JournalV2Record = {
+    ...quarantined,
+    phase: 'index_committed',
+    deletion_commit_seq: sequence,
+    index_committed_at: store.fsOps.clock().toISOString(),
+  };
+  persist(store, journalPath, markerPath, committed, store.fsOps.clock());
+  store.fsOps.checkpoint('deletion:journal-index-committed');
+  store.fsOps.checkpoint('deletion:marker-index-committed');
+
+  const tombstoneAt = store.fsOps.clock().toISOString();
+  const timeFixed: JournalV2Record = { ...committed, tombstone_at: tombstoneAt };
+  writeJournalV2(store, journalWith(timeFixed), journalPath);
+  store.fsOps.checkpoint('deletion:tombstone-time-fixed');
+
+  const tombstone: TombstoneRecord = {
+    format: 'agentmemory-tombstone',
+    format_version: 1,
+    agent_id: store.agentId,
+    memory_id: memoryId,
+    txid,
+    deletion_commit_seq: sequence,
+    deleted_at: tombstoneAt,
+    source_sha256: base.source_sha256,
+    source_bytes: base.source_bytes,
+    source_persona_id: base.source_persona_id,
+  };
+  const appended = appendTombstone(store, store.root, tombstone);
+
+  if (appended.durability === 'file_fsync_only') {
+    const limited: JournalV2Record = {
+      ...timeFixed,
+      tombstone_sha256: appended.lineSha256,
+      durability: 'file_fsync_only',
+    };
+    writeJournalV2(store, journalWith(limited), journalPath);
+    throw new DurabilityLimitedError(
+      `tombstone for ${memoryId} (${txid}) is file-fsync-only; quarantine and journal were preserved`,
+    );
+  }
+  store.fsOps.checkpoint('deletion:tombstone-durable');
+
+  const cleanup: JournalV2Record = {
+    ...timeFixed,
+    phase: 'cleanup_pending',
+    tombstone_sha256: appended.lineSha256,
+    durability: 'dir_sync',
+  };
+  persist(store, journalPath, markerPath, cleanup, store.fsOps.clock());
+  store.fsOps.checkpoint('deletion:journal-cleanup-pending');
+  store.fsOps.checkpoint('deletion:marker-cleanup-pending');
+
+  const qIdentity = fileIdentity(quarantinePath, store.fsOps);
+  if (
+    qIdentity === null ||
+    qIdentity.dev !== identity.dev ||
+    qIdentity.ino !== identity.ino ||
+    !removeIfSameFile(quarantinePath, { dev: identity.dev, ino: identity.ino }, store.fsOps)
+  ) {
+    throw new IntegrityError('quarantined file changed before purge');
+  }
+  syncDirectory(store.fsOps, quarantine);
+  if (lstatOrNull(originalPath, store.fsOps) !== null || lstatOrNull(quarantinePath, store.fsOps) !== null) {
+    throw new IntegrityError('original or quarantined file still exists after purge');
+  }
+  store.fsOps.checkpoint('deletion:quarantine-purged');
+
+  store.fsOps.unlink(markerPath);
+  syncDirectory(store.fsOps, dirname(markerPath));
+  store.fsOps.checkpoint('deletion:marker-removed');
+  store.fsOps.unlink(journalPath);
+  syncDirectory(store.fsOps, dirname(journalPath));
+  store.fsOps.checkpoint('deletion:journal-removed');
+
+
+
+
+
+}

@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import {
   existsSync,
   mkdirSync,
@@ -62,7 +62,7 @@ describe('quarantine deletion', () => {
     assert.equal(service.reindex().entries.length, 0);
   });
 
-  test('a failed index commit restores the card and keeps the old index', () => {
+  test('a failed v2 index commit preserves pending evidence instead of restoring', () => {
     const { root, service, memoryId, filePath } = setup();
     const indexPath = agentIndexPath(root, 'agent_a');
     rmSync(indexPath);
@@ -73,8 +73,10 @@ describe('quarantine deletion', () => {
       (error: NodeJS.ErrnoException) => error.code === 'EPERM' || error.code === 'EISDIR',
     );
 
-    assert.equal(existsSync(filePath), true, 'card must be back in memories');
-    assert.deepEqual(readDeletionJournal(service.store), []);
+    assert.equal(existsSync(filePath), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), true);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
   });
 
   test('recovery restores a deletion that was interrupted before the index commit', () => {

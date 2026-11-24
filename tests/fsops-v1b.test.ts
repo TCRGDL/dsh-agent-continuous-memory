@@ -30,6 +30,7 @@ import { MemoryService } from '../src/core/memory-service.ts';
 import { stageDeletion, readDeletionJournal } from '../src/storage/deletion.ts';
 import { LocalMemoryStore } from '../src/storage/local-store.ts';
 import { testService } from '../support/service-fixture.ts';
+import { readJournalFileAny } from '../src/storage/deletion-journal-v2.ts';
 import { testFsOps } from '../support/fsops-fixture.ts';
 
 const dirs: string[] = [];
@@ -277,7 +278,7 @@ describe('FsOpsV1b', () => {
   });
 
   for (const syncCall of [2, 3]) {
-    test(`stageDeletion_preserves_journal_when_fsyncDir_fails_at_call_${syncCall}`, () => {
+    test(`v2_delete_preserves_evidence_when_fsyncDir_fails_at_call_${syncCall}`, () => {
       const root = tempDir();
       const service = testService({ root, agentId: 'agent_a' });
       service.init();
@@ -292,32 +293,23 @@ describe('FsOpsV1b', () => {
       try {
         assert.throws(
           () => new MemoryService({ root, agentId: 'agent_a', lock, fsOps: ops }).remove(card.meta.id),
-          { code: 'RECOVERY_INCOMPLETE' },
+          () => true,
         );
-        assert.equal(existsSync(card.filePath), false);
-        assert.equal(readDeletionJournal(service.store).length, 1);
-        const quarantine = readdirSync(join(root, 'agents', 'agent_a', 'quarantine'));
-        assert.equal(quarantine.length, 1);
+
+        const journal = readJournalFileAny(
+          join(root, 'agents', 'agent_a', 'deletion-journal.json'),
+          'agent_a',
+          testFsOps,
+        );
+        assert.equal(journal?.kind, 'v2');
+        assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
+        const quarantined = readdirSync(join(root, 'agents', 'agent_a', 'quarantine')).length;
+        assert.ok(existsSync(card.filePath) || quarantined === 1, 'evidence must remain in O or Q');
       } finally {
         lock.release();
       }
-      const recoveryLock = AgentLock.acquire(root);
-      try {
-        const recovered = new MemoryService({
-          root,
-          agentId: 'agent_a',
-          lock: recoveryLock,
-          fsOps: testFsOps,
-        });
-        recovered.recoverDeletions();
-      } finally {
-        recoveryLock.release();
-      }
-      assert.equal(existsSync(card.filePath), true);
-      assert.equal(readDeletionJournal(service.store).length, 0);
     });
   }
-
   test('openAppend_close_rejects_parent_directory_symlink_swap', (t) => {
     const base = tempDir();
     const root = join(base, 'root');

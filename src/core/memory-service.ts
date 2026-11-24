@@ -32,14 +32,10 @@ import { rollbackOrReport } from './write-safety.ts';
 import { projectMemory } from './memory-view.ts';
 import type { MemoryView } from './memory-view.ts';
 import {
-  markIndexed,
-  partialDeletion,
-  purgeStaged,
   readDeletionJournal,
   recoverDeletions,
-  restoreStaged,
-  stageDeletion,
 } from '../storage/deletion.ts';
+import { deleteMemoryV2 } from '../storage/deletion-v2.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
 import type { AgentLock } from './lock.ts';
@@ -444,34 +440,7 @@ export class MemoryService {
     // Verify ownership and existence before anything moves.
     this.store.read(memoryId);
 
-    const staged = stageDeletion(this.store, memoryId);
-
-    try {
-      rebuildIndex(this.store);
-    } catch (error) {
-      if (restoreStaged(this.store, staged)) throw error;
-      throw partialDeletion(
-        memoryId,
-        staged.record.txid,
-        'the index rebuild failed and the card could not be restored safely',
-      );
-    }
-
-    try {
-      markIndexed(this.store, staged.record.txid, memoryId);
-    } catch (error) {
-      throw partialDeletion(
-        memoryId,
-        staged.record.txid,
-        `the index was committed but the deletion journal could not be updated (` +
-          `${error instanceof Error ? error.message : String(error)})`,
-      );
-    }
-
-    // The deletion is logically complete at this point. A failed purge is
-    // recorded as an `indexed` journal entry and retried by recovery; the card
-    // must not become active again either way.
-    purgeStaged(this.store, staged);
+    deleteMemoryV2(this.store, memoryId);
   }
 
   /** Deletions that are logically done but whose quarantined file is still there. */
