@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Stage 1b-3 normal forward deletion transaction.
  *
  * This is deliberately not a recovery engine. If a step fails, the journal,
@@ -32,7 +32,7 @@ import {
 } from './deletion-marker.ts';
 import type { DeletionMarker } from './deletion-marker.ts';
 import { readTombstoneSource } from './tombstone-ledger.ts';
-import { parseWorkspaceRegistry } from '../backup/workspace.ts';
+import { parseWorkspace, parseWorkspaceRegistry } from '../backup/workspace.ts';
 import { assertAgentId } from '../core/access-policy.ts';
 import { highWaterFromLedger, buildIndexV2, readIndexState, writeIndexV2 } from '../indexing/index-v2.ts';
 import { appendTombstone } from './tombstone-writer.ts';
@@ -66,16 +66,19 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
 
   const names = store.fsOps.readdir(agentsDir);
   const registryPath = join(rootReal, 'workspace-registry.json');
-  if (lstatOrNull(registryPath, store.fsOps) !== null) {
-    const registry = parseWorkspaceRegistry(
+  const registryStat = lstatOrNull(registryPath, store.fsOps);
+  let registry: ReturnType<typeof parseWorkspaceRegistry> | null = null;
+  if (registryStat !== null) {
+    if (registryStat.isSymbolicLink() || !registryStat.isFile()) {
+      throw new SecurityError('workspace-registry.json is not a trusted file');
+    }
+    registry = parseWorkspaceRegistry(
       readFileVerified(registryPath, 'workspace registry', store.fsOps),
     );
-    const registered = [...registry.agents.keys()].sort();
-    if (JSON.stringify(registered) !== JSON.stringify([...names].sort())) {
-      throw new IntegrityError(
-        'workspace-registry.json and agents/ disagree about the Agent set',
-      );
-    }
+  } else if (lstatOrNull(join(rootReal, 'workspace.json'), store.fsOps) !== null) {
+    throw new IntegrityError(
+      'workspace-registry.json is absent but a Workspace file exists (registry_absent_with_workspace)',
+    );
   }
 
   for (const agent of names) {
@@ -94,6 +97,40 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
     if (rel.startsWith('..') || isAbsolute(rel)) {
       throw new SecurityError(`Agent directory escapes the memory root: ${agent}`);
     }
+
+    const workspacePath = join(dir, 'workspace.json');
+    const workspaceStat = lstatOrNull(workspacePath, store.fsOps);
+    if (registry === null) {
+      if (workspaceStat !== null) {
+        throw new IntegrityError(
+          `workspace-registry.json is absent but ${agent} has workspace.json (registry_absent_with_workspace)`,
+        );
+      }
+    } else {
+      const entry = registry.agents.get(agent);
+      if (workspaceStat === null) {
+        if (entry !== undefined) {
+          throw new IntegrityError(
+            `agent ${agent} is registered but its workspace.json is missing`,
+          );
+        }
+      } else {
+        if (entry === undefined) {
+          throw new IntegrityError(
+            `agent ${agent} has workspace.json but is not registered`,
+          );
+        }
+        const workspaceBytes = readFileVerified(workspacePath, 'workspace.json', store.fsOps);
+        const parsed = parseWorkspace(workspaceBytes, agent);
+        if (sha256(workspaceBytes) !== entry.workspaceSha256) {
+          throw new IntegrityError(
+            `agent ${agent} workspace.json does not match workspace-registry.json`,
+          );
+        }
+        void parsed;
+      }
+    }
+
     const journal = readJournalFileAny(join(dir, JOURNAL), agent, store.fsOps);
     if (journal !== null) {
       const records = journal.kind === 'v2' ? journal.value.records : journal.records;
@@ -121,6 +158,15 @@ export function collectPendingTxids(store: LocalMemoryStore): Set<string> {
         throw new IntegrityError(`unexplained quarantine entry: ${agent}/quarantine/${name}`);
       }
       out.add(match[1]!);
+    }
+  }
+  if (registry !== null) {
+    for (const registered of registry.agents.keys()) {
+      if (!names.includes(registered)) {
+        throw new IntegrityError(
+          `workspace-registry.json registers ${registered}, but its Agent directory is missing`,
+        );
+      }
     }
   }
   return out;

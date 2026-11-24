@@ -17,6 +17,7 @@ import { collectPendingTxids } from '../src/storage/deletion-v2.ts';
 import { stageDeletion } from '../src/storage/deletion.ts';
 import { migrateJournalV1 } from '../src/storage/deletion-journal-migrate.ts';
 import { AgentLock } from '../src/core/lock.ts';
+import { createHash } from 'node:crypto';
 import { writeDeletionMarker } from '../src/storage/deletion-marker.ts';
 
 const dirs: string[] = [];
@@ -158,5 +159,48 @@ describe('delete preflight trust boundaries', () => {
     } finally {
       lock.release();
     }
+  });
+
+  test('registry absent with any Workspace file is blocked', () => {
+    const root = temp();
+    const a = testService({ root, agentId: 'agent_a' });
+    a.init();
+    writeFileSync(join(root, 'agents', 'agent_a', 'workspace.json'), '{}');
+    assert.throws(() => collectPendingTxids(a.store), { name: 'IntegrityError' });
+  });
+
+  test('unregistered legacy Agent without Workspace is legal when registry exists', () => {
+    const root = temp();
+    const a = testService({ root, agentId: 'agent_a' });
+    a.init();
+    const b = testService({ root, agentId: 'agent_b' });
+    b.init();
+    const workspace = {
+      format: 'agentmemory-workspace',
+      format_version: 1,
+      agent_id: 'agent_a',
+      display_name: 'agent_a',
+      created_at: '2026-11-16T00:00:00.000Z',
+      template_version: 1,
+      main_persona_id: 'main',
+      personas: [
+        { persona_id: 'main', display_name: 'agent_a', status: 'active', created_at: '2026-11-16T00:00:00.000Z' },
+      ],
+    };
+    const bytes = Buffer.from(JSON.stringify(workspace) + '\n');
+    writeFileSync(join(root, 'agents', 'agent_a', 'workspace.json'), bytes);
+    writeFileSync(join(root, 'workspace-registry.json'), JSON.stringify({
+      format: 'agentmemory-workspace-registry',
+      format_version: 1,
+      updated_at: '2026-11-16T00:00:00.000Z',
+      agents: {
+        agent_a: {
+          workspace_sha256: createHash('sha256').update(bytes).digest('hex'),
+          initialized_at: '2026-11-16T00:00:00.000Z',
+          template_version: 1,
+        },
+      },
+    }));
+    assert.doesNotThrow(() => collectPendingTxids(a.store));
   });
 });
