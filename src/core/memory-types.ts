@@ -170,12 +170,23 @@ export interface IndexEntry {
   path: string;
 }
 
-export interface MemoryIndex {
+export interface MemoryIndexV1 {
   version: 1;
   agentId: string;
   generatedAt: string;
   entries: IndexEntry[];
 }
+
+export interface MemoryIndexV2 {
+  version: 2;
+  agentId: string;
+  generatedAt: string;
+  last_committed_transaction_id: string | null;
+  deletion_commit_seq: number;
+  entries: IndexEntry[];
+}
+
+export type MemoryIndex = MemoryIndexV1 | MemoryIndexV2;
 
 /**
  * User-controlled authorization switches. All default to `false`:
