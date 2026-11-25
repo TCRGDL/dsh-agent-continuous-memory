@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -75,5 +75,35 @@ for (const kind of ['missing', 'v1'] as const) {
     );
     assert.equal(journal?.kind, 'v2');
     if (journal?.kind === 'v2') assert.equal(journal.value.records[0]?.phase, 'prepared');
+  
+for (const kind of ['missing', 'v1'] as const) {
+  test(`global preflight failure leaves Index ${kind} untouched`, () => {
+    const root = temp();
+    const a = testService({ root, agentId: 'agent_a' });
+    a.init();
+    const b = testService({ root, agentId: 'agent_b' });
+    b.init();
+    const card = a.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    const indexPath = join(root, 'agents', 'agent_a', 'index.json');
+    let before = Buffer.alloc(0);
+    if (kind === 'missing') {
+      rmSync(indexPath);
+    } else {
+      const v2 = JSON.parse(readFileSync(indexPath, 'utf8'));
+      writeFileSync(indexPath, JSON.stringify({ version: 1, agentId: 'agent_a', generatedAt: v2.generatedAt, entries: v2.entries }));
+      before = readFileSync(indexPath);
+    }
+    mkdirSync(join(root, 'agents', 'agent_b', 'quarantine'), { recursive: true });
+    writeFileSync(join(root, 'agents', 'agent_b', 'quarantine', 'junk.md'), 'x');
+    const cardBefore = readFileSync(card.filePath);
+    assert.throws(() => a.remove(card.meta.id));
+    if (kind === 'missing') assert.equal(existsSync(indexPath), false);
+    else assert.deepEqual(readFileSync(indexPath), before);
+    assert.deepEqual(readFileSync(card.filePath), cardBefore);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
   });
+}
+});
 }

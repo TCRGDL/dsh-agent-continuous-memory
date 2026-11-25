@@ -271,6 +271,8 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
   }
 
   const high = highWaterFromLedger(source.ledger, store.agentId);
+  // Read-only global preflight must complete before any Index v1/missing upgrade.
+  const pendingTxids = collectPendingTxids(store);
   const indexState = readIndexState(store);
   if (
     indexState.kind === 'v2' &&
@@ -308,7 +310,7 @@ export function deleteMemoryV2(store: LocalMemoryStore, memoryId: string): void 
   const now = store.fsOps.clock();
   const txid = store.fsOps.newTxid(now);
   const nonce = store.fsOps.nonce();
-  if (source.ledger.lines.some((line) => line.record.txid === txid) || collectPendingTxids(store).has(txid)) {
+  if (source.ledger.lines.some((line) => line.record.txid === txid) || pendingTxids.has(txid)) {
     throw new IntegrityError('generated txid collides with an existing or pending transaction');
   }
   const quarantineName = `${memoryId}.${txid}.md`;
