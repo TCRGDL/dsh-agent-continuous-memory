@@ -270,7 +270,8 @@ function tombstoneMatches(evidence: Evidence): boolean {
     r.deletion_commit_seq === record.deletion_commit_seq &&
     r.source_sha256 === record.source_sha256 &&
     r.source_bytes === record.source_bytes &&
-    r.source_persona_id === record.source_persona_id
+    r.source_persona_id === record.source_persona_id &&
+    (record.tombstone_sha256 === null || record.tombstone_sha256 === sha256(t.raw))
   );
 }
 
@@ -391,6 +392,10 @@ export function classifyDeletionV2(store: LocalMemoryStore, memoryId: string): R
     }
     if (record.tombstone_at === null || evidence.t?.record.deleted_at !== record.tombstone_at) {
       reasons.push('J.tombstone_at missing or differs from Tombstone');
+      return make('W6', 'blocked');
+    }
+    if (record.tombstone_sha256 === null || record.tombstone_sha256 !== sha256(evidence.t!.raw)) {
+      reasons.push('J.tombstone_sha256 missing or does not match the Tombstone raw line');
       return make('W6', 'blocked');
     }
     if (!indexContainsCurrent(evidence.index, record)) {
@@ -587,8 +592,26 @@ export function executeDeletionRecovery(
     store.fsOps.checkpoint('deletion:journal-cleanup-pending');
     store.fsOps.checkpoint('deletion:marker-cleanup-pending');
   } else if (plan.classification === 'W4') {
-    if (evidence.record.tombstone_at === null || evidence.t === null) {
+    if (evidence === null || evidence.record === null || evidence.record.tombstone_at === null || evidence.t === null) {
       throw new IntegrityError('W4 lacks fixed Tombstone time');
+    }
+    if (evidence.record.durability === 'file_fsync_only') {
+      const txid = evidence.record.txid;
+      const tRaw = evidence.t.raw;
+      if (store.fsOps.durability().dirSync !== 'supported') {
+        throw new DurabilityLimitedError(
+          'Tombstone is file-fsync-only and this platform cannot prove root directory sync',
+        );
+      }
+      const synced = syncDirectory(store.fsOps, store.root);
+      if (synced !== 'dir_sync') {
+        throw new DurabilityLimitedError('root directory sync was not achieved for Tombstone');
+      }
+      const reread = readTombstoneSource(store.root, store.fsOps);
+      const line = reread.ledger.lines.find((entry) => entry.record.txid === txid);
+      if (line === undefined || !line.raw.equals(tRaw)) {
+        throw new IntegrityError('Tombstone changed while proving directory durability');
+      }
     }
     writeJournalPhase(store, evidence, {
       phase: 'cleanup_pending',

@@ -1,25 +1,25 @@
-# Stage 1b-4 测试矩阵
+﻿# Stage 1b-4 测试矩阵
 
 Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3  
-`pnpm test` 与 `pnpm test:single`：**573 tests / 560 pass / 0 fail / 13 skipped**。  
+`pnpm test` 与 `pnpm test:single`：**581 tests / 568 pass / 0 fail / 13 skipped**。  
 Linux 见 `docs/linux-ci.txt`。skip 不计 PASS。
 
 ## W1–W6
 
 | 分类 | 证据 | 状态 |
 |---|---|---|
-| W1 abort | `tests/recovery-v2.test.ts` marker-prepared checkpoint；O bytes 不变，M/J 清理 | PASS |
+| W1 abort | component + real child SIGKILL `deletion:marker-prepared`；O bytes 不变，M/J 清理 | PASS |
 | W2 restore | checkpoint journal-quarantined；Q→O，M/J 清理 | PASS |
 | W2bis blocked | W2 场景删除 Index；J bytes 不变，Q/J/M 保留 | PASS |
-| W3 continue | checkpoint index-written；补 J seq/time，append T，complete | PASS |
+| W3 continue | component + real child SIGKILL `deletion:index-written`；append T，complete | PASS |
 | W3b fixed time | checkpoint tombstone-time-fixed；T.deleted_at === J.tombstone_at | PASS |
 | W4 finish | checkpoint tombstone-durable；T 已存在，cleanup + purge | PASS |
-| W5 complete | checkpoint quarantine-purged；Q 无，T 存在，M/J 清理 | PASS |
-| W6 blocked | marker txid 篡改；J/M bytes 不变，不移动 O/Q | PASS |
-| cleanup_pending + Q | 正常路径 J cleanup_pending 后 purge；恢复 cleanup 分支 | PASS / REF normal |
+| W5 complete | component + real child SIGKILL `deletion:quarantine-purged`；M/J 清理 | PASS |
+| W6 blocked | marker txid 篡改；J/M bytes 不变 | PASS |\n| W5 tampered hash | J hash 改为全 0；W6，J/T bytes 不变 | PASS |
+| cleanup_pending + Q | `tests/recovery-v2.test.ts` checkpoint journal-cleanup-pending；恢复只 purge 匹配 Q | PASS |
 | Marker 合法落后 | Classifier 允许 marker phase < J phase | PASS |
-| Marker ahead/nonce mismatch | W6 分支 | PASS |
-| O/Q 同时/都无/身份不符 | W6 分支 | PASS |
+| Marker ahead/nonce mismatch | W6 分支，单独用例未穷举 | PARTIAL |
+| O/Q 同时/都无/身份不符 | W6 分支，单独用例未穷举 | PARTIAL |
 
 ## Classifier 只读
 
@@ -58,7 +58,7 @@ Linux 见 `docs/linux-ci.txt`。skip 不计 PASS。
 
 | 项目 | 状态 |
 |---|---|
-| Windows `test` / `test:single` | PASS（573/560/0/13） |
+| Windows `test` / `test:single` | PASS（581/568/0/13） |
 | Linux | 见 `docs/linux-ci.txt` |
 | Typecheck | PASS |
 | 越界实现 1b-5/1b-6/1b-7/1c | 未实现 |

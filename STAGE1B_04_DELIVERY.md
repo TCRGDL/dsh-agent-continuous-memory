@@ -1,4 +1,4 @@
-# AgentMemory Stage 1b-4 交付说明
+﻿# AgentMemory Stage 1b-4 交付说明
 
 ## 范围
 
@@ -49,6 +49,7 @@ Executor：
 - CLI 新增 `recover --root <dir> --agent <id> [--json]`；
 - 普通读写仍先恢复，v2 pending 不会被旧 v1 恢复器处理。
 
+
 ### T4：真实崩溃
 
 `support/crash-delete.ts` 在指定 checkpoint 自我 SIGKILL；
@@ -65,3 +66,28 @@ Executor：
 ## 未实现
 
 W1–W6 之外的 1b-5/1b-6/1b-7/1c、doctor、partial read、Restore/Import、Heartbeat。
+
+## rev2 修复
+
+### F-01：file_fsync_only 不得被恢复器升级
+
+- W4 若 J.durability=file_fsync_only：
+  - 平台无目录同步能力：直接 `DURABILITY_LIMITED`，不改 J/M/Q/T；
+  - 平台具备能力：实际 `syncDirectory(root)` 并确认 `dir_sync`，重读并逐字节比较 T 行，之后才写 cleanup_pending。
+- 不再把“T 存在 + 当前平台支持”当作已 durable。
+
+### F-02：Tombstone 原始行 Hash 绑定
+
+- `tombstoneMatches()` 校验 `J.tombstone_sha256`（非空时）与 `sha256(T.raw)`；
+- cleanup/W5 要求 hash 非空且严格匹配；
+- W4 允许 hash=null（合法崩溃窗口），从已验证 T 原始行计算后写入；
+- hash 不匹配 → W6，Classifier/Executor 均不改动 J/M/I/T/O/Q。
+
+## rev2 新增证据
+
+- F-01 unsupported/supported 两段现场测试；
+- F-02 tampered hash blocked/no-mutation；
+- T-01 W1/W3/W5 真实 child SIGKILL + restart；
+- T-02 R1 `deletion:marker-removed` 真实崩溃、重启、第二次恢复零变化；
+- T-03 cleanup_pending + Q 仍存在的恢复分支；
+- W6 矩阵按实际证据收紧，不把未测分支标 PASS。

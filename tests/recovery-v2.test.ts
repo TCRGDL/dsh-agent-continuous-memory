@@ -151,6 +151,71 @@ describe('W1–W6 classifier/executor', () => {
     assert.deepEqual(readFileSync(p.m), beforeM);
     assert.equal(existsSync(s.card.filePath), false);
   });
+
+  test('file_fsync_only scene is not upgraded without real root sync', () => {
+    const root = temp();
+    const unsupported = {
+      ...testFsOps,
+      durability: () => ({ fileFsync: true as const, dirSync: 'unsupported' as const, platform: 'win32' as const }),
+    };
+    const base = testService({ root, agentId: 'agent_a', fsOps: unsupported });
+    base.init();
+    const card = base.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
+    assert.throws(() => base.remove(card.meta.id), { code: 'DURABILITY_LIMITED' });
+    const p = paths(root);
+    const j = JSON.parse(readFileSync(p.j, 'utf8'));
+    assert.equal(j.records[0].phase, 'index_committed');
+    assert.equal(j.records[0].durability, 'file_fsync_only');
+    const before = readFileSync(p.j);
+    const unsupportedStore = testService({ root, agentId: 'agent_a', fsOps: unsupported }).store;
+    assert.throws(() => executeDeletionRecovery(unsupportedStore, card.meta.id), { code: 'DURABILITY_LIMITED' });
+    assert.deepEqual(readFileSync(p.j), before);
+
+
+
+    const supported = testService({ root, agentId: 'agent_a' });
+    const done = executeDeletionRecovery(supported.store, card.meta.id);
+    assert.deepEqual(done.completed, [card.meta.id]);
+    assert.equal(existsSync(p.j), false);
+    assert.equal(existsSync(p.m), false);
+    assert.deepEqual(readdirSync(p.q), []);
+  });
+
+  test('cleanup_pending with Q present is recovered by purge', () => {
+    const s = crashAt('deletion:journal-cleanup-pending');
+    assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'cleanup');
+    const report = executeDeletionRecovery(s.service.store, s.card.meta.id);
+    assert.deepEqual(report.purged, [s.card.meta.id]);
+    assert.equal(existsSync(paths(s.root).j), false);
+    assert.equal(existsSync(paths(s.root).m), false);
+  });
+
+  test('R1 marker already removed completes J cleanup idempotently', () => {
+    const s = crashAt('deletion:marker-removed');
+    assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'W5');
+    const p = paths(s.root);
+    executeDeletionRecovery(s.service.store, s.card.meta.id);
+    assert.equal(existsSync(p.j), false);
+    const snapshot = readFileSync(p.t);
+    assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'none');
+    executeDeletionRecovery(s.service.store, s.card.meta.id);
+    assert.deepEqual(readFileSync(p.t), snapshot);
+  });
+
+  test('W5 with a tampered tombstone hash is blocked/no-mutation', () => {
+    const s = crashAt('deletion:quarantine-purged');
+    const p = paths(s.root);
+    const j = JSON.parse(readFileSync(p.j, 'utf8'));
+    j.records[0].tombstone_sha256 = '0'.repeat(64);
+    writeFileSync(p.j, JSON.stringify(j));
+    const beforeJ = readFileSync(p.j);
+    const beforeT = readFileSync(p.t);
+    assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'W6');
+    const report = executeDeletionRecovery(s.service.store, s.card.meta.id);
+    assert.equal(report.needsAttention.length, 1);
+    assert.deepEqual(readFileSync(p.j), beforeJ);
+    assert.deepEqual(readFileSync(p.t), beforeT);
+  });
 });
 
 function readdirQ(path: string): string[] {

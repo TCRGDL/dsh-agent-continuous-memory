@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { AgentLock } from '../src/core/lock.ts';
+import { testFsOps } from '../support/fsops-fixture.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { testService } from '../support/service-fixture.ts';
 
@@ -40,7 +41,7 @@ function recover(root: string) {
   rmSync(join(root, '.lock'), { force: true });
   const lock = AgentLock.acquire(root);
   try {
-    return new MemoryService({ root, agentId: 'agent_a', lock }).recoverDeletions();
+    return new MemoryService({ root, agentId: 'agent_a', lock, fsOps: testFsOps }).recoverDeletions();
   } finally {
     lock.release();
   }
@@ -82,5 +83,59 @@ describe('real child-process SIGKILL/restart', () => {
     assert.deepEqual(readFileSync(card.filePath), before);
     assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
     assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
+  });
+
+  test('W1 crash aborts and keeps original bytes', () => {
+    const { root, card } = scene();
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:marker-prepared']);
+    assert.notEqual(child.status, 0);
+    const before = readFileSync(card.filePath);
+    const report = recover(root);
+    assert.deepEqual(report.restored, []);
+    assert.deepEqual(readFileSync(card.filePath), before);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
+  });
+
+  test('W3 crash continues after index commit', () => {
+    const { root, card } = scene();
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:index-written']);
+    assert.notEqual(child.status, 0);
+    recover(root);
+    assert.equal(existsSync(card.filePath), false);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), true);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
+  });
+
+  test('W5 crash only clears M/J after Q purge', () => {
+    const { root, card } = scene();
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:quarantine-purged']);
+    assert.notEqual(child.status, 0);
+    assert.equal(existsSync(card.filePath), false);
+    recover(root);
+    assert.equal(existsSync(card.filePath), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
+  });
+
+  test('R1 marker-removed crash completes J and second recovery is a no-op', () => {
+    const { root, card } = scene();
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:marker-removed']);
+    assert.notEqual(child.status, 0);
+    recover(root);
+    const p = {
+      j: join(root, 'agents', 'agent_a', 'deletion-journal.json'),
+      m: join(root, 'agents', 'agent_a', 'deletion-active.json'),
+      t: join(root, 'tombstones.jsonl'),
+    };
+    assert.equal(existsSync(p.m), false);
+    assert.equal(existsSync(p.j), false);
+    const snapshot = readFileSync(p.t);
+    recover(root);
+    assert.deepEqual(readFileSync(p.t), snapshot);
+    assert.equal(existsSync(p.j), false);
+    assert.equal(existsSync(p.m), false);
   });
 });
