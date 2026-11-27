@@ -2343,3 +2343,21 @@ pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
 pnpm test                       tests 573 / pass 560 / fail 0 / skipped 13
 pnpm test:single                tests 573 / pass 560 / fail 0 / skipped 13
+
+## CURRENT — stage 1b-4 rev2: durability/hash fixes (581 tests)
+
+recorded_at: 2026-11-27T13:25:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: 64238d2b10a3de82ef869c30f15ae94fd8a8681f
+source_sha256: 88822f54c5e9f6782cbab1d9796f770875d845046f244805cdc020287399f3dc
+files: 170
+dirty: null
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":170,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","STAGE1B_03_DELIVERY.md","STAGE1B_03_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"64238d2b10a3de82ef869c30f15ae94fd8a8681f","source_sha256":"88822f54c5e9f6782cbab1d9796f770875d845046f244805cdc020287399f3dc","dirty":null}
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 581 / pass 568 / fail 0 / skipped 13
+pnpm test:single                tests 581 / pass 568 / fail 0 / skipped 13
