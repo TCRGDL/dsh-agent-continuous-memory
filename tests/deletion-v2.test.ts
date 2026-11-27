@@ -57,7 +57,12 @@ describe('normal v2 deletion', () => {
       base.store.fsOps,
     );
     assert.equal(journal?.kind, 'v2');
-    assert.throws(() => service.remove(card.meta.id), RecoveryIncompleteError);
+    const recovered = testService({ root, agentId: 'agent_a' });
+    recovered.remove(card.meta.id);
+    assert.equal(existsSync(card.filePath), false);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), true);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-journal.json')), false);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
   });
 
 

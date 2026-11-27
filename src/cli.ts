@@ -348,6 +348,21 @@ function main(argv: readonly string[]): number {
       return 0;
     }
 
+    case 'recover': {
+      const service = serviceFrom(args, false, lock);
+      const report = service.recoverDeletions();
+      if (args['json'] === true) {
+        console.log(JSON.stringify(report));
+      } else {
+        console.log(
+          `recovered: restored=${report.restored.length} purged=${report.purged.length} ` +
+            `cleared=${report.cleared.length} needsAttention=${report.needsAttention.length}`,
+        );
+        for (const item of report.needsAttention) console.log(`blocked: ${item}`);
+      }
+      return report.needsAttention.length === 0 ? 0 : 1;
+    }
+
     case 'reindex': {
       const service = serviceFrom(args, false, lock);
       console.log(summarizeIndex(service.reindex()));
@@ -700,8 +715,8 @@ function main(argv: readonly string[]): number {
           '  read     --root <dir> --agent <id> --id <memory-id> [--json]',
           '  list     --root <dir> --agent <id> [--json] [--include-archived]',
           '  delete   --root <dir> --agent <id> --id <memory-id>',
+          '  recover  --root <dir> --agent <id> [--json]',
           '  reindex  --root <dir> --agent <id>',
-          '  search   --root <dir> --agent <id> --query <text> [--include-archived]',
           '  lock     --root <dir> status | lock --root <dir> break --force --reason <why>',
           '  backup   create --root <dir> --out <file.zip> [--format-version 2|3]',
           '  backup   verify --file <file.zip>',

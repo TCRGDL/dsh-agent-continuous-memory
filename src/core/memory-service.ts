@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The memory service: the only thing the outside world should talk to.
  *
  * It validates input, allocates ids, and coordinates storage + index + policy.
@@ -36,8 +36,9 @@ import {
   readDeletionJournal,
   recoverDeletions,
 } from '../storage/deletion.ts';
-import { deleteMemoryV2 } from '../storage/deletion-v2.ts';
+import { deleteMemoryV2, deletionJournalPath } from '../storage/deletion-v2.ts';
 import { migrateJournalV1 } from '../storage/deletion-journal-migrate.ts';
+import { executeDeletionRecovery } from '../storage/deletion-recovery-v2.ts';
 import { readJournalFileAny } from '../storage/deletion-journal-v2.ts';
 import type { DeletionRecord, RecoveryReport } from '../storage/deletion.ts';
 import { fileIdentity } from './fs-safe.ts';
@@ -46,21 +47,20 @@ import type { FileIdentity } from './fs-safe.ts';
 import type { FsOpsV1b } from './fsops.ts';
 import { writeCardStatus } from '../storage/card-update.ts';
 import { issueStoreWriteCapability } from '../storage/write-authorization.ts';
-import { normalizeCreateInput } from './create-input.ts';
 import { contentClassOf, statusOf } from './meta.ts';
+import { normalizeCreateInput } from './create-input.ts';
 import { assertTrustedSession, createTrustedSession } from './trusted-session.ts';
 import type { TrustedSession } from './trusted-session.ts';
-import type { MemoryStatus } from './memory-types.ts';
 import type {
   CreateMemoryInput,
   MemoryIndex,
   MemoryRecord,
   Policy,
+  MemoryStatus,
   StoredMeta,
   V1Meta,
   V2Meta,
 } from './memory-types.ts';
-
 export interface ListOptions {
   includeArchived?: boolean;
 }
@@ -192,6 +192,23 @@ export class MemoryService {
   }
 
   private ensureRecovered(): RecoveryReport {
+    const journal = readJournalFileAny(
+      deletionJournalPath(this.store),
+      this.store.agentId,
+      this.store.fsOps,
+    );
+    if (journal !== null && journal.kind === 'v2') {
+      if (journal.value.records.length === 0) {
+        return { restored: [], purged: [], cleared: [], needsAttention: [] };
+      }
+      if (!this.canWriteUnderLock()) {
+        throw new RecoveryIncompleteError(
+          'pending v2 deletion transaction(s) require root-lock recovery',
+          journal.value.records.map((record) => `${record.memory_id}: ${record.phase}`),
+        );
+      }
+      return this.recoverV2();
+    }
     const pending = readDeletionJournal(this.store);
     if (pending.length === 0) {
       return { restored: [], purged: [], cleared: [], needsAttention: [] };
@@ -476,7 +493,36 @@ export class MemoryService {
   /** Finish or roll back deletions interrupted by a crash. Call at startup. */
   recoverDeletions(): RecoveryReport {
     this.assertWriteLock();
+    const journal = readJournalFileAny(
+      deletionJournalPath(this.store),
+      this.store.agentId,
+      this.store.fsOps,
+    );
+    if (journal !== null && journal.kind === 'v2') return this.recoverV2();
     return recoverDeletions(this.store);
+  }
+
+  private recoverV2(): RecoveryReport {
+    const journal = readJournalFileAny(
+      deletionJournalPath(this.store),
+      this.store.agentId,
+      this.store.fsOps,
+    );
+    const report: RecoveryReport = {
+      restored: [],
+      purged: [],
+      cleared: [],
+      needsAttention: [],
+    };
+    if (journal === null || journal.kind !== 'v2') return report;
+    for (const record of journal.value.records) {
+      const result = executeDeletionRecovery(this.store, record.memory_id);
+      report.restored.push(...result.restored);
+      report.purged.push(...result.purged);
+      report.cleared.push(...result.cleared);
+      report.needsAttention.push(...result.needsAttention);
+    }
+    return report;
   }
 
   /**

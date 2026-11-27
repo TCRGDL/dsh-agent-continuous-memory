@@ -39,6 +39,8 @@ import '../tests/index-v2.test.ts';
 import '../tests/index-upgrade.test.ts';
 import '../tests/deletion-marker.test.ts';
 import '../tests/deletion-v2.test.ts';
+import '../tests/recovery-v2.test.ts';
+import '../tests/recovery-crash.test.ts';
 import '../tests/deletion-durability.test.ts';
 import '../tests/deletion-atomic-faults.test.ts';
 import '../tests/deletion-preflight.test.ts';

@@ -1,0 +1,67 @@
+# AgentMemory Stage 1b-4 交付说明
+
+## 范围
+
+实现 W1–W6 删除事务崩溃恢复：只读 Classifier、确定性 Executor、服务/CLI 恢复入口、
+真实 child-process SIGKILL/restart，以及恢复再次中断的幂等处理。
+
+不包含 1b-5 doctor、1b-6 partial read、1b-7/1c。
+
+## 工作包
+
+### T1：Preflight
+
+`STAGE1B_04_PREFLIGHT.md` 已核对冻结契约与当前代码。没有修改 Journal/Index/Tombstone Schema。
+W4 的 T durable 证据按冻结契约用 T 行与 J 时间/字段匹配判定；J 时间缺失或 T 不一致一律 blocked。
+
+### T2：Classifier / Executor
+
+`src/storage/deletion-recovery-v2.ts`
+
+Classifier：
+
+- 只读读取 J/M/I/T/O/Q 与完整根 ledger；
+- 校验 marker txid/agent/nonce/phase；
+- 校验 O/Q dev/ino/sha256/size；
+- 输出 `W1/W2/W2bis/W3/W3b/W4/W5/cleanup/W6` 与 `abort/restore/continue/cleanup/blocked`；
+- 不写入、不创建、不删除任何文件。
+
+Executor：
+
+| 分类 | 动作 |
+|---|---|
+| W1 | 保留 O，先删 M 再删 J |
+| W2 | Q→O 复核 bytes，checkpoint `deletion:original-restored`，再删 M/J |
+| W2bis | blocked，保留 Q/J/M |
+| W3 | 从 Index 补 J seq/phase，固定时间，append T，推进 cleanup，purge，删 M/J |
+| W3b | 复用 J.tombstone_at，append T，推进 cleanup |
+| W4 | T 与 J 校验通过，补 hash/cleanup，purge，删 M/J |
+| W5 | 保留 T，删 M/J，complete |
+| cleanup | cleanup_pending 且 Q 仍存在，继续 purge |
+| W6 | blocked，不移动/删除/覆盖 |
+
+`file_fsync_only` 时 W3/W4 更新 J 但抛 `DURABILITY_LIMITED`，不 purge/J-M 清理。
+
+### T3：服务/CLI
+
+- `MemoryService.ensureRecovered()` 识别 v2 并调用新恢复器；
+- `MemoryService.recoverDeletions()` 对 v2 使用新恢复器，v1 继续旧路径；
+- CLI 新增 `recover --root <dir> --agent <id> [--json]`；
+- 普通读写仍先恢复，v2 pending 不会被旧 v1 恢复器处理。
+
+### T4：真实崩溃
+
+`support/crash-delete.ts` 在指定 checkpoint 自我 SIGKILL；
+`support/crash-recover.ts` 在恢复的 `deletion:original-restored` checkpoint 自我 SIGKILL。
+
+`tests/recovery-crash.test.ts` 覆盖：
+
+- W2 child crash → 父进程重启恢复原卡；
+- W4 child crash（T 已 durable）→ 父进程重启完成删除；
+- W2 restore 后 recovery-again-crash → 重新启动按 R2 清理，幂等。
+
+测试 harness 在确认 child 已终止后清理测试 root 的 stale `.lock`；这不是生产恢复逻辑。
+
+## 未实现
+
+W1–W6 之外的 1b-5/1b-6/1b-7/1c、doctor、partial read、Restore/Import、Heartbeat。
