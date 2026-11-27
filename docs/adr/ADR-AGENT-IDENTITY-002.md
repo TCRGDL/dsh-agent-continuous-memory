@@ -1,5 +1,7 @@
 # ADR-AGENT-IDENTITY-002：Agent Persona Model（主人格、子人格与会话）
 
+> 身份语义修订（2026-11-27）：本文档中与“不同 AI 个体可共用 `agent_id`”相关的旧表述，已被 `docs/adr/ADR-AGENT-IDENTITY-003.md` 与 v1.0 计划 §3.3 修订。实现约束仍有效，但不得推导出跨 AI 个体共享身份。
+
 - **编号**：ADR-AGENT-IDENTITY-002
 - **版本**：v1.3（2026-11-10，第三轮复审修订：Export v2 顺序、Legacy 语义、Registry 完整性不变式）
 - **状态**：Accepted（设计已冻结；1a-7.1 起按此实现）

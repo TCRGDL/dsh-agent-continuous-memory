@@ -1,5 +1,7 @@
 # Stage 1a-7 Backup / Export v2 兼容设计（复审修订版）
 
+> 身份语义修订（2026-11-27）：本文档中与“不同 AI 个体可共用 `agent_id`”相关的旧表述，已被 `docs/adr/ADR-AGENT-IDENTITY-003.md` 与 v1.0 计划 §3.3 修订。实现约束仍有效，但不得推导出跨 AI 个体共享身份。
+
 - **版本**：v1.3（2026-11-10，第三轮复审修订：Registry 完整性关系、Export v2 顺序、personaId 定稿）
 - **状态**：已冻结（Accepted）；1a-7.1 实现依据
 - **依据**：`ADR-AGENT-IDENTITY-002` v1.3、`STAGE1A_07_IDENTITY_WORKSPACE_DESIGN.md` v1.3

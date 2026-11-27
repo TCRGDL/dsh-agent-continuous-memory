@@ -91,3 +91,34 @@ W1–W6 之外的 1b-5/1b-6/1b-7/1c、doctor、partial read、Restore/Import、H
 - T-02 R1 `deletion:marker-removed` 真实崩溃、重启、第二次恢复零变化；
 - T-03 cleanup_pending + Q 仍存在的恢复分支；
 - W6 矩阵按实际证据收紧，不把未测分支标 PASS。
+
+## rev2.2 / 交接书修正
+
+### W1 / W2 精确终止点
+
+- W1 停在 `deletion:journal-prepared`：J prepared、M 尚不存在、O 存在、T 无；
+- W2 停在 `deletion:quarantine-renamed`：J 仍 prepared、M prepared、O 无、Q 在、Index 无当前 txid；
+- 此前在 `marker-prepared` / `journal-quarantined` 的测试时点已废弃。
+
+### SIGKILL 断言
+
+- child 在命中 checkpoint 时写 `crash-proof.json` 并输出 `checkpoint:<name>`，然后 SIGKILL；
+- POSIX 断言 `signal === 'SIGKILL'`；
+- Windows Node 对自终止 SIGKILL 返回 `status !== 0, signal === null`，因此按平台分别断言；
+- 两端都断言 `error === undefined`、proof 命中、恢复前磁盘现场。
+
+### W6 证据等级
+
+- W6 是静态证据冲突分类，采用组件级事务内注入，不伪装成 child-process SIGKILL；
+- 矩阵已逐项标为 `PASS（非 SIGKILL）`。
+
+### identity 文档修订
+
+- 新增 `docs/adr/ADR-AGENT-IDENTITY-003.md`，按 v1.0 §3.3 明确 AI 个体身份边界；
+- ADR-002、Stage 1a-7 身份/备份/测试文档加 superseding 指针；
+- 未修改 agent_id Schema、Workspace、Backup/Export 合同；
+- 未实现 Session Binding、Adapter、跨终端同步。
+
+### 项目共享上下文
+
+- 新增 `PROJECT_SHARED_CONTEXT_DESIGN_v0.1.md`，仅设计建议，不进入本阶段实现。

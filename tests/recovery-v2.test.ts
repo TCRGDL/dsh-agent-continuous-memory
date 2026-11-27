@@ -51,6 +51,20 @@ function crashAt(checkpointName: string): Scene {
   return { root, card, service: base };
 }
 
+function snapshot(root: string): Record<string, string> {
+  const p = paths(root);
+  const out: Record<string, string> = {};
+  for (const [name, path] of [['j', p.j], ['m', p.m], ['i', p.i], ['t', p.t]] as const) {
+    if (existsSync(path)) out[name] = readFileSync(path).toString('base64');
+  }
+  if (existsSync(p.q)) {
+    for (const name of readdirSync(p.q).sort()) {
+      out['q/' + name] = readFileSync(join(p.q, name)).toString('base64');
+    }
+  }
+  return out;
+}
+
 function paths(root: string) {
   return {
     j: join(root, 'agents', 'agent_a', 'deletion-journal.json'),

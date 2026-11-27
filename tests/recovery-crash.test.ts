@@ -37,7 +37,13 @@ function scene() {
 }
 
 function assertCrash(root: string, result: ReturnType<typeof run>, checkpoint: string): void {
-  assert.notEqual(result.status, 0);
+  assert.equal(result.error, undefined);
+  if (process.platform === 'win32') {
+    assert.notEqual(result.status, 0);
+    assert.equal(result.signal, null);
+  } else {
+    assert.equal(result.signal, 'SIGKILL');
+  }
   const proof = JSON.parse(readFileSync(join(root, 'crash-proof.json'), 'utf8')) as { checkpoint?: string };
   assert.equal(proof.checkpoint, checkpoint);
   assert.ok(result.stdout.includes("checkpoint:" + checkpoint));
@@ -57,7 +63,7 @@ function recover(root: string) {
 describe('real child-process SIGKILL/restart', () => {
   test('W2 crash, parent restart restores original card', () => {
     const { root, card } = scene();
-    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:journal-quarantined']);
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:quarantine-renamed']);
     assert.notEqual(child.status, 0);
     assert.equal(existsSync(card.filePath), false);
     const report = recover(root);
@@ -94,11 +100,11 @@ describe('real child-process SIGKILL/restart', () => {
 
   test('W1 crash aborts and keeps original bytes', () => {
     const { root, card } = scene();
-    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:marker-prepared']);
-    assertCrash(root, child, 'deletion:marker-prepared');
+    const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:journal-prepared']);
+    assertCrash(root, child, 'deletion:journal-prepared');
     const sceneJ = JSON.parse(readFileSync(join(root, 'agents', 'agent_a', 'deletion-journal.json'), 'utf8'));
     assert.equal(sceneJ.records[0].phase, 'prepared');
-    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), false);
     assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
     const before = readFileSync(card.filePath);
     const report = recover(root);

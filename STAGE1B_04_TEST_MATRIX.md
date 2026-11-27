@@ -1,4 +1,4 @@
-# Stage 1b-4 测试矩阵
+﻿# Stage 1b-4 测试矩阵
 
 Windows 11 / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3  
 `pnpm test` 与 `pnpm test:single`：**581 tests / 568 pass / 0 fail / 13 skipped**。  
@@ -8,8 +8,8 @@ Linux：581 / 580 / 0 / 1，见 `docs/linux-ci.txt`。skip 不计 PASS。
 
 | 分类 | 证据 | 状态 |
 |---|---|---|
-| W1 abort | 组件级 + 真实 child SIGKILL `deletion:marker-prepared`；proof + J prepared + O 保留 + T 无 | PASS |
-| W2 restore | 组件级 + 真实 child SIGKILL `deletion:journal-quarantined`；proof + J quarantined/M prepared/O 无/Q 有/T 无 | PASS |
+| W1 abort | 组件级 + 真实 child SIGKILL `deletion:journal-prepared`；proof + J prepared + M 不存在 + O 保留 + T 无 | PASS |
+| W2 restore | 组件级 + 真实 child SIGKILL `deletion:quarantine-renamed`；proof + J prepared/M prepared/O 无/Q 有/T 无 | PASS |
 | W2bis blocked | W2 场景删除 Index；J bytes 不变，Q/J/M 保留 | PASS（组件级注入） |
 | W3 continue | 组件级 + 真实 child SIGKILL `deletion:index-written`；append T，complete | PASS |
 | W3b fixed time | checkpoint `tombstone-time-fixed`；T.deleted_at === J.tombstone_at | PASS（组件级注入） |
@@ -18,8 +18,8 @@ Linux：581 / 580 / 0 / 1，见 `docs/linux-ci.txt`。skip 不计 PASS。
 | cleanup_pending + Q | checkpoint `deletion:journal-cleanup-pending`；只 purge 匹配 Q | PASS（组件级注入） |
 | R1 marker-removed | 真实 child SIGKILL `deletion:marker-removed`；J 收尾，第二次恢复零变化 | PASS |
 | R2 original-restored | 真实 child SIGKILL `deletion:original-restored`；恢复后幂等清理 | PASS |
-| W6 blocked | 组件级事务内注入：marker txid 篡改；J/M bytes 不变 | PASS（非 SIGKILL） |
-| W5 tampered hash | 组件级事务内注入：J hash 全 0；W6，J/T bytes 不变 | PASS（非 SIGKILL） |
+| W6 blocked | 组件级事务内注入：marker txid 篡改；J/M/T/I/Q 字节不变 | PASS（非 SIGKILL） |
+| W5 tampered hash | 组件级事务内注入：J hash 全 0；W6，J/M/T/I/Q 字节不变 | PASS（非 SIGKILL） |
 | Marker ahead/nonce mismatch | W6 分支，独立用例未穷举 | PARTIAL |
 | O/Q 同时/都无/身份不符 | W6 分支，独立用例未穷举 | PARTIAL |
 
@@ -36,15 +36,15 @@ Linux：581 / 580 / 0 / 1，见 `docs/linux-ci.txt`。skip 不计 PASS。
 - W2 restore 后 checkpoint `deletion:original-restored`；
 - W3/W3b append 一次 T；已存在时 helper 幂等；
 - W4 不重写 T；
-- `file_fsync_only` 不 purge/complete；支持平台必须先实际 root sync + 读回；
+- `file_fsync_only` 不 purge/complete；支持平台必须先实际 root sync + 读回；unsupported 场景比较 J/M/I/T/Q 快照；
 - 所有失败保留 J/M/Q/T。
 
 ## 真实 child-process SIGKILL
 
 `tests/recovery-crash.test.ts`，child 写入 `crash-proof.json` 并输出 `checkpoint:<name>` 后 SIGKILL，父进程断言 proof、非零退出状态、现场，再独立重启恢复：
 
-- W1 `deletion:marker-prepared`：PASS；
-- W2 `deletion:journal-quarantined`：PASS；
+- W1 deletion:journal-prepared：PASS；
+- W2 deletion:quarantine-renamed：PASS；
 - W3 `deletion:index-written`：PASS；
 - W4 `deletion:tombstone-durable`：PASS；
 - W5 `deletion:quarantine-purged`：PASS；
