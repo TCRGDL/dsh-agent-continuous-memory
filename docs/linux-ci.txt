@@ -1,11 +1,11 @@
-# Linux 正式 CI 记录 — Stage 1b-3
+# Linux 正式 CI 记录 — Stage 1b-4
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45666868971
-- 项目源码 commit：`6714edd39ad449195290476adf21452962cce12f`
-- 验证仓快照 commit：`c9e3b4ca9f30c08bbd1973810253803665870f5d`
-- source tree SHA-256：`d95070c690b21d29cef9f981e194dd4fe870da5d0c33dfad5ebe829845822300`
-- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_DELIVERY.md`、`STAGE1B_02_TEST_MATRIX.md`、`STAGE1B_03_DELIVERY.md`、`STAGE1B_03_TEST_MATRIX.md`、`.github/workflows/stage1b2-linux.yml`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45942758079
+- 项目源码 commit：`65c153c470e150024bad3554a5703614ee480f4b`
+- 验证仓快照 commit：`8a26768e652ef193a9827bfb4d502d669357f958`
+- source tree SHA-256：`841f7451d75fcffa109c6ad801e5b90475bacf988d0e805d0c4d2769c5867bd7`
+- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_*`、`STAGE1B_03_*`、CI workflow
 - OS：Ubuntu 24.04.5 LTS
 - Node：v24.21.0
 - pnpm：11.28.5
@@ -16,8 +16,8 @@
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 562 / pass 561 / fail 0 / skipped 1
-pnpm test:single                tests 562 / pass 561 / fail 0 / skipped 1
+pnpm test                       tests 573 / pass 572 / fail 0 / skipped 1
+pnpm test:single                tests 573 / pass 572 / fail 0 / skipped 1
 ```
 
 唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
@@ -28,8 +28,7 @@ Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用�
 `scripts/tree-hash.mjs`，`source_sha256`、文件数、dirty 状态完全相同：
 
 ```json
-{"files":162,"source_sha256":"d95070c690b21d29cef9f981e194dd4fe870da5d0c33dfad5ebe829845822300","dirty":null}
+{"files":170,"source_sha256":"841f7451d75fcffa109c6ad801e5b90475bacf988d0e805d0c4d2769c5867bd7","dirty":null}
 ```
 
-Windows 正式回归 commit：`6714edd39ad449195290476adf21452962cce12f`。  
-Linux 快照额外包含 `.github/workflows/stage1b2-linux.yml`，两端均排除该文件。
+Windows 正式回归 commit：`65c153c470e150024bad3554a5703614ee480f4b`。
