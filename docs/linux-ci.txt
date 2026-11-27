@@ -1,34 +1,21 @@
-# Linux 正式 CI 记录 — Stage 1b-4
+# Linux 正式 CI 记录 — Stage 1b-4 rev2
 
-- 仓库：`TCRGDL/AgentMemory-linux-validation`（Private，一次性验证仓）
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45942758079
-- 项目源码 commit：`65c153c470e150024bad3554a5703614ee480f4b`
-- 验证仓快照 commit：`8a26768e652ef193a9827bfb4d502d669357f958`
-- source tree SHA-256：`841f7451d75fcffa109c6ad801e5b90475bacf988d0e805d0c4d2769c5867bd7`
-- 排除：`docs/pnpm-verify.txt`、`docs/linux-ci.txt`、`STAGE1B_02_*`、`STAGE1B_03_*`、CI workflow
-- OS：Ubuntu 24.04.5 LTS
-- Node：v24.21.0
-- pnpm：11.28.5
-- TypeScript：5.9.3
-
-## 结果
+- 仓库：`TCRGDL/AgentMemory-linux-validation`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/45946907754
+- 项目源码 commit：`64238d2b10a3de82ef869c30f15ae94fd8a8681f`
+- 验证仓快照 commit：`07708cc8b378cddcac87550e56c2fb6970f213cf`
+- source tree SHA-256：`88822f54c5e9f6782cbab1d9796f770875d845046f244805cdc020287399f3dc`
+- OS：Ubuntu 24.04.5 LTS / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3
 
 ```text
 pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
-pnpm test                       tests 573 / pass 572 / fail 0 / skipped 1
-pnpm test:single                tests 573 / pass 572 / fail 0 / skipped 1
+pnpm test                       tests 581 / pass 580 / fail 0 / skipped 1
+pnpm test:single                tests 581 / pass 580 / fail 0 / skipped 1
 ```
 
-唯一 skip：`windows drive-letter semantics`（Windows 专属路径语义，Linux 预期跳过）。
-
-## 同源证明
-
-Windows 最终记录（`docs/pnpm-verify.txt` CURRENT）与本次 Linux 使用同一
-`scripts/tree-hash.mjs`，`source_sha256`、文件数、dirty 状态完全相同：
+唯一 skip：`windows drive-letter semantics`。
 
 ```json
-{"files":170,"source_sha256":"841f7451d75fcffa109c6ad801e5b90475bacf988d0e805d0c4d2769c5867bd7","dirty":null}
+{"files":170,"source_sha256":"88822f54c5e9f6782cbab1d9796f770875d845046f244805cdc020287399f3dc","dirty":null}
 ```
-
-Windows 正式回归 commit：`65c153c470e150024bad3554a5703614ee480f4b`。
