@@ -36,6 +36,13 @@ function scene() {
   return { root, service, card };
 }
 
+function assertCrash(root: string, result: ReturnType<typeof run>, checkpoint: string): void {
+  assert.notEqual(result.status, 0);
+  const proof = JSON.parse(readFileSync(join(root, 'crash-proof.json'), 'utf8')) as { checkpoint?: string };
+  assert.equal(proof.checkpoint, checkpoint);
+  assert.ok(result.stdout.includes("checkpoint:" + checkpoint));
+}
+
 function recover(root: string) {
   // The child was actually SIGKILLed; its .lock is stale test evidence.
   rmSync(join(root, '.lock'), { force: true });
@@ -88,7 +95,11 @@ describe('real child-process SIGKILL/restart', () => {
   test('W1 crash aborts and keeps original bytes', () => {
     const { root, card } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:marker-prepared']);
-    assert.notEqual(child.status, 0);
+    assertCrash(root, child, 'deletion:marker-prepared');
+    const sceneJ = JSON.parse(readFileSync(join(root, 'agents', 'agent_a', 'deletion-journal.json'), 'utf8'));
+    assert.equal(sceneJ.records[0].phase, 'prepared');
+    assert.equal(existsSync(join(root, 'agents', 'agent_a', 'deletion-active.json')), true);
+    assert.equal(existsSync(join(root, 'tombstones.jsonl')), false);
     const before = readFileSync(card.filePath);
     const report = recover(root);
     assert.deepEqual(report.restored, []);
@@ -101,7 +112,7 @@ describe('real child-process SIGKILL/restart', () => {
   test('W3 crash continues after index commit', () => {
     const { root, card } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:index-written']);
-    assert.notEqual(child.status, 0);
+    assertCrash(root, child, 'deletion:index-written');
     recover(root);
     assert.equal(existsSync(card.filePath), false);
     assert.equal(existsSync(join(root, 'tombstones.jsonl')), true);
@@ -112,7 +123,7 @@ describe('real child-process SIGKILL/restart', () => {
   test('W5 crash only clears M/J after Q purge', () => {
     const { root, card } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:quarantine-purged']);
-    assert.notEqual(child.status, 0);
+    assertCrash(root, child, 'deletion:quarantine-purged');
     assert.equal(existsSync(card.filePath), false);
     recover(root);
     assert.equal(existsSync(card.filePath), false);
@@ -123,7 +134,7 @@ describe('real child-process SIGKILL/restart', () => {
   test('R1 marker-removed crash completes J and second recovery is a no-op', () => {
     const { root, card } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:marker-removed']);
-    assert.notEqual(child.status, 0);
+    assertCrash(root, child, 'deletion:marker-removed');
     recover(root);
     const p = {
       j: join(root, 'agents', 'agent_a', 'deletion-journal.json'),
