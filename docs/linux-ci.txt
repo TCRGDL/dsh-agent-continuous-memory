@@ -1,10 +1,10 @@
-# Linux 正式 CI 记录 — Stage 1b-4 rev2.2
+# Linux 正式 CI 记录 — Stage 1b-4 rev2.3
 
 - 仓库：`TCRGDL/AgentMemory-linux-validation`
-- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/46005270648
-- 项目源码 commit：`fb6a97cd11b4c8b4e51698f90ccb14e19b72f4f7`
-- 验证仓快照 commit：`29abd258ee2e619ab8ddbb6d8908dacc97ce5d30`
-- source tree SHA-256：`c8f26d0347d169bc3730b179483a7b66e4369968e6654ce95677d3df71ea1783`
+- 运行：https://github.com/TCRGDL/AgentMemory-linux-validation/actions/runs/46136378323
+- 项目源码 commit：`b1484ea9c6c3667e4ee6ba70ebe99c3756600ec3`
+- 验证仓快照 commit：`cc7d1efb13f1aabcc03010daa53fd138cf6182e4`
+- source tree SHA-256：`298f148bcdcc13c715a140e1bb07df6fa80ff5448ab1fa2ea46c3e3a8e3a1d4e`
 - OS：Ubuntu 24.04.5 LTS / Node v24.21.0 / pnpm 11.28.5 / TypeScript 5.9.3
 
 ```text
@@ -17,5 +17,5 @@ pnpm test:single                tests 581 / pass 580 / fail 0 / skipped 1
 唯一 skip：`windows drive-letter semantics`。
 
 ```json
-{"files":172,"source_sha256":"c8f26d0347d169bc3730b179483a7b66e4369968e6654ce95677d3df71ea1783","dirty":null}
+{"files":172,"source_sha256":"298f148bcdcc13c715a140e1bb07df6fa80ff5448ab1fa2ea46c3e3a8e3a1d4e","dirty":null}
 ```
