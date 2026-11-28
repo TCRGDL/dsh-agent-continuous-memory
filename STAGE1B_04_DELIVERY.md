@@ -122,3 +122,17 @@ W1–W6 之外的 1b-5/1b-6/1b-7/1c、doctor、partial read、Restore/Import、H
 ### 项目共享上下文
 
 - 新增 `PROJECT_SHARED_CONTEXT_DESIGN_v0.1.md`，仅设计建议，不进入本阶段实现。
+
+## rev2.3 / 交接书最终补强
+
+- W1 精确停在 `deletion:journal-prepared`（J prepared、M 无、O 在、Q 空、T 无、I 未提交）；
+- W2 精确停在 `deletion:quarantine-renamed`（J/M prepared、O 无、Q 1、T 无、I 未提交）；
+- W3/W4/W5 恢复前现场逐项验证 J/M/I/T/O/Q 与 Q 目录空/1 文件状态；
+- W2/W4/R2 全部调用统一 `assertCrash()`；R2 的第二个 child crash 也验证；
+- POSIX `signal === 'SIGKILL'`；Windows `status !== 0 && signal === null`；共同要求 `error === undefined`、proof、stdout、现场；
+- W6 标记 `COMPONENT-INJECTION / NOT SIGKILL`，不进入真实崩溃窗口；
+- `snapshot()` 覆盖 J/M/I/T/O/Q 的存在状态与 bytes、Q 文件名集合；实际接入 W2bis/W6/hash/F-01；
+- ADR-001/003/README 身份解释关系补齐；
+- 未改恢复引擎、Journal/Index/Tombstone Schema、Backup/Export。
+
+`PROJECT_SHARED_CONTEXT_DESIGN_v0.1.md` 仍仅是未来设计提案，不参与本轮验收。

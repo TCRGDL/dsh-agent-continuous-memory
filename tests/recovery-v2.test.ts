@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,18 +51,26 @@ function crashAt(checkpointName: string): Scene {
   return { root, card, service: base };
 }
 
-function snapshot(root: string): Record<string, string> {
+function fileState(path: string): { exists: boolean; data?: string } {
+  return existsSync(path) ? { exists: true, data: readFileSync(path).toString('base64') } : { exists: false };
+}
+
+function snapshot(root: string, cardPath: string): Record<string, unknown> {
   const p = paths(root);
-  const out: Record<string, string> = {};
-  for (const [name, path] of [['j', p.j], ['m', p.m], ['i', p.i], ['t', p.t]] as const) {
-    if (existsSync(path)) out[name] = readFileSync(path).toString('base64');
-  }
+  const qFiles: Record<string, string> = {};
   if (existsSync(p.q)) {
     for (const name of readdirSync(p.q).sort()) {
-      out['q/' + name] = readFileSync(join(p.q, name)).toString('base64');
+      qFiles[name] = readFileSync(join(p.q, name)).toString('base64');
     }
   }
-  return out;
+  return {
+    j: fileState(p.j),
+    m: fileState(p.m),
+    i: fileState(p.i),
+    t: fileState(p.t),
+    o: fileState(cardPath),
+    q: { exists: existsSync(p.q), files: qFiles },
+  };
 }
 
 function paths(root: string) {
@@ -102,11 +110,12 @@ describe('W1–W6 classifier/executor', () => {
   test('W2bis blocks when index is missing', () => {
     const s = crashAt('deletion:journal-quarantined');
     rmSync(paths(s.root).i);
+    const before = snapshot(s.root, s.card.filePath);
     assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'W2bis');
-    const before = readFileSync(paths(s.root).j);
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
     const report = executeDeletionRecovery(s.service.store, s.card.meta.id);
     assert.equal(report.needsAttention.length, 1);
-    assert.deepEqual(readFileSync(paths(s.root).j), before);
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
     assert.equal(existsSync(s.card.filePath), false);
   });
 
@@ -156,13 +165,12 @@ describe('W1–W6 classifier/executor', () => {
     const marker = JSON.parse(readFileSync(p.m, 'utf8'));
     marker.txid = 'del-orphan-12345678';
     writeFileSync(p.m, JSON.stringify(marker));
-    const beforeJ = readFileSync(p.j);
-    const beforeM = readFileSync(p.m);
+    const before = snapshot(s.root, s.card.filePath);
     assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'W6');
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
     const report = executeDeletionRecovery(s.service.store, s.card.meta.id);
     assert.equal(report.needsAttention.length, 1);
-    assert.deepEqual(readFileSync(p.j), beforeJ);
-    assert.deepEqual(readFileSync(p.m), beforeM);
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
     assert.equal(existsSync(s.card.filePath), false);
   });
 
@@ -180,10 +188,10 @@ describe('W1–W6 classifier/executor', () => {
     const j = JSON.parse(readFileSync(p.j, 'utf8'));
     assert.equal(j.records[0].phase, 'index_committed');
     assert.equal(j.records[0].durability, 'file_fsync_only');
-    const before = readFileSync(p.j);
+    const before = snapshot(root, card.filePath);
     const unsupportedStore = testService({ root, agentId: 'agent_a', fsOps: unsupported }).store;
     assert.throws(() => executeDeletionRecovery(unsupportedStore, card.meta.id), { code: 'DURABILITY_LIMITED' });
-    assert.deepEqual(readFileSync(p.j), before);
+    assert.deepEqual(snapshot(root, card.filePath), before);
 
 
 
@@ -222,13 +230,12 @@ describe('W1–W6 classifier/executor', () => {
     const j = JSON.parse(readFileSync(p.j, 'utf8'));
     j.records[0].tombstone_sha256 = '0'.repeat(64);
     writeFileSync(p.j, JSON.stringify(j));
-    const beforeJ = readFileSync(p.j);
-    const beforeT = readFileSync(p.t);
+    const before = snapshot(s.root, s.card.filePath);
     assert.equal(classifyDeletionV2(s.service.store, s.card.meta.id).classification, 'W6');
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
     const report = executeDeletionRecovery(s.service.store, s.card.meta.id);
     assert.equal(report.needsAttention.length, 1);
-    assert.deepEqual(readFileSync(p.j), beforeJ);
-    assert.deepEqual(readFileSync(p.t), beforeT);
+    assert.deepEqual(snapshot(s.root, s.card.filePath), before);
   });
 });
 
