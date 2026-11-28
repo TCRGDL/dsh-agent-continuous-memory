@@ -2415,3 +2415,21 @@ pnpm install --frozen-lockfile  exit=0
 pnpm typecheck                  exit=0
 pnpm test                       tests 581 / pass 568 / fail 0 / skipped 13
 pnpm test:single                tests 581 / pass 568 / fail 0 / skipped 13
+
+## CURRENT — stage 1b-4 rev2.3a: identity/tombstone evidence (581 tests)
+
+recorded_at: 2026-11-28T19:10:00+08:00
+os: Windows 11 (win32 x64)
+node: v24.21.0
+pnpm: 11.28.5
+tsc: 5.9.3
+commit: 78cf85ac2ffd053c6002efb29ce4c1cb7a2fd8e2
+source_sha256: b661e971013dd730ccc613e9fd4af8646bb338d2a54a5799e32aca098399dd33
+files: 172
+dirty: null
+tree_hash: {"algorithm":"sha256(tree of \"<sha256 of git blob>  <path>\" sorted, LF-joined)","files":172,"excluded":["STAGE1B_02_DELIVERY.md","STAGE1B_02_TEST_MATRIX.md","STAGE1B_03_DELIVERY.md","STAGE1B_03_TEST_MATRIX.md","docs/linux-ci.txt","docs/pnpm-verify.txt"],"commit":"78cf85ac2ffd053c6002efb29ce4c1cb7a2fd8e2","source_sha256":"b661e971013dd730ccc613e9fd4af8646bb338d2a54a5799e32aca098399dd33","dirty":null}
+
+pnpm install --frozen-lockfile  exit=0
+pnpm typecheck                  exit=0
+pnpm test                       tests 581 / pass 568 / fail 0 / skipped 13
+pnpm test:single                tests 581 / pass 568 / fail 0 / skipped 13
