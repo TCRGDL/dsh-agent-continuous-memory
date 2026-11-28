@@ -136,3 +136,11 @@ W1–W6 之外的 1b-5/1b-6/1b-7/1c、doctor、partial read、Restore/Import、H
 - 未改恢复引擎、Journal/Index/Tombstone Schema、Backup/Export。
 
 `PROJECT_SHARED_CONTEXT_DESIGN_v0.1.md` 仍仅是未来设计提案，不参与本轮验收。
+
+## rev2.3a 最小证据补齐
+
+- R-01：`scene()` 保存原卡 `dev/ino`；W2 验证 Q 文件名 = `quarantine_name`、Q dev/ino 与原卡一致；R2 restore 后 O dev/ino 与原卡一致。
+- R-02：`assertScene()` 统一验证 Marker `agent_id/txid/nonce` 与 Journal 对应字段。
+- R-03：`assertScene()` 对 T 验证 `J.tombstone_sha256` 与 `sha256(T.raw)`；W4 允许 null，W5/R1 要求非空严格匹配。
+- D-01：ADR-003 增加 v1.1 当前架构基准引用。
+- 生产恢复引擎、Journal/Index/Tombstone Schema 未修改。

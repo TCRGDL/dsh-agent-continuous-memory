@@ -1,6 +1,6 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -9,6 +9,7 @@ import { testFsOps } from '../support/fsops-fixture.ts';
 import { MemoryService } from '../src/core/memory-service.ts';
 import { testService } from '../support/service-fixture.ts';
 import { readTombstoneSource } from '../src/storage/tombstone-ledger.ts';
+import { sha256 } from '../src/core/hash.ts';
 
 const dirs: string[] = [];
 function temp(): string {
@@ -34,7 +35,8 @@ function scene() {
   const service = testService({ root, agentId: 'agent_a' });
   service.init();
   const card = service.create({ contentClass: 'distilled', kind: 'event', title: 'x', body: 'x' });
-  return { root, service, card, original: readFileSync(card.filePath) };
+  const st = statSync(card.filePath, { bigint: true });
+  return { root, service, card, original: readFileSync(card.filePath), identity: { dev: st.dev, ino: st.ino } };
 }
 
 function paths(root: string) {
@@ -67,6 +69,7 @@ interface ExpectedScene {
   quarantine: 0 | 1;
   tombstone: boolean;
   indexCommitted: boolean;
+  identity?: { dev: bigint; ino: bigint };
 }
 
 /** Assert J/M/I/T/O/Q before recovery; called after assertCrash. */
@@ -77,26 +80,49 @@ function assertScene(root: string, original: Buffer, expected: ExpectedScene): v
   assert.equal(record['phase'], expected.phase);
   assert.equal(existsSync(p.m), expected.marker !== null);
   if (expected.marker !== null) {
-    const m = JSON.parse(readFileSync(p.m, 'utf8')) as { phase?: string };
+    const m = JSON.parse(readFileSync(p.m, 'utf8')) as {
+      phase?: string;
+      agent_id?: string;
+      txid?: string;
+      nonce?: string;
+    };
     assert.equal(m.phase, expected.marker);
+    assert.equal(m.agent_id, record['agent_id']);
+    assert.equal(m.txid, record['txid']);
+    assert.equal(m.nonce, record['marker_nonce']);
   }
 
   assert.equal(existsSync(p.q), true, 'quarantine directory exists');
   const qFiles = readdirSync(p.q);
   assert.equal(qFiles.length, expected.quarantine);
   if (expected.quarantine === 1) {
-    assert.deepEqual(readFileSync(join(p.q, qFiles[0]!)), original);
+    assert.equal(qFiles[0], record['quarantine_name']);
+    const qPath = join(p.q, qFiles[0]!);
+    assert.deepEqual(readFileSync(qPath), original);
+    if (expected.identity !== undefined) {
+      const qStat = statSync(qPath, { bigint: true });
+      assert.equal(qStat.dev, expected.identity.dev);
+      assert.equal(qStat.ino, expected.identity.ino);
+    }
   }
 
   assert.equal(existsSync(p.t), expected.tombstone);
   if (expected.tombstone) {
     const txid = String(record['txid']);
-    const t = readTombstoneSource(root).ledger.records.find((row) => row.txid === txid);
-    assert.ok(t, 'Tombstone for current transaction exists');
-    assert.equal(t?.agent_id, 'agent_a');
-    assert.equal(t?.memory_id, record['memory_id']);
-    assert.equal(t?.deletion_commit_seq, record['deletion_commit_seq']);
-    assert.equal(t?.deleted_at, record['tombstone_at']);
+    const line = readTombstoneSource(root).ledger.lines.find((row) => row.record.txid === txid);
+    assert.ok(line, 'Tombstone for current transaction exists');
+    const t = line!.record;
+    assert.equal(t.agent_id, 'agent_a');
+    assert.equal(t.memory_id, record['memory_id']);
+    assert.equal(t.deletion_commit_seq, record['deletion_commit_seq']);
+    assert.equal(t.deleted_at, record['tombstone_at']);
+    if (record['tombstone_sha256'] !== null) {
+      assert.equal(record['tombstone_sha256'], sha256(line!.raw));
+    }
+    if (expected.phase === 'cleanup_pending') {
+      assert.notEqual(record['tombstone_sha256'], null, 'cleanup_pending requires Tombstone hash');
+      assert.equal(record['tombstone_sha256'], sha256(line!.raw));
+    }
   }
 
   const i = JSON.parse(readFileSync(p.i, 'utf8')) as {
@@ -153,7 +179,7 @@ describe('real child-process SIGKILL/restart', () => {
   });
 
   test('W2 crash restores exact renamed Q to O', () => {
-    const { root, card, original } = scene();
+    const { root, card, original, identity } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:quarantine-renamed']);
     assertCrash(root, child, 'deletion:quarantine-renamed');
     assertScene(root, original, {
@@ -163,6 +189,7 @@ describe('real child-process SIGKILL/restart', () => {
       quarantine: 1,
       tombstone: false,
       indexCommitted: false,
+      identity,
     });
     const report = recover(root);
     assert.deepEqual(report.restored, [card.meta.id]);
@@ -253,7 +280,7 @@ describe('real child-process SIGKILL/restart', () => {
   });
 
   test('R2 recovery-again-crash after restore is idempotent', () => {
-    const { root, card, original } = scene();
+    const { root, card, original, identity } = scene();
     const child = run('crash-delete.ts', [root, 'agent_a', card.meta.id, 'deletion:journal-quarantined']);
     assertCrash(root, child, 'deletion:journal-quarantined');
     assertScene(root, original, {
@@ -270,6 +297,9 @@ describe('real child-process SIGKILL/restart', () => {
 
     // Restore completed; Marker/Journal cleanup has not started.
     assert.deepEqual(readFileSync(card.filePath), original);
+    const restored = statSync(card.filePath, { bigint: true });
+    assert.equal(restored.dev, identity.dev);
+    assert.equal(restored.ino, identity.ino);
     assert.deepEqual(readdirSync(paths(root).q), []);
     const j = JSON.parse(readFileSync(paths(root).j, 'utf8')) as { records: Array<Record<string, unknown>> };
     assert.equal(j.records[0]?.['phase'], 'quarantined');
