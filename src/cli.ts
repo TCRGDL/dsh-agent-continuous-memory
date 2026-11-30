@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * Small CLI over the library. Dependency-free and boring on purpose: every
  * command maps to one service call, so tests and humans exercise the same code.
@@ -24,6 +24,22 @@ import type { VerifyReport } from './backup/verify.ts';
 import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
 import type { PolicyKey } from './core/memory-types.ts';
+import {
+  createEntry,
+  initMemoryRepo,
+  loadRepo,
+  readEntry,
+  readIndex,
+  scanEntries,
+} from './memory-repo/index.ts';
+import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_TYPES } from './memory-repo/types.ts';
+import type { EntryImportance, EntryScope, EntryType } from './memory-repo/types.ts';
+import {
+  bindPreset,
+  initHostBindings,
+  listPresetBindings,
+  resolvePreset,
+} from './host/bindings.ts';
 
 interface Args {
   [key: string]: string | boolean | undefined;
@@ -32,16 +48,18 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force', 'legacy-maintenance']);
 
 /** Commands that bypass the generic lock wrapper and manage locking themselves. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent', 'persona']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent', 'persona', 'repo', 'host']);
 
 /** Commands with strict subcommand parsing (1a-6.4 / 1a-7.2). */
-const STRICT_COMMANDS = new Set(['backup', 'export', 'agent', 'persona']);
+const STRICT_COMMANDS = new Set(['backup', 'export', 'agent', 'persona', 'repo', 'host']);
 
 const STRICT_ACTIONS: Record<string, readonly string[]> = {
   backup: ['create', 'verify'],
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
+  repo: ['init', 'show', 'add', 'list', 'read'],
+  host: ['init', 'bind', 'resolve', 'list'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -63,6 +81,19 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     list: ['action', 'root', 'agent', 'json'],
     create: ['action', 'root', 'agent', 'json'],
     disable: ['action', 'root', 'agent', 'json'],
+  },
+  repo: {
+    init: ['action', 'repo', 'agent'],
+    show: ['action', 'repo', 'json'],
+    add: ['action', 'repo', 'title', 'summary', 'type', 'scope', 'project', 'tags', 'body', 'importance'],
+    list: ['action', 'repo', 'json'],
+    read: ['action', 'repo', 'id', 'json'],
+  },
+  host: {
+    init: ['action', 'bindings', 'primary'],
+    bind: ['action', 'bindings', 'preset', 'agent', 'repo'],
+    resolve: ['action', 'bindings', 'preset', 'json'],
+    list: ['action', 'bindings', 'json'],
   },
 };
 
@@ -703,6 +734,124 @@ function main(argv: readonly string[]): number {
       throw new ValidationError('lock expects "status" or "break"');
     }
 
+    case 'repo': {
+      const action = strictAction('repo', args);
+      const repoRoot = required(args, 'repo');
+      if (action === 'init') {
+        const record = initMemoryRepo(repoRoot, required(args, 'agent'));
+        console.log(`repo initialised: ${record.agent_id}`);
+        console.log(`root: ${resolve(repoRoot)}`);
+        console.log(`template: ${record.template_version}`);
+        return 0;
+      }
+      if (action === 'show') {
+        const loaded = loadRepo(repoRoot);
+        if (args['json']) {
+          console.log(JSON.stringify({ root: loaded.root, repo: loaded.record }, null, 2));
+        } else {
+          console.log(`agent: ${loaded.record.agent_id}`);
+          console.log(`template: ${loaded.record.template_version}`);
+          console.log(`created: ${loaded.record.created_at}`);
+          console.log(`root: ${loaded.root}`);
+        }
+        return 0;
+      }
+      if (action === 'add') {
+        const type = required(args, 'type');
+        if (!ENTRY_TYPES.includes(type as EntryType)) {
+          throw new ValidationError(`--type must be one of ${ENTRY_TYPES.join(', ')}`);
+        }
+        const scope = required(args, 'scope');
+        if (!ENTRY_SCOPES.includes(scope as EntryScope)) {
+          throw new ValidationError(`--scope must be one of ${ENTRY_SCOPES.join(', ')}`);
+        }
+        const importance = optional(args, 'importance');
+        if (importance !== undefined && !ENTRY_IMPORTANCES.includes(importance as EntryImportance)) {
+          throw new ValidationError(`--importance must be one of ${ENTRY_IMPORTANCES.join(', ')}`);
+        }
+        const entry = createEntry(repoRoot, {
+          title: required(args, 'title'),
+          summary: required(args, 'summary'),
+          type: type as EntryType,
+          scope: scope as EntryScope,
+          ...(optional(args, 'project') === undefined ? {} : { project: optional(args, 'project') }),
+          ...(optional(args, 'tags') === undefined
+            ? {}
+            : { tags: optional(args, 'tags')!.split(',').map((tag) => tag.trim()).filter(Boolean) }),
+          ...(importance === undefined ? {} : { importance: importance as EntryImportance }),
+          body: required(args, 'body'),
+        });
+        console.log(entry.meta.id);
+        console.log(entry.path);
+        return 0;
+      }
+      if (action === 'list') {
+        const index = readIndex(repoRoot);
+        if (args['json']) {
+          console.log(JSON.stringify(index, null, 2));
+        } else {
+          for (const entry of index.entries) {
+            console.log(`${entry.id}\t${entry.scope}\t${entry.status}\t${entry.title}`);
+          }
+        }
+        return 0;
+      }
+      if (action === 'read') {
+        const entry = readEntry(repoRoot, required(args, 'id'));
+        if (args['json']) {
+          console.log(JSON.stringify({ meta: entry.meta, body: entry.body, path: entry.path }, null, 2));
+        } else {
+          console.log(entry.body);
+        }
+        return 0;
+      }
+      throw new UsageError(`unsupported repo action: ${action}`);
+    }
+
+    case 'host': {
+      const action = strictAction('host', args);
+      const bindingsPath = required(args, 'bindings');
+      if (action === 'init') {
+        const file = initHostBindings(bindingsPath, required(args, 'primary'));
+        console.log(`bindings initialised: ${bindingsPath}`);
+        console.log(`primary agent: ${file.primary_agent_id}`);
+        return 0;
+      }
+      if (action === 'bind') {
+        const binding = bindPreset(bindingsPath, {
+          presetId: required(args, 'preset'),
+          agentId: required(args, 'agent'),
+          repoRoot: required(args, 'repo'),
+        });
+        console.log(`bound: ${binding.preset_id} -> ${binding.agent_id}`);
+        console.log(`repo: ${binding.repo_root}`);
+        return 0;
+      }
+      if (action === 'resolve') {
+        const resolved = resolvePreset(bindingsPath, required(args, 'preset'));
+        if (args['json']) {
+          console.log(JSON.stringify(resolved, null, 2));
+        } else {
+          console.log(`preset: ${resolved.binding.preset_id}`);
+          console.log(`agent: ${resolved.repo.agent_id}`);
+          console.log(`repo: ${resolved.binding.repo_root}`);
+        }
+        return 0;
+      }
+      if (action === 'list') {
+        const bindings = listPresetBindings(bindingsPath);
+        if (args['json']) {
+          console.log(JSON.stringify(bindings, null, 2));
+        } else {
+          for (const binding of bindings) {
+            console.log(`${binding.preset_id}\t${binding.agent_id}\t${binding.repo_root}`);
+          }
+        }
+        return 0;
+      }
+      throw new UsageError(`unsupported host action: ${action}`);
+    }
+
     default:
       console.log(
         [
@@ -724,6 +873,15 @@ function main(argv: readonly string[]): number {
           '  export   verify --file <file.zip>',
           '  agent    init --root <dir> --agent <id>',
           '  agent    migrate --root <dir> --agent <id>',
+          '  repo     init --repo <dir> --agent <id>',
+          '  repo     show --repo <dir> [--json]',
+          '  repo     add --repo <dir> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
+          '  repo     list --repo <dir> [--json]',
+          '  repo     read --repo <dir> --id <entry-id> [--json]',
+          '  host     init --bindings <file> --primary <agent-id>',
+          '  host     bind --bindings <file> --preset <id> --agent <id> --repo <dir>',
+          '  host     resolve --bindings <file> --preset <id> [--json]',
+          '  host     list --bindings <file> [--json]',
           '',
           'export is an optimistic double-scan, not an atomic snapshot; verify only checks',
           'structure and hashes — restore/import is not implemented in this stage.',
