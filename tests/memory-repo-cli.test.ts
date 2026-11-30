@@ -24,13 +24,32 @@ function run(args: string[]) {
   });
 }
 
+function requireOk(result: ReturnType<typeof run>): void {
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+}
+
+function setupSession() {
+  const base = temp();
+  const repo = join(base, 'feiyu');
+  const bindings = join(base, 'host', 'presets.json');
+  const sessions = join(base, 'host', 'sessions.json');
+  requireOk(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']));
+  requireOk(run(['host', 'init', '--bindings', bindings, '--primary', 'agent_feiyu']));
+  requireOk(run(['host', 'bind', '--bindings', bindings, '--preset', 'standard', '--agent', 'agent_feiyu', '--repo', repo]));
+  requireOk(run(['host', 'session-init', '--sessions', sessions]));
+  requireOk(run(['host', 'session-bind', '--bindings', bindings, '--sessions', sessions, '--host', 'cli', '--session', 's1', '--preset', 'standard']));
+  return { base, repo, bindings, sessions };
+}
+
+function sessionArgs(s: ReturnType<typeof setupSession>): string[] {
+  return ['--bindings', s.bindings, '--sessions', s.sessions, '--host', 'cli', '--session', 's1'];
+}
+
 describe('memory repo CLI', () => {
-  test('init, add, list and read an entry', () => {
-    const base = temp();
-    const repo = join(base, 'feiyu');
-    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
+  test('init, add, list and read an entry through a session', () => {
+    const s = setupSession();
     const added = run([
-      'repo', 'add', '--repo', repo,
+      'memory', 'add', ...sessionArgs(s),
       '--title', 'CLI 测试',
       '--summary', '一条 CLI 创建的记忆',
       '--type', 'fact',
@@ -38,74 +57,66 @@ describe('memory repo CLI', () => {
       '--tags', '测试,CLI',
       '--body', '正文内容',
     ]);
-    assert.equal(added.status, 0, added.stderr);
+    requireOk(added);
     const id = added.stdout.trim().split(/\r?\n/)[0]!;
     assert.match(id, /^evt-\d{8}-[0-9a-f]{6}$/);
 
-    const listed = run(['repo', 'list', '--repo', repo]);
-    assert.equal(listed.status, 0);
+    const listed = run(['memory', 'list', ...sessionArgs(s)]);
+    requireOk(listed);
     assert.match(listed.stdout, new RegExp(id));
 
-    const read = run(['repo', 'read', '--repo', repo, '--id', id]);
-    assert.equal(read.status, 0);
+    const read = run(['memory', 'read', ...sessionArgs(s), '--id', id]);
+    requireOk(read);
     assert.equal(read.stdout.trim(), '正文内容');
   });
 
   test('binds and resolves a preset through the CLI', () => {
-    const base = temp();
-    const repo = join(base, 'feiyu');
-    const bindings = join(base, 'host', 'bindings.json');
-    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
-    assert.equal(run(['host', 'init', '--bindings', bindings, '--primary', 'agent_feiyu']).status, 0);
-    assert.equal(
-      run(['host', 'bind', '--bindings', bindings, '--preset', 'standard', '--agent', 'agent_feiyu', '--repo', repo]).status,
-      0,
-    );
-    const resolved = run(['host', 'resolve', '--bindings', bindings, '--preset', 'standard', '--json']);
-    assert.equal(resolved.status, 0);
+    const s = setupSession();
+    const resolved = run(['host', 'resolve', '--bindings', s.bindings, '--preset', 'standard', '--json']);
+    requireOk(resolved);
     const out = JSON.parse(resolved.stdout) as { binding: { agent_id: string }; repo: { agent_id: string } };
     assert.equal(out.binding.agent_id, 'agent_feiyu');
     assert.equal(out.repo.agent_id, 'agent_feiyu');
   });
 
   test('loads P0/P1 through repo context', () => {
-    const base = temp();
-    const repo = join(base, 'feiyu');
-    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
-    const result = run(['repo', 'context', '--repo', repo]);
-    assert.equal(result.status, 0, result.stderr);
+    const s = setupSession();
+    const result = run(['repo', 'context', '--repo', s.repo]);
+    requireOk(result);
     assert.match(result.stdout, /Strong Rules/);
     assert.match(result.stdout, /Memory Handbook/);
   });
 
-  test('session bind and resolve include contracts', () => {
-    const base = temp();
-    const repo = join(base, 'feiyu');
-    const bindings = join(base, 'host', 'presets.json');
-    const sessions = join(base, 'host', 'sessions.json');
-    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
-    assert.equal(run(['host', 'init', '--bindings', bindings, '--primary', 'agent_feiyu']).status, 0);
-    assert.equal(
-      run(['host', 'bind', '--bindings', bindings, '--preset', 'standard', '--agent', 'agent_feiyu', '--repo', repo]).status,
-      0,
-    );
-    assert.equal(run(['host', 'session-init', '--sessions', sessions]).status, 0);
-    assert.equal(
-      run(['host', 'session-bind', '--bindings', bindings, '--sessions', sessions, '--host', 'cli', '--session', 's1', '--preset', 'standard']).status,
-      0,
-    );
-    const resolved = run(['host', 'session-resolve', '--bindings', bindings, '--sessions', sessions, '--host', 'cli', '--session', 's1']);
-    assert.equal(resolved.status, 0, resolved.stderr);
+  test('session resolve includes contracts', () => {
+    const s = setupSession();
+    const resolved = run(['host', 'session-resolve', ...sessionArgs(s)]);
+    requireOk(resolved);
     assert.match(resolved.stdout, /agent_feiyu/);
     assert.match(resolved.stdout, /P0 bytes:/);
   });
 
-  test('invalid entry scope fails without creating a file', () => {
+  test('memory commands fail without a session binding', () => {
     const base = temp();
     const repo = join(base, 'feiyu');
-    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
+    const bindings = join(base, 'host', 'presets.json');
+    const sessions = join(base, 'host', 'sessions.json');
+    requireOk(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']));
+    requireOk(run(['host', 'init', '--bindings', bindings, '--primary', 'agent_feiyu']));
+    requireOk(run(['host', 'bind', '--bindings', bindings, '--preset', 'standard', '--agent', 'agent_feiyu', '--repo', repo]));
+    requireOk(run(['host', 'session-init', '--sessions', sessions]));
     const result = run([
-      'repo', 'add', '--repo', repo,
+      'memory', 'add', '--bindings', bindings, '--sessions', sessions,
+      '--host', 'cli', '--session', 'unbound',
+      '--title', 'blocked', '--summary', 'blocked', '--type', 'fact',
+      '--scope', 'agent', '--body', 'body',
+    ]);
+    assert.notEqual(result.status, 0);
+  });
+
+  test('invalid entry scope fails without creating a file', () => {
+    const s = setupSession();
+    const result = run([
+      'memory', 'add', ...sessionArgs(s),
       '--title', 'bad',
       '--summary', 'bad scope',
       '--type', 'fact',
@@ -113,7 +124,8 @@ describe('memory repo CLI', () => {
       '--body', 'body',
     ]);
     assert.notEqual(result.status, 0);
-    const listed = run(['repo', 'list', '--repo', repo, '--json']);
+    const listed = run(['memory', 'list', ...sessionArgs(s), '--json']);
+    requireOk(listed);
     assert.equal(JSON.parse(listed.stdout).entries.length, 0);
   });
 });

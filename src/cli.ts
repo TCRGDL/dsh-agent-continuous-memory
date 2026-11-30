@@ -45,6 +45,7 @@ import {
   initSessionBindings,
   resolveSession,
 } from './host/sessions.ts';
+import { openSessionContext } from './host/context.ts';
 import { loadRepoContracts } from './memory-repo/contracts.ts';
 
 interface Args {
@@ -54,18 +55,19 @@ interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'include-archived', 'force', 'legacy-maintenance']);
 
 /** Commands that bypass the generic lock wrapper and manage locking themselves. */
-const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent', 'persona', 'repo', 'host']);
+const LOCK_EXEMPT = new Set(['', 'help', 'lock', 'pack', 'backup', 'export', 'agent', 'persona', 'repo', 'host', 'memory']);
 
 /** Commands with strict subcommand parsing (1a-6.4 / 1a-7.2). */
-const STRICT_COMMANDS = new Set(['backup', 'export', 'agent', 'persona', 'repo', 'host']);
+const STRICT_COMMANDS = new Set(['backup', 'export', 'agent', 'persona', 'repo', 'host', 'memory']);
 
 const STRICT_ACTIONS: Record<string, readonly string[]> = {
   backup: ['create', 'verify'],
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'add', 'list', 'read', 'context'],
+  repo: ['init', 'show', 'context'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
+  memory: ['add', 'list', 'read', 'context'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -91,9 +93,6 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   repo: {
     init: ['action', 'repo', 'agent'],
     show: ['action', 'repo', 'json'],
-    add: ['action', 'repo', 'title', 'summary', 'type', 'scope', 'project', 'tags', 'body', 'importance'],
-    list: ['action', 'repo', 'json'],
-    read: ['action', 'repo', 'id', 'json'],
     context: ['action', 'repo', 'json'],
   },
   host: {
@@ -104,6 +103,12 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     'session-init': ['action', 'sessions'],
     'session-bind': ['action', 'bindings', 'sessions', 'host', 'session', 'preset'],
     'session-resolve': ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
+  },
+  memory: {
+    add: ['action', 'bindings', 'sessions', 'host', 'session', 'title', 'summary', 'type', 'scope', 'project', 'tags', 'body', 'importance'],
+    list: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
+    read: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'json'],
+    context: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
   },
 };
 
@@ -766,6 +771,29 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'context') {
+        const contracts = loadRepoContracts(repoRoot);
+        if (args['json']) {
+          console.log(JSON.stringify(contracts, null, 2));
+        } else {
+          console.log('# P0 strong rules');
+          console.log(contracts.strongRules);
+          console.log('\n# P1 handbook');
+          console.log(contracts.handbook);
+        }
+        return 0;
+      }
+      throw new UsageError(`unsupported repo action: ${action}`);
+    }
+
+    case 'memory': {
+      const action = strictAction('memory', args);
+      const context = openSessionContext(
+        required(args, 'bindings'),
+        required(args, 'sessions'),
+        required(args, 'host'),
+        required(args, 'session'),
+      );
       if (action === 'add') {
         const type = required(args, 'type');
         if (!ENTRY_TYPES.includes(type as EntryType)) {
@@ -779,7 +807,7 @@ function main(argv: readonly string[]): number {
         if (importance !== undefined && !ENTRY_IMPORTANCES.includes(importance as EntryImportance)) {
           throw new ValidationError(`--importance must be one of ${ENTRY_IMPORTANCES.join(', ')}`);
         }
-        const entry = createEntry(repoRoot, {
+        const entry = createEntry(context.binding.repo_root, {
           title: required(args, 'title'),
           summary: required(args, 'summary'),
           type: type as EntryType,
@@ -796,7 +824,7 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'list') {
-        const index = readIndex(repoRoot);
+        const index = readIndex(context.binding.repo_root);
         if (args['json']) {
           console.log(JSON.stringify(index, null, 2));
         } else {
@@ -807,7 +835,7 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'read') {
-        const entry = readEntry(repoRoot, required(args, 'id'));
+        const entry = readEntry(context.binding.repo_root, required(args, 'id'));
         if (args['json']) {
           console.log(JSON.stringify({ meta: entry.meta, body: entry.body, path: entry.path }, null, 2));
         } else {
@@ -816,18 +844,17 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'context') {
-        const contracts = loadRepoContracts(repoRoot);
         if (args['json']) {
-          console.log(JSON.stringify(contracts, null, 2));
+          console.log(JSON.stringify(context.contracts, null, 2));
         } else {
           console.log('# P0 strong rules');
-          console.log(contracts.strongRules);
+          console.log(context.contracts.strongRules);
           console.log('\n# P1 handbook');
-          console.log(contracts.handbook);
+          console.log(context.contracts.handbook);
         }
         return 0;
       }
-      throw new UsageError(`unsupported repo action: ${action}`);
+      throw new UsageError(`unsupported memory action: ${action}`);
     }
 
     case 'host': {
@@ -939,10 +966,11 @@ function main(argv: readonly string[]): number {
           '  agent    migrate --root <dir> --agent <id>',
           '  repo     init --repo <dir> --agent <id>',
           '  repo     show --repo <dir> [--json]',
-          '  repo     add --repo <dir> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
-          '  repo     list --repo <dir> [--json]',
-          '  repo     read --repo <dir> --id <entry-id> [--json]',
           '  repo     context --repo <dir> [--json]',
+          '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
+          '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
+          '  memory   read --bindings <f> --sessions <f> --host <h> --session <id> --id <entry-id> [--json]',
+          '  memory   context --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  host     init --bindings <file> --primary <agent-id>',
           '  host     bind --bindings <file> --preset <id> --agent <id> --repo <dir>',
           '  host     resolve --bindings <file> --preset <id> [--json]',
