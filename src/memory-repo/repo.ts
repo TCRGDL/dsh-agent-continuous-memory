@@ -23,6 +23,9 @@ import type {
   CreateEntryInput,
   EntryMeta,
   EntryRecord,
+  EntryScope,
+  EntryStatus,
+  EntryType,
   IndexEntry,
   IndexFile,
   RepoRecord,
@@ -255,6 +258,53 @@ export function readIndex(root: string): IndexFile {
     throw new IntegrityError('index.json must be an object');
   }
   return raw as IndexFile;
+}
+
+export interface EntrySearchQuery {
+  query?: string;
+  tags?: string[];
+  scope?: EntryScope;
+  project?: string;
+  status?: EntryStatus;
+  type?: EntryType;
+  limit?: number;
+}
+
+/**
+ * Search the generated index only. It never reads Entry bodies; callers that
+ * need details must use `readEntry` with the returned id.
+ */
+export function searchEntries(root: string, query: EntrySearchQuery = {}): IndexEntry[] {
+  const index = readIndex(root);
+  const text = query.query?.trim().toLowerCase();
+  const tags = (query.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+  const status = query.status ?? 'active';
+  const limit = query.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    throw new ValidationError('search limit must be an integer from 1 to 200');
+  }
+
+  const matches = index.entries.filter((entry) => {
+    if (entry.status !== status) return false;
+    if (query.scope !== undefined && entry.scope !== query.scope) return false;
+    if (query.type !== undefined && entry.type !== query.type) return false;
+    if (query.project !== undefined && entry.project !== query.project) return false;
+    if (tags.length > 0) {
+      const entryTags = new Set(entry.tags.map((tag) => tag.toLowerCase()));
+      if (!tags.every((tag) => entryTags.has(tag))) return false;
+    }
+    if (text === undefined || text === '') return true;
+    const haystack = [entry.id, entry.title, entry.summary, ...entry.tags].join('\n').toLowerCase();
+    return haystack.includes(text);
+  });
+
+  return matches
+    .sort((left, right) => {
+      const timeOrder = right.updated_at.localeCompare(left.updated_at);
+      return timeOrder === 0 ? left.id.localeCompare(right.id) : timeOrder;
+    })
+    .slice(0, limit)
+    .map((entry) => ({ ...entry }));
 }
 
 function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body: string } {

@@ -35,5 +35,7 @@ export {
   rebuildIndex,
   repoPaths,
   scanEntries,
+  searchEntries,
   updateEntry,
-} from './repo.ts';export type { InitRepoOptions } from './repo.ts';
+} from './repo.ts';
+export type { EntrySearchQuery, InitRepoOptions } from './repo.ts';

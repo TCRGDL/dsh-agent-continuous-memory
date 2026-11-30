@@ -65,6 +65,13 @@ describe('memory repo CLI', () => {
     requireOk(listed);
     assert.match(listed.stdout, new RegExp(id));
 
+    const searched = run(['memory', 'search', ...sessionArgs(s), '--query', 'CLI', '--json']);
+    requireOk(searched);
+    const hits = JSON.parse(searched.stdout) as Array<Record<string, unknown>>;
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]?.['id'], id);
+    assert.equal('body' in hits[0]!, false);
+
     const read = run(['memory', 'read', ...sessionArgs(s), '--id', id]);
     requireOk(read);
     assert.equal(read.stdout.trim(), '正文内容');

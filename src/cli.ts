@@ -31,9 +31,10 @@ import {
   readEntry,
   readIndex,
   scanEntries,
+  searchEntries,
 } from './memory-repo/index.ts';
-import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_TYPES } from './memory-repo/types.ts';
-import type { EntryImportance, EntryScope, EntryType } from './memory-repo/types.ts';
+import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from './memory-repo/types.ts';
+import type { EntryImportance, EntryScope, EntryStatus, EntryType } from './memory-repo/types.ts';
 import {
   bindPreset,
   initHostBindings,
@@ -67,7 +68,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   persona: ['list', 'create', 'disable'],
   repo: ['init', 'show', 'context'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
-  memory: ['add', 'list', 'read', 'context'],
+  memory: ['add', 'list', 'search', 'read', 'context'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -107,6 +108,7 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   memory: {
     add: ['action', 'bindings', 'sessions', 'host', 'session', 'title', 'summary', 'type', 'scope', 'project', 'tags', 'body', 'importance'],
     list: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
+    search: ['action', 'bindings', 'sessions', 'host', 'session', 'query', 'tags', 'scope', 'project', 'status', 'type', 'limit', 'json'],
     read: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'json'],
     context: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
   },
@@ -834,6 +836,43 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'search') {
+        const scope = optional(args, 'scope');
+        if (scope !== undefined && !ENTRY_SCOPES.includes(scope as EntryScope)) {
+          throw new ValidationError(`--scope must be one of ${ENTRY_SCOPES.join(', ')}`);
+        }
+        const status = optional(args, 'status');
+        if (status !== undefined && !ENTRY_STATUSES.includes(status as EntryStatus)) {
+          throw new ValidationError(`--status must be one of ${ENTRY_STATUSES.join(', ')}`);
+        }
+        const type = optional(args, 'type');
+        if (type !== undefined && !ENTRY_TYPES.includes(type as EntryType)) {
+          throw new ValidationError(`--type must be one of ${ENTRY_TYPES.join(', ')}`);
+        }
+        const limitRaw = optional(args, 'limit');
+        const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+        if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
+          throw new ValidationError('--limit must be an integer from 1 to 200');
+        }
+        const tags = optional(args, 'tags')?.split(',').map((tag) => tag.trim()).filter(Boolean);
+        const results = searchEntries(context.binding.repo_root, {
+          ...(optional(args, 'query') === undefined ? {} : { query: optional(args, 'query') }),
+          ...(tags === undefined ? {} : { tags }),
+          ...(scope === undefined ? {} : { scope: scope as EntryScope }),
+          ...(optional(args, 'project') === undefined ? {} : { project: optional(args, 'project') }),
+          ...(status === undefined ? {} : { status: status as EntryStatus }),
+          ...(type === undefined ? {} : { type: type as EntryType }),
+          ...(limit === undefined ? {} : { limit }),
+        });
+        if (args['json']) {
+          console.log(JSON.stringify(results, null, 2));
+        } else {
+          for (const entry of results) {
+            console.log(`${entry.id}\t${entry.type}\t${entry.scope}\t${entry.summary}`);
+          }
+        }
+        return 0;
+      }
       if (action === 'read') {
         const entry = readEntry(context.binding.repo_root, required(args, 'id'));
         if (args['json']) {
@@ -971,6 +1010,7 @@ function main(argv: readonly string[]): number {
           '  repo     context --repo <dir> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
+          '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',
           '  memory   read --bindings <f> --sessions <f> --host <h> --session <id> --id <entry-id> [--json]',
           '  memory   context --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  host     init --bindings <file> --primary <agent-id>',

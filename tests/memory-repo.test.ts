@@ -11,6 +11,7 @@ import {
   readIndex,
   repoPaths,
   scanEntries,
+  searchEntries,
   updateEntry,
 } from '../src/memory-repo/index.ts';
 
@@ -88,6 +89,41 @@ describe('per-Agent memory repository', () => {
     );
     assert.equal(index.entries.some((entry) => entry.path.includes('contracts')), false);
     assert.equal(scanEntries(root).length, 2);
+  });
+
+  test('search returns index metadata only and filters by tags/status', () => {
+    const root = temp();
+    initMemoryRepo(root, 'agent_feiyu', { now: NOW });
+    const hit = createEntry(
+      root,
+      {
+        title: '记忆索引设计',
+        summary: '搜索命中这一条',
+        type: 'decision',
+        scope: 'agent',
+        tags: ['记忆', '索引'],
+        body: '全文不应该出现在搜索结果里',
+      },
+      NOW,
+    );
+    createEntry(
+      root,
+      {
+        title: '另一个条目',
+        summary: '不相关',
+        type: 'fact',
+        scope: 'agent',
+        tags: ['其他'],
+        body: 'other body',
+      },
+      NOW,
+    );
+
+    const results = searchEntries(root, { query: '索引', tags: ['记忆'] });
+    assert.equal(results.length, 1);
+    assert.equal(results[0]?.id, hit.meta.id);
+    assert.equal('body' in results[0]!, false);
+    assert.equal(searchEntries(root, { tags: ['不存在'] }).length, 0);
   });
 
   test('reads are isolated by repository root', () => {
