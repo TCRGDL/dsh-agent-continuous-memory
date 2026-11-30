@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Single-process test entry point.
  *
  * `node --test tests/` is the normal way to run this suite, but some restricted
@@ -57,3 +57,4 @@ import '../tests/e2e-system.test.ts';
 import '../tests/cli-backup-export.test.ts';
 import '../tests/cli-verify-matrix.test.ts';
 import '../tests/memory-repo.test.ts';
+import '../tests/host-bindings.test.ts';
