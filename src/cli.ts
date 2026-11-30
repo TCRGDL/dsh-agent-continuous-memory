@@ -25,6 +25,7 @@ import { INPUT_KINDS } from './core/memory-types.ts';
 import { kindOf, statusOf } from './core/meta.ts';
 import type { PolicyKey } from './core/memory-types.ts';
 import {
+  archiveEntry,
   createEntry,
   initMemoryRepo,
   loadRepo,
@@ -32,6 +33,8 @@ import {
   readIndex,
   scanEntries,
   searchEntries,
+  supersedeEntry,
+  updateEntry,
 } from './memory-repo/index.ts';
 import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from './memory-repo/types.ts';
 import type { EntryImportance, EntryScope, EntryStatus, EntryType } from './memory-repo/types.ts';
@@ -68,7 +71,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   persona: ['list', 'create', 'disable'],
   repo: ['init', 'show', 'context'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
-  memory: ['add', 'list', 'search', 'read', 'context'],
+  memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'supersede', 'update'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -111,6 +114,9 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     search: ['action', 'bindings', 'sessions', 'host', 'session', 'query', 'tags', 'scope', 'project', 'status', 'type', 'limit', 'json'],
     read: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'json'],
     context: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
+    archive: ['action', 'bindings', 'sessions', 'host', 'session', 'id'],
+    supersede: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'by'],
+    update: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'title', 'summary', 'tags', 'importance', 'body', 'status'],
   },
 };
 
@@ -873,6 +879,41 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'archive') {
+        const entry = archiveEntry(context.binding.repo_root, required(args, 'id'));
+        console.log(`${entry.meta.id}\t${entry.meta.status}`);
+        return 0;
+      }
+      if (action === 'supersede') {
+        const result = supersedeEntry(
+          context.binding.repo_root,
+          required(args, 'id'),
+          required(args, 'by'),
+        );
+        console.log(`${result.old.meta.id}\tsuperseded by\t${result.next.meta.id}`);
+        return 0;
+      }
+      if (action === 'update') {
+        const status = optional(args, 'status');
+        if (status !== undefined && status !== 'active' && status !== 'archived') {
+          throw new ValidationError('--status must be "active" or "archived"; use supersede for replacement');
+        }
+        const importance = optional(args, 'importance');
+        if (importance !== undefined && !ENTRY_IMPORTANCES.includes(importance as EntryImportance)) {
+          throw new ValidationError(`--importance must be one of ${ENTRY_IMPORTANCES.join(', ')}`);
+        }
+        const tags = optional(args, 'tags')?.split(',').map((tag) => tag.trim()).filter(Boolean);
+        const entry = updateEntry(context.binding.repo_root, required(args, 'id'), {
+          ...(optional(args, 'title') === undefined ? {} : { title: optional(args, 'title') }),
+          ...(optional(args, 'summary') === undefined ? {} : { summary: optional(args, 'summary') }),
+          ...(tags === undefined ? {} : { tags }),
+          ...(optional(args, 'body') === undefined ? {} : { body: optional(args, 'body') }),
+          ...(importance === undefined ? {} : { importance: importance as EntryImportance }),
+          ...(status === undefined ? {} : { status }),
+        });
+        console.log(`${entry.meta.id}\t${entry.meta.status}`);
+        return 0;
+      }
       if (action === 'read') {
         const entry = readEntry(context.binding.repo_root, required(args, 'id'));
         if (args['json']) {
@@ -1012,6 +1053,9 @@ function main(argv: readonly string[]): number {
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',
           '  memory   read --bindings <f> --sessions <f> --host <h> --session <id> --id <entry-id> [--json]',
+          '  memory   archive --bindings <f> --sessions <f> --host <h> --session <id> --id <entry-id>',
+          '  memory   supersede --bindings <f> --sessions <f> --host <h> --session <id> --id <old> --by <new>',
+          '  memory   update --bindings <f> --sessions <f> --host <h> --session <id> --id <entry-id> [--title <t>] [--summary <s>] [--tags a,b] [--importance high|normal|low] [--body <text>] [--status active|archived]',
           '  memory   context --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  host     init --bindings <file> --primary <agent-id>',
           '  host     bind --bindings <file> --preset <id> --agent <id> --repo <dir>',

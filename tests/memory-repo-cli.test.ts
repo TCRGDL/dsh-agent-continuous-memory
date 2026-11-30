@@ -112,6 +112,32 @@ describe('memory repo CLI', () => {
     assert.match(resolved.stdout, /P0 bytes:/);
   });
 
+  test('archive, supersede and update lifecycle entries', () => {
+    const s = setupSession();
+    const add = (title: string) => {
+      const result = run([
+        'memory', 'add', ...sessionArgs(s),
+        '--title', title, '--summary', title, '--type', 'decision',
+        '--scope', 'agent', '--body', title,
+      ]);
+      requireOk(result);
+      return result.stdout.trim().split(/\r?\n/)[0]!;
+    };
+    const oldId = add('old');
+    const newId = add('new');
+
+    requireOk(run(['memory', 'archive', ...sessionArgs(s), '--id', oldId]));
+    requireOk(run(['memory', 'supersede', ...sessionArgs(s), '--id', oldId, '--by', newId]));
+    requireOk(run(['memory', 'update', ...sessionArgs(s), '--id', newId, '--title', 'new title']));
+
+    const oldRead = JSON.parse(run(['memory', 'read', ...sessionArgs(s), '--id', oldId, '--json']).stdout);
+    assert.equal(oldRead.meta.status, 'superseded');
+    assert.equal(oldRead.meta.superseded_by, newId);
+    const newRead = JSON.parse(run(['memory', 'read', ...sessionArgs(s), '--id', newId, '--json']).stdout);
+    assert.equal(newRead.meta.title, 'new title');
+    assert.deepEqual(newRead.meta.supersedes, [oldId]);
+  });
+
   test('memory commands fail without a session binding', () => {
     const base = temp();
     const repo = join(base, 'feiyu');

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
+  archiveEntry,
   createEntry,
   initMemoryRepo,
   loadRepo,
@@ -12,6 +13,7 @@ import {
   repoPaths,
   scanEntries,
   searchEntries,
+  supersedeEntry,
   updateEntry,
 } from '../src/memory-repo/index.ts';
 
@@ -124,6 +126,36 @@ describe('per-Agent memory repository', () => {
     assert.equal(results[0]?.id, hit.meta.id);
     assert.equal('body' in results[0]!, false);
     assert.equal(searchEntries(root, { tags: ['不存在'] }).length, 0);
+  });
+
+  test('archive and supersede maintain lifecycle fields', () => {
+    const root = temp();
+    initMemoryRepo(root, 'agent_feiyu', { now: NOW });
+    const old = createEntry(root, {
+      title: 'old decision',
+      summary: 'will be superseded',
+      type: 'decision',
+      scope: 'agent',
+      body: 'old body',
+    }, NOW);
+    const next = createEntry(root, {
+      title: 'new decision',
+      summary: 'replacement',
+      type: 'decision',
+      scope: 'agent',
+      body: 'new body',
+    }, NOW);
+
+    const archived = archiveEntry(root, old.meta.id, NOW);
+    assert.equal(archived.meta.status, 'archived');
+    assert.equal(archiveEntry(root, old.meta.id, NOW).meta.status, 'archived');
+
+    const result = supersedeEntry(root, old.meta.id, next.meta.id, NOW);
+    assert.equal(result.old.meta.status, 'superseded');
+    assert.equal(result.old.meta.superseded_by, next.meta.id);
+    assert.deepEqual(result.next.meta.supersedes, [old.meta.id]);
+    assert.equal(searchEntries(root).length, 1);
+    assert.equal(searchEntries(root, { status: 'superseded' })[0]?.id, old.meta.id);
   });
 
   test('reads are isolated by repository root', () => {

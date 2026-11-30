@@ -390,3 +390,57 @@ export function updateEntry(root: string, id: string, patch: UpdateEntryInput, n
   rebuildIndex(loaded.root);
   return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
 }
+
+export function archiveEntry(root: string, id: string, now = new Date()): EntryRecord {
+  const existing = readEntry(root, id);
+  if (existing.meta.status === 'superseded') {
+    throw new ValidationError(`entry ${id} is superseded; archive is not applicable`);
+  }
+  if (existing.meta.status === 'archived') return existing;
+  return updateEntry(root, id, { status: 'archived' }, now);
+}
+
+/**
+ * Mark `oldId` superseded by `newId`.
+ *
+ * This is two file writes, not a distributed transaction. It validates both
+ * entries first and is idempotent for the same pair; a filesystem failure can
+ * still leave one side updated, which the next rebuild will expose.
+ */
+export function supersedeEntry(
+  root: string,
+  oldId: string,
+  newId: string,
+  now = new Date(),
+): { old: EntryRecord; next: EntryRecord } {
+  if (oldId === newId) throw new ValidationError('an entry cannot supersede itself');
+  const old = readEntry(root, oldId);
+  const next = readEntry(root, newId);
+  if (old.meta.superseded_by !== null && old.meta.superseded_by !== newId) {
+    throw new ValidationError(`entry ${oldId} is already superseded by ${old.meta.superseded_by}`);
+  }
+  if (next.meta.status === 'superseded') {
+    throw new ValidationError(`entry ${newId} is itself superseded`);
+  }
+  if (old.meta.status === 'superseded' && old.meta.superseded_by === newId) {
+    return { old, next };
+  }
+
+  const updatedNext = updateEntry(
+    root,
+    newId,
+    {
+      supersedes: next.meta.supersedes.includes(oldId)
+        ? next.meta.supersedes
+        : [...next.meta.supersedes, oldId],
+    },
+    now,
+  );
+  const updatedOld = updateEntry(
+    root,
+    oldId,
+    { status: 'superseded', superseded_by: newId },
+    now,
+  );
+  return { old: updatedOld, next: updatedNext };
+}

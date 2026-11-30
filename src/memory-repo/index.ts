@@ -27,6 +27,7 @@ export { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
 export { loadRepoContracts } from './contracts.ts';
 export type { RepoContracts } from './contracts.ts';
 export {
+  archiveEntry,
   createEntry,
   initMemoryRepo,
   loadRepo,
@@ -36,6 +37,7 @@ export {
   repoPaths,
   scanEntries,
   searchEntries,
+  supersedeEntry,
   updateEntry,
 } from './repo.ts';
 export type { EntrySearchQuery, InitRepoOptions } from './repo.ts';
