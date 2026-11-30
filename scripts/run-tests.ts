@@ -56,3 +56,4 @@ import '../tests/cli-readonly.test.ts';
 import '../tests/e2e-system.test.ts';
 import '../tests/cli-backup-export.test.ts';
 import '../tests/cli-verify-matrix.test.ts';
+import '../tests/memory-repo.test.ts';
