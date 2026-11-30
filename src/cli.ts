@@ -45,7 +45,7 @@ import {
   initSessionBindings,
   resolveSession,
 } from './host/sessions.ts';
-import { openSessionContext } from './host/context.ts';
+import { openSessionContext, renderSessionBootstrap } from './host/context.ts';
 import { loadRepoContracts } from './memory-repo/contracts.ts';
 
 interface Args {
@@ -845,12 +845,14 @@ function main(argv: readonly string[]): number {
       }
       if (action === 'context') {
         if (args['json']) {
-          console.log(JSON.stringify(context.contracts, null, 2));
+          console.log(JSON.stringify({
+            binding: context.binding,
+            preset: context.preset,
+            repo: context.repo,
+            contracts: context.contracts,
+          }, null, 2));
         } else {
-          console.log('# P0 strong rules');
-          console.log(context.contracts.strongRules);
-          console.log('\n# P1 handbook');
-          console.log(context.contracts.handbook);
+          console.log(renderSessionBootstrap(context));
         }
         return 0;
       }

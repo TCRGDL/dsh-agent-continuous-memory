@@ -87,6 +87,16 @@ describe('memory repo CLI', () => {
     assert.match(result.stdout, /Memory Handbook/);
   });
 
+  test('memory context renders P0/P1 without entries', () => {
+    const s = setupSession();
+    const result = run(['memory', 'context', ...sessionArgs(s)]);
+    requireOk(result);
+    assert.match(result.stdout, /agent_id: agent_feiyu/);
+    assert.match(result.stdout, /Strong Rules/);
+    assert.match(result.stdout, /Memory Handbook/);
+    assert.doesNotMatch(result.stdout, /evt-/);
+  });
+
   test('session resolve includes contracts', () => {
     const s = setupSession();
     const resolved = run(['host', 'session-resolve', ...sessionArgs(s)]);

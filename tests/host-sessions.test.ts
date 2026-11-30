@@ -14,6 +14,7 @@ import {
   resolveSession,
 } from '../src/host/sessions.ts';
 import { initMemoryRepo, loadRepoContracts } from '../src/memory-repo/index.ts';
+import { openSessionContext, renderSessionBootstrap } from '../src/host/context.ts';
 
 const dirs: string[] = [];
 function temp(): string {
@@ -59,6 +60,23 @@ describe('session -> preset -> repository binding', () => {
     const contracts = loadRepoContracts(resolved.binding.repo_root);
     assert.match(contracts.strongRules, /Strong Rules/);
     assert.match(contracts.handbook, /Memory Handbook/);
+  });
+
+  test('session bootstrap contains P0/P1 but no entry index', () => {
+    const s = setup();
+    bindSession(s.presetPath, s.sessionsPath, {
+      host: 'cli',
+      sessionId: 'session-1',
+      presetId: 'standard',
+      now: NOW,
+    });
+    const context = openSessionContext(s.presetPath, s.sessionsPath, 'cli', 'session-1');
+    const text = renderSessionBootstrap(context);
+    assert.match(text, /agent_id: agent_feiyu/);
+    assert.match(text, /Strong Rules/);
+    assert.match(text, /Memory Handbook/);
+    assert.doesNotMatch(text, /entries\//);
+    assert.doesNotMatch(text, /evt-/);
   });
 
   test('session binding is idempotent and refuses a silent rebind', () => {
