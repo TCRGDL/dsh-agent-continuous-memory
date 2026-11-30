@@ -24,6 +24,8 @@ export type {
   UpdateEntryInput,
 } from './types.ts';
 export { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
+export { loadRepoContracts } from './contracts.ts';
+export type { RepoContracts } from './contracts.ts';
 export {
   createEntry,
   initMemoryRepo,
@@ -34,5 +36,4 @@ export {
   repoPaths,
   scanEntries,
   updateEntry,
-} from './repo.ts';
-export type { InitRepoOptions } from './repo.ts';
+} from './repo.ts';export type { InitRepoOptions } from './repo.ts';

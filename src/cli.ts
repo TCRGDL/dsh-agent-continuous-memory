@@ -40,6 +40,12 @@ import {
   listPresetBindings,
   resolvePreset,
 } from './host/bindings.ts';
+import {
+  bindSession,
+  initSessionBindings,
+  resolveSession,
+} from './host/sessions.ts';
+import { loadRepoContracts } from './memory-repo/contracts.ts';
 
 interface Args {
   [key: string]: string | boolean | undefined;
@@ -58,8 +64,8 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'add', 'list', 'read'],
-  host: ['init', 'bind', 'resolve', 'list'],
+  repo: ['init', 'show', 'add', 'list', 'read', 'context'],
+  host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -88,12 +94,16 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     add: ['action', 'repo', 'title', 'summary', 'type', 'scope', 'project', 'tags', 'body', 'importance'],
     list: ['action', 'repo', 'json'],
     read: ['action', 'repo', 'id', 'json'],
+    context: ['action', 'repo', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
     bind: ['action', 'bindings', 'preset', 'agent', 'repo'],
     resolve: ['action', 'bindings', 'preset', 'json'],
     list: ['action', 'bindings', 'json'],
+    'session-init': ['action', 'sessions'],
+    'session-bind': ['action', 'bindings', 'sessions', 'host', 'session', 'preset'],
+    'session-resolve': ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
   },
 };
 
@@ -805,20 +815,32 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'context') {
+        const contracts = loadRepoContracts(repoRoot);
+        if (args['json']) {
+          console.log(JSON.stringify(contracts, null, 2));
+        } else {
+          console.log('# P0 strong rules');
+          console.log(contracts.strongRules);
+          console.log('\n# P1 handbook');
+          console.log(contracts.handbook);
+        }
+        return 0;
+      }
       throw new UsageError(`unsupported repo action: ${action}`);
     }
 
     case 'host': {
       const action = strictAction('host', args);
-      const bindingsPath = required(args, 'bindings');
       if (action === 'init') {
-        const file = initHostBindings(bindingsPath, required(args, 'primary'));
-        console.log(`bindings initialised: ${bindingsPath}`);
+        const path = required(args, 'bindings');
+        const file = initHostBindings(path, required(args, 'primary'));
+        console.log(`bindings initialised: ${path}`);
         console.log(`primary agent: ${file.primary_agent_id}`);
         return 0;
       }
       if (action === 'bind') {
-        const binding = bindPreset(bindingsPath, {
+        const binding = bindPreset(required(args, 'bindings'), {
           presetId: required(args, 'preset'),
           agentId: required(args, 'agent'),
           repoRoot: required(args, 'repo'),
@@ -828,7 +850,7 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'resolve') {
-        const resolved = resolvePreset(bindingsPath, required(args, 'preset'));
+        const resolved = resolvePreset(required(args, 'bindings'), required(args, 'preset'));
         if (args['json']) {
           console.log(JSON.stringify(resolved, null, 2));
         } else {
@@ -839,13 +861,55 @@ function main(argv: readonly string[]): number {
         return 0;
       }
       if (action === 'list') {
-        const bindings = listPresetBindings(bindingsPath);
+        const bindings = listPresetBindings(required(args, 'bindings'));
         if (args['json']) {
           console.log(JSON.stringify(bindings, null, 2));
         } else {
           for (const binding of bindings) {
             console.log(`${binding.preset_id}\t${binding.agent_id}\t${binding.repo_root}`);
           }
+        }
+        return 0;
+      }
+      if (action === 'session-init') {
+        const file = initSessionBindings(required(args, 'sessions'));
+        console.log(`session bindings initialised: ${required(args, 'sessions')}`);
+        console.log(`bindings: ${file.bindings.length}`);
+        return 0;
+      }
+      if (action === 'session-bind') {
+        const binding = bindSession(
+          required(args, 'bindings'),
+          required(args, 'sessions'),
+          {
+            host: required(args, 'host'),
+            sessionId: required(args, 'session'),
+            presetId: required(args, 'preset'),
+          },
+        );
+        console.log(`session bound: ${binding.host}/${binding.session_id}`);
+        console.log(`preset: ${binding.preset_id}`);
+        console.log(`agent: ${binding.agent_id}`);
+        console.log(`repo: ${binding.repo_root}`);
+        return 0;
+      }
+      if (action === 'session-resolve') {
+        const resolved = resolveSession(
+          required(args, 'bindings'),
+          required(args, 'sessions'),
+          required(args, 'host'),
+          required(args, 'session'),
+        );
+        const contracts = loadRepoContracts(resolved.binding.repo_root);
+        if (args['json']) {
+          console.log(JSON.stringify({ ...resolved, contracts }, null, 2));
+        } else {
+          console.log(`session: ${resolved.binding.host}/${resolved.binding.session_id}`);
+          console.log(`preset: ${resolved.binding.preset_id}`);
+          console.log(`agent: ${resolved.repo.agent_id}`);
+          console.log(`repo: ${resolved.binding.repo_root}`);
+          console.log(`P0 bytes: ${Buffer.byteLength(contracts.strongRules, 'utf8')}`);
+          console.log(`P1 bytes: ${Buffer.byteLength(contracts.handbook, 'utf8')}`);
         }
         return 0;
       }
@@ -878,10 +942,14 @@ function main(argv: readonly string[]): number {
           '  repo     add --repo <dir> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  repo     list --repo <dir> [--json]',
           '  repo     read --repo <dir> --id <entry-id> [--json]',
+          '  repo     context --repo <dir> [--json]',
           '  host     init --bindings <file> --primary <agent-id>',
           '  host     bind --bindings <file> --preset <id> --agent <id> --repo <dir>',
           '  host     resolve --bindings <file> --preset <id> [--json]',
           '  host     list --bindings <file> [--json]',
+          '  host     session-init --sessions <file>',
+          '  host     session-bind --bindings <file> --sessions <file> --host <host> --session <id> --preset <id>',
+          '  host     session-resolve --bindings <file> --sessions <file> --host <host> --session <id> [--json]',
           '',
           'export is an optimistic double-scan, not an atomic snapshot; verify only checks',
           'structure and hashes — restore/import is not implemented in this stage.',

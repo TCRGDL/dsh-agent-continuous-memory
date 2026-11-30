@@ -68,6 +68,38 @@ describe('memory repo CLI', () => {
     assert.equal(out.repo.agent_id, 'agent_feiyu');
   });
 
+  test('loads P0/P1 through repo context', () => {
+    const base = temp();
+    const repo = join(base, 'feiyu');
+    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
+    const result = run(['repo', 'context', '--repo', repo]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Strong Rules/);
+    assert.match(result.stdout, /Memory Handbook/);
+  });
+
+  test('session bind and resolve include contracts', () => {
+    const base = temp();
+    const repo = join(base, 'feiyu');
+    const bindings = join(base, 'host', 'presets.json');
+    const sessions = join(base, 'host', 'sessions.json');
+    assert.equal(run(['repo', 'init', '--repo', repo, '--agent', 'agent_feiyu']).status, 0);
+    assert.equal(run(['host', 'init', '--bindings', bindings, '--primary', 'agent_feiyu']).status, 0);
+    assert.equal(
+      run(['host', 'bind', '--bindings', bindings, '--preset', 'standard', '--agent', 'agent_feiyu', '--repo', repo]).status,
+      0,
+    );
+    assert.equal(run(['host', 'session-init', '--sessions', sessions]).status, 0);
+    assert.equal(
+      run(['host', 'session-bind', '--bindings', bindings, '--sessions', sessions, '--host', 'cli', '--session', 's1', '--preset', 'standard']).status,
+      0,
+    );
+    const resolved = run(['host', 'session-resolve', '--bindings', bindings, '--sessions', sessions, '--host', 'cli', '--session', 's1']);
+    assert.equal(resolved.status, 0, resolved.stderr);
+    assert.match(resolved.stdout, /agent_feiyu/);
+    assert.match(resolved.stdout, /P0 bytes:/);
+  });
+
   test('invalid entry scope fails without creating a file', () => {
     const base = temp();
     const repo = join(base, 'feiyu');
