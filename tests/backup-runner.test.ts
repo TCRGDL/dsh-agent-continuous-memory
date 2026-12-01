@@ -48,6 +48,29 @@ describe('backup runner', () => {
     assert.equal(latest.files, 5);
   });
 
+  test('if-due skips a fresh backup and runs after the interval', () => {
+    const root = repo();
+    const out = join(temp(), 'backups');
+    const first = runRepoBackup({ repoRoot: root, outDir: out, now: NOW, ifDueHours: 24 });
+    assert.equal(first.skipped, false);
+    const skipped = runRepoBackup({
+      repoRoot: root,
+      outDir: out,
+      now: new Date('2026-12-02T01:00:00.000Z'),
+      ifDueHours: 24,
+    });
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.file, first.file);
+    const due = runRepoBackup({
+      repoRoot: root,
+      outDir: out,
+      now: new Date('2026-12-03T02:00:00.000Z'),
+      ifDueHours: 24,
+    });
+    assert.equal(due.skipped, false);
+    assert.notEqual(due.file, first.file);
+  });
+
   test('keeps the newest N archives and never prunes before verification', () => {
     const root = repo();
     const out = join(temp(), 'backups');
