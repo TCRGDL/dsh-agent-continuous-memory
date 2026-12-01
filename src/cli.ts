@@ -28,6 +28,7 @@ import type { PolicyKey } from './core/memory-types.ts';
 import {
   archiveEntry,
   checkRepo,
+  compactTombstones,
   createEntry,
   deleteEntry,
   gcTombstonedEntries,
@@ -72,7 +73,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'check', 'backup', 'export', 'verify', 'restore', 'gc'],
+  repo: ['init', 'show', 'check', 'backup', 'export', 'verify', 'restore', 'gc', 'compact'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
   memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'delete', 'supersede', 'update'],
 };
@@ -106,6 +107,7 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     restore: ['action', 'file', 'repo', 'current', 'json'],
     gc: ['action', 'repo', 'json'],
     check: ['action', 'repo', 'json'],
+    compact: ['action', 'repo', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
@@ -812,6 +814,12 @@ function main(argv: readonly string[]): number {
         }
         return report.valid ? 0 : 3;
       }
+      if (action === 'compact') {
+        const result = compactTombstones(required(args, 'repo'));
+        if (args['json']) console.log(JSON.stringify(result, null, 2));
+        else console.log(`moved: ${result.moved}; ledger: ${result.ledger}`);
+        return 0;
+      }
       if (action === 'gc') {
         const removed = gcTombstonedEntries(required(args, 'repo'));
         if (args['json']) console.log(JSON.stringify({ removed }, null, 2));
@@ -1113,6 +1121,7 @@ function main(argv: readonly string[]): number {
           '  repo     verify --file <file.zip> [--json]',
           '  repo     restore --file <file.zip> --repo <new-dir> [--current <current-repo>] [--json]',
           '  repo     gc --repo <dir> [--json]',
+          '  repo     compact --repo <dir> [--json]',
           '  repo     check --repo <dir> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',

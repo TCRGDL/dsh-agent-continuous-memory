@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
+  checkRepo,
+  compactTombstones,
   createEntry,
   createRepoArchive,
   deleteEntry,
@@ -14,6 +16,7 @@ import {
   readTombstones,
   restoreRepoBackup,
   scanEntries,
+  verifyRepoArchive,
 } from '../src/memory-repo/index.ts';
 
 const dirs: string[] = [];
@@ -64,6 +67,37 @@ describe('Entry deletion tombstones', () => {
       }, NOW),
       { name: 'ValidationError' },
     );
+  });
+
+  test('compacting tombstones keeps deletion authority in one ledger', () => {
+    const { root, id } = setup();
+    deleteEntry(root, id, NOW);
+    assert.equal(existsSync(join(root, 'tombstones', `${id}.json`)), true);
+    assert.deepEqual(compactTombstones(root), { moved: 1, ledger: 1 });
+    assert.equal(existsSync(join(root, 'tombstones', `${id}.json`)), false);
+    assert.equal(existsSync(join(root, 'tombstones', 'ledger.jsonl')), true);
+    assert.equal(readTombstones(root).length, 1);
+    assert.equal(scanEntries(root).length, 0);
+    assert.equal(checkRepo(root).valid, true);
+    assert.throws(
+      () => createEntry(root, {
+        id,
+        title: 'resurrected',
+        summary: 'must fail',
+        type: 'fact',
+        scope: 'agent',
+        body: 'no',
+      }, NOW),
+      { name: 'ValidationError' },
+    );
+    const base = temp();
+    const backup = join(base, 'after-compact.zip');
+    createRepoArchive('backup', root, backup, NOW);
+    assert.equal(verifyRepoArchive(backup).valid, true);
+    const restored = join(base, 'restored');
+    restoreRepoBackup(backup, restored, { currentRoot: root });
+    assert.equal(readTombstones(restored).length, 1);
+    assert.throws(() => readEntry(restored, id), { name: 'NotFoundError' });
   });
 
   test('restoring an old backup cannot resurrect a currently deleted Entry', () => {

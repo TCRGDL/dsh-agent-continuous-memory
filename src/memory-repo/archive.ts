@@ -8,7 +8,7 @@ import { sha256 } from '../core/hash.ts';
 import { readArchiveBounded } from '../backup/read-archive.ts';
 import { crc32, createZip } from '../review/zip.ts';
 import { parseEntryFile } from './frontmatter.ts';
-import { parseTombstone, readTombstones } from './tombstones.ts';
+import { parseTombstone, parseTombstoneLedger, readTombstones, writeTombstoneLedger } from './tombstones.ts';
 import type { TombstoneRecord } from './tombstones.ts';
 import { loadRepo, readIndex, rebuildIndex, repoPaths, scanEntries } from './repo.ts';
 
@@ -66,7 +66,7 @@ function safeArchivePath(path: string): void {
 function allowedPath(kind: RepoArchiveKind, path: string): boolean {
   safeArchivePath(path);
   if (path === 'index.json') return true;
-  const tombstone = path.startsWith('tombstones/') && path.endsWith('.json');
+  const tombstone = path === 'tombstones/ledger.jsonl' || (path.startsWith('tombstones/') && path.endsWith('.json'));
   if (kind === 'export') {
     return (path.startsWith('entries/') && path.endsWith('.md')) || tombstone;
   }
@@ -107,8 +107,10 @@ function collectFiles(
     add(entry.path);
   }
   for (const tombstone of readTombstones(root)) {
-    add(`tombstones/${tombstone.id}.json`);
+    const relative = `tombstones/${tombstone.id}.json`;
+    if (lstatOrNull(join(root, relative)) !== null) add(relative);
   }
+  if (lstatOrNull(join(root, 'tombstones', 'ledger.jsonl')) !== null) add('tombstones/ledger.jsonl');
   add('index.json');
   if (paths.size > REPO_ARCHIVE_LIMITS.maxFiles) throw new IntegrityError('archive has too many files');
 
@@ -372,19 +374,25 @@ export function verifyRepoArchive(path: string): RepoArchiveReport {
     }
     const tombstoneIds = new Set<string>();
     let maxTombstoneEpoch = 0;
+    const checkRecord = (record: TombstoneRecord, label: string): void => {
+      if (record.agent_id !== manifest.source_agent_id) errors.push(`tombstone ${record.id} belongs to another agent`);
+      if (tombstoneIds.has(record.id)) errors.push(`duplicate tombstone ${record.id}`);
+      tombstoneIds.add(record.id);
+      maxTombstoneEpoch = Math.max(maxTombstoneEpoch, record.epoch);
+      if (entryFiles.has(record.path)) errors.push(`deleted entry is still present: ${record.path}`);
+      if (label !== record.id) errors.push(`tombstone id does not match its filename: ${label}`);
+    };
     for (const [name, data] of entries) {
       if (!name.startsWith('tombstones/')) continue;
-      const id = name.slice('tombstones/'.length, -'.json'.length);
       try {
-        const record = parseTombstone(data.toString('utf8'), id);
-        if (record.agent_id !== manifest.source_agent_id) {
-          errors.push(`tombstone ${id} belongs to another agent`);
+        if (name === 'tombstones/ledger.jsonl') {
+          for (const record of parseTombstoneLedger(data.toString('utf8'))) checkRecord(record, record.id);
+        } else {
+          const id = name.slice('tombstones/'.length, -'.json'.length);
+          checkRecord(parseTombstone(data.toString('utf8'), id), id);
         }
-        if (tombstoneIds.has(id)) errors.push(`duplicate tombstone ${id}`);
-        tombstoneIds.add(id);
-        if (entryFiles.has(record.path)) errors.push(`deleted entry is still present: ${record.path}`);
       } catch (error) {
-        errors.push(`tombstone ${id} is invalid: ${error instanceof Error ? error.message : String(error)}`);
+        errors.push(`tombstone ${name} is invalid: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     const indexBytes = entries.get('index.json');
@@ -533,6 +541,12 @@ export function restoreRepoBackup(
   const archiveTombstones = new Map<string, TombstoneRecord>();
   for (const [name, data] of files) {
     if (!name.startsWith('tombstones/')) continue;
+    if (name === 'tombstones/ledger.jsonl') {
+      for (const record of parseTombstoneLedger(data.toString('utf8'))) {
+        archiveTombstones.set(record.id, record);
+      }
+      continue;
+    }
     const id = name.slice('tombstones/'.length, -'.json'.length);
     archiveTombstones.set(id, parseTombstone(data.toString('utf8'), id));
   }

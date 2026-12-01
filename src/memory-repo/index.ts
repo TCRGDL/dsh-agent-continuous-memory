@@ -60,10 +60,14 @@ export {
   updateEntry,
 } from './repo.ts';
 export {
+  compactTombstones,
   parseTombstone,
+  parseTombstoneLedger,
   readTombstones,
   TOMBSTONE_FORMAT,
+  TOMBSTONE_LEDGER,
   TOMBSTONE_VERSION,
+  writeTombstoneLedger,
 } from './tombstones.ts';
 export type { TombstoneRecord } from './tombstones.ts';
 export type { EntrySearchQuery, InitRepoOptions, RepoCheckReport } from './repo.ts';

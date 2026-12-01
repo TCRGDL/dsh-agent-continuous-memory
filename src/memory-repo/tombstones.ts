@@ -2,11 +2,13 @@ import { join } from 'node:path';
 import { readdirSync, unlinkSync } from 'node:fs';
 import { IntegrityError, NotFoundError, ValidationError } from '../core/errors.ts';
 import { ensureSafeSubdir, lstatOrNull, readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
+import { withFileLock } from '../core/file-lock.ts';
 import { sha256 } from '../core/hash.ts';
 import { assertAgentId } from '../core/access-policy.ts';
 
 export const TOMBSTONE_FORMAT = 'agentmemory-entry-tombstone' as const;
 export const TOMBSTONE_VERSION = 1 as const;
+export const TOMBSTONE_LEDGER = 'ledger.jsonl' as const;
 const TOMBSTONE_FIELDS = new Set([
   'format',
   'format_version',
@@ -87,20 +89,83 @@ export function parseTombstone(text: string, expectedId?: string): TombstoneReco
   return value as unknown as TombstoneRecord;
 }
 
+export function parseTombstoneLedger(text: string): TombstoneRecord[] {
+  const records: TombstoneRecord[] = [];
+  const lines = text.split('\n');
+  for (const [index, line] of lines.entries()) {
+    if (line === '') continue;
+    try {
+      records.push(parseTombstone(line));
+    } catch (error) {
+      throw new IntegrityError(`ledger line ${index + 1} is invalid: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return records;
+}
+
+function insertUnique(records: Map<string, TombstoneRecord>, record: TombstoneRecord): void {
+  const previous = records.get(record.id);
+  if (previous === undefined) {
+    records.set(record.id, record);
+    return;
+  }
+  if (
+    previous.epoch !== record.epoch ||
+    previous.agent_id !== record.agent_id ||
+    previous.deleted_at !== record.deleted_at ||
+    previous.path !== record.path ||
+    previous.sha256 !== record.sha256 ||
+    previous.bytes !== record.bytes
+  ) {
+    throw new IntegrityError(`conflicting tombstones for ${record.id}`);
+  }
+}
+
 export function readTombstones(root: string): TombstoneRecord[] {
   const dir = ensureSafeSubdir(root, ['tombstones'], false);
   if (dir === null) return [];
-  const records: TombstoneRecord[] = [];
+  const records = new Map<string, TombstoneRecord>();
+  const ledgerPath = join(dir, TOMBSTONE_LEDGER);
+  if (lstatOrNull(ledgerPath) !== null) {
+    const text = readFileVerified(ledgerPath, TOMBSTONE_LEDGER).toString('utf8');
+    for (const record of parseTombstoneLedger(text)) insertUnique(records, record);
+  }
   for (const name of readdirSync(dir).sort()) {
+    if (name === TOMBSTONE_LEDGER) continue;
     if (!name.endsWith('.json') || name.startsWith('.')) {
       throw new IntegrityError(`unexpected file in tombstones/: ${name}`);
     }
     const id = name.slice(0, -'.json'.length);
     const path = join(dir, name);
     const data = readFileVerified(path, `tombstone ${id}`).toString('utf8');
-    records.push(parseTombstone(data, id));
+    insertUnique(records, parseTombstone(data, id));
   }
-  return records;
+  return [...records.values()].sort((left, right) => left.epoch - right.epoch || left.id.localeCompare(right.id));
+}
+
+export function writeTombstoneLedger(root: string, records: readonly TombstoneRecord[]): void {
+  const dir = ensureSafeSubdir(root, ['tombstones'], true);
+  if (dir === null) throw new IntegrityError('could not create tombstones directory');
+  const sorted = [...records].sort((left, right) => left.epoch - right.epoch || left.id.localeCompare(right.id));
+  writeFileAtomic(
+    dir,
+    TOMBSTONE_LEDGER,
+    sorted.map((record) => JSON.stringify(record)).join('\n') + (sorted.length === 0 ? '' : '\n'),
+  );
+}
+
+/** Move per-Entry tombstones into the compacted ledger without dropping records. */
+export function compactTombstones(root: string): { moved: number; ledger: number } {
+  return withFileLock(root, () => {
+    const all = readTombstones(root);
+    const dir = ensureSafeSubdir(root, ['tombstones'], false);
+    if (dir === null) return { moved: 0, ledger: 0 };
+    const individuals = readdirSync(dir).filter((name) => name.endsWith('.json') && !name.startsWith('.'));
+    if (individuals.length === 0) return { moved: 0, ledger: all.length };
+    writeTombstoneLedger(root, all);
+    for (const name of individuals) unlinkSync(join(dir, name));
+    return { moved: individuals.length, ledger: all.length };
+  });
 }
 
 export function tombstonePath(root: string, id: string): string {
@@ -116,6 +181,9 @@ export function writeTombstone(root: string, record: TombstoneRecord): void {
   if (dir === null) throw new IntegrityError('could not create tombstones directory');
   const path = tombstonePath(root, record.id);
   if (lstatOrNull(path) !== null) throw new ValidationError(`entry is already deleted: ${record.id}`);
+  if (readTombstones(root).some((existing) => existing.id === record.id)) {
+    throw new ValidationError(`entry is already deleted: ${record.id}`);
+  }
   writeFileAtomic(dir, `${record.id}.json`, JSON.stringify(record, null, 2) + '\n');
 }
 

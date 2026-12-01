@@ -501,6 +501,10 @@ export function createEntry(root: string, input: CreateEntryInput, now = new Dat
 function createEntryUnlocked(root: string, input: CreateEntryInput, now: Date): EntryRecord {
   const loaded = loadRepo(root);
   const { meta, body, text } = buildMeta(input, now);
+  const deleted = new Set(readTombstones(loaded.root).map((tombstone) => tombstone.id));
+  if (deleted.has(meta.id)) {
+    throw new ValidationError(`entry id was deleted and cannot be reused: ${meta.id}`);
+  }
   let directory: string;
   if (meta.scope === 'project') {
     const project = meta.project;
