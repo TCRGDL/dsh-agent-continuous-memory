@@ -183,12 +183,34 @@ window.__ModuleLoader__.load({
       );
     }
 
+    class Boundary extends React.Component {
+      constructor(props) { super(props); this.state = { error: undefined }; }
+      static getDerivedStateFromError(error) { return { error }; }
+      render() {
+        if (this.state.error) {
+          return h('pre', {
+            style: {
+              margin: 0,
+              padding: '12px',
+              whiteSpace: 'pre-wrap',
+              color: 'var(--dsw-alias-danger, #ff6b6b)',
+              background: 'var(--dsw-alias-bg-secondary, #171717)',
+              borderRadius: '8px',
+              fontSize: '12px',
+            },
+          }, String(this.state.error && (this.state.error.stack || this.state.error.message || this.state.error)));
+        }
+        return this.props.children;
+      }
+    }
+
     return {
-      inject: ['slots', 'configForms', 'uiWorkspace'],
+      inject: ['slots', 'configForms'],
       apply(ctx) {
-        const pickDirectory = () => ctx.uiWorkspace.pickDirectory();
+        const uiWorkspace = ctx.get('uiWorkspace');
+        const pickDirectory = uiWorkspace === undefined ? undefined : () => uiWorkspace.pickDirectory();
         function ConfigPage(props) {
-          return h(AgentMemoryConfig, { ...props, pickDirectory });
+          return h(Boundary, null, h(AgentMemoryConfig, { ...props, pickDirectory }));
         }
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
