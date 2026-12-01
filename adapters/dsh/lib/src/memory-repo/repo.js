@@ -1,0 +1,440 @@
+import { randomBytes } from 'node:crypto';
+import { lstatSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
+import { assertAgentId } from "../core/access-policy.js";
+import { IntegrityError, NotFoundError, SecurityError, ValidationError } from "../core/errors.js";
+import { ensureRootDir, ensureSafeSubdir, realPath, lstatOrNull, readFileVerified, writeExclusive, writeFileAtomic, } from "../core/fs-safe.js";
+import { parseEntryFile, serializeEntryFile } from "./frontmatter.js";
+import { DEFAULT_TEMPLATE_VERSION, ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES, INDEX_VERSION, REPO_FORMAT, REPO_FORMAT_VERSION, } from "./types.js";
+const STRONG_RULES_TEMPLATE = `# Strong Rules
+
+<!-- P0: rules confirmed by the user for this Agent. -->
+
+- This repository belongs to one Agent.
+- Never read or write another Agent's repository.
+`;
+const HANDBOOK_TEMPLATE = `# Memory Handbook
+
+<!-- P1: how this Agent uses the memory repository. -->
+
+New windows read P0/P1 only. Query \`index.json\` only when the task needs history.
+`;
+function isoNow(at) {
+    return at.toISOString();
+}
+function idTimestamp(at) {
+    const y = at.getUTCFullYear();
+    const m = String(at.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(at.getUTCDate()).padStart(2, '0');
+    return `${y}${m}${d}`;
+}
+function newEntryId(at) {
+    return `evt-${idTimestamp(at)}-${randomBytes(6).toString('hex')}`;
+}
+function assertIso(value, field) {
+    if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+        throw new ValidationError(`${field} must be an ISO timestamp`);
+    }
+    return value;
+}
+function onlyKeys(value, allowed, label) {
+    for (const key of Object.keys(value)) {
+        if (!allowed.includes(key))
+            throw new ValidationError(`${label} has an unknown field: ${key}`);
+    }
+}
+export function repoPaths(root) {
+    return {
+        repo: join(root, 'repo.json'),
+        contracts: join(root, 'contracts'),
+        strongRules: join(root, 'contracts', 'strong-rules.md'),
+        handbook: join(root, 'contracts', 'handbook.md'),
+        entries: join(root, 'entries'),
+        agentEntries: join(root, 'entries', 'agent'),
+        projectEntries: join(root, 'entries', 'project'),
+        index: join(root, 'index.json'),
+    };
+}
+export function loadRepo(root) {
+    const stat = lstatOrNull(root);
+    if (stat === null) {
+        throw new NotFoundError(`memory repository not found at ${root}`);
+    }
+    if (stat.isSymbolicLink()) {
+        throw new SecurityError(`refusing a symlinked repository root: ${root}`);
+    }
+    if (!stat.isDirectory()) {
+        throw new NotFoundError(`memory repository not found at ${root}`);
+    }
+    const absolute = realPath(root);
+    const repoPath = repoPaths(absolute).repo;
+    if (lstatOrNull(repoPath) === null) {
+        throw new NotFoundError(`memory repository not found at ${absolute}`);
+    }
+    const bytes = readFileVerified(repoPath, 'repo.json');
+    let raw;
+    try {
+        raw = JSON.parse(bytes.toString('utf8'));
+    }
+    catch {
+        throw new IntegrityError('repo.json is not valid JSON');
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new IntegrityError('repo.json must be an object');
+    }
+    const value = raw;
+    onlyKeys(value, ['format', 'format_version', 'agent_id', 'template_version', 'created_at'], 'repo.json');
+    if (value['format'] !== REPO_FORMAT)
+        throw new IntegrityError(`repo.json.format must be "${REPO_FORMAT}"`);
+    if (value['format_version'] !== REPO_FORMAT_VERSION) {
+        throw new IntegrityError(`repo.json.format_version must be ${REPO_FORMAT_VERSION}`);
+    }
+    const agentId = assertAgentId(value['agent_id']);
+    if (typeof value['template_version'] !== 'string' || value['template_version'].trim() === '') {
+        throw new IntegrityError('repo.json.template_version must be a non-empty string');
+    }
+    const createdAt = assertIso(value['created_at'], 'repo.json.created_at');
+    return {
+        root: absolute,
+        record: {
+            format: REPO_FORMAT,
+            format_version: REPO_FORMAT_VERSION,
+            agent_id: agentId,
+            template_version: value['template_version'],
+            created_at: createdAt,
+        },
+    };
+}
+export function initMemoryRepo(root, agentId, options = {}) {
+    const id = assertAgentId(agentId);
+    if (lstatOrNull(root)?.isSymbolicLink() === true) {
+        throw new SecurityError(`refusing to initialize a repository through a symlink: ${root}`);
+    }
+    const absolute = ensureRootDir(root);
+    if (lstatOrNull(repoPaths(absolute).repo) !== null) {
+        throw new ValidationError(`memory repository already exists at ${absolute}`);
+    }
+    const now = options.now ?? new Date();
+    const record = {
+        format: REPO_FORMAT,
+        format_version: REPO_FORMAT_VERSION,
+        agent_id: id,
+        template_version: options.templateVersion ?? DEFAULT_TEMPLATE_VERSION,
+        created_at: isoNow(now),
+    };
+    ensureSafeSubdir(absolute, ['contracts'], true);
+    ensureSafeSubdir(absolute, ['entries', 'agent'], true);
+    ensureSafeSubdir(absolute, ['entries', 'project'], true);
+    writeExclusive(repoPaths(absolute).strongRules, STRONG_RULES_TEMPLATE);
+    writeExclusive(repoPaths(absolute).handbook, HANDBOOK_TEMPLATE);
+    writeFileAtomic(absolute, 'repo.json', JSON.stringify(record, null, 2) + '\n');
+    writeFileAtomic(absolute, 'index.json', JSON.stringify({ version: INDEX_VERSION, updated_at: record.created_at, entries: [] }, null, 2) + '\n');
+    return record;
+}
+function assertEntryPath(meta, path, sourcePath) {
+    const expectedPrefix = meta.scope === 'agent'
+        ? 'entries/agent/'
+        : `entries/project/${meta.project}/`;
+    if (!path.startsWith(expectedPrefix) || !path.endsWith('.md')) {
+        throw new IntegrityError(`${sourcePath}: entry path does not match scope/project`);
+    }
+    const name = path.slice(expectedPrefix.length);
+    if (name.includes('/') || name !== `${meta.id}.md`) {
+        throw new IntegrityError(`${sourcePath}: entry filename does not match id`);
+    }
+}
+function walkEntryDir(root, dir, out) {
+    if (lstatOrNull(dir) === null)
+        return;
+    const directory = lstatSync(dir);
+    if (directory.isSymbolicLink())
+        throw new SecurityError(`refusing to scan linked directory: ${dir}`);
+    if (!directory.isDirectory())
+        throw new SecurityError(`expected an entry directory: ${dir}`);
+    for (const name of readdirSync(dir).sort()) {
+        if (name.startsWith('.'))
+            continue;
+        const filePath = join(dir, name);
+        const stat = lstatSync(filePath);
+        if (stat.isSymbolicLink())
+            throw new SecurityError(`refusing to read linked entry: ${filePath}`);
+        if (stat.isDirectory()) {
+            walkEntryDir(root, filePath, out);
+            continue;
+        }
+        if (!stat.isFile() || !name.endsWith('.md'))
+            continue;
+        const relativePath = relative(root, filePath).split(sep).join('/');
+        const text = readFileVerified(filePath, `entry ${relativePath}`).toString('utf8');
+        const parsed = parseEntryFile(text, relativePath);
+        assertEntryPath(parsed.meta, relativePath, relativePath);
+        out.push({ meta: parsed.meta, body: parsed.body, path: relativePath, filePath });
+    }
+}
+export function scanEntries(root) {
+    const loaded = loadRepo(root);
+    const agentDir = ensureSafeSubdir(loaded.root, ['entries', 'agent'], false);
+    const projectDir = ensureSafeSubdir(loaded.root, ['entries', 'project'], false);
+    if (agentDir === null || projectDir === null) {
+        throw new IntegrityError('entries/agent or entries/project is missing');
+    }
+    const out = [];
+    walkEntryDir(loaded.root, agentDir, out);
+    walkEntryDir(loaded.root, projectDir, out);
+    const seen = new Set();
+    for (const entry of out) {
+        if (seen.has(entry.meta.id))
+            throw new IntegrityError(`duplicate entry id: ${entry.meta.id}`);
+        seen.add(entry.meta.id);
+    }
+    return out.sort((left, right) => left.meta.id.localeCompare(right.meta.id));
+}
+export function rebuildIndex(root, now = new Date()) {
+    const loaded = loadRepo(root);
+    const entries = scanEntries(loaded.root).map((entry) => ({
+        ...entry.meta,
+        path: entry.path,
+    }));
+    const index = {
+        version: INDEX_VERSION,
+        updated_at: isoNow(now),
+        entries,
+    };
+    writeFileAtomic(loaded.root, 'index.json', JSON.stringify(index, null, 2) + '\n');
+    return index;
+}
+export function readIndex(root) {
+    const loaded = loadRepo(root);
+    const path = repoPaths(loaded.root).index;
+    if (lstatOrNull(path) === null)
+        throw new NotFoundError('index.json does not exist');
+    let raw;
+    try {
+        raw = JSON.parse(readFileVerified(path, 'index.json').toString('utf8'));
+    }
+    catch {
+        throw new IntegrityError('index.json is not valid JSON');
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new IntegrityError('index.json must be an object');
+    }
+    const value = raw;
+    if (value['version'] !== INDEX_VERSION) {
+        throw new IntegrityError(`index.json.version must be ${INDEX_VERSION}`);
+    }
+    if (typeof value['updated_at'] !== 'string' || Number.isNaN(Date.parse(value['updated_at']))) {
+        throw new IntegrityError('index.json.updated_at must be an ISO timestamp');
+    }
+    if (!Array.isArray(value['entries'])) {
+        throw new IntegrityError('index.json.entries must be an array');
+    }
+    for (const [index, entry] of value['entries'].entries()) {
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+            throw new IntegrityError(`index.json.entries[${index}] must be an object`);
+        }
+        const row = entry;
+        for (const field of ['id', 'title', 'summary', 'type', 'scope', 'status', 'path']) {
+            if (typeof row[field] !== 'string') {
+                throw new IntegrityError(`index.json.entries[${index}].${field} must be a string`);
+            }
+        }
+        if (!ENTRY_TYPES.includes(row['type'])) {
+            throw new IntegrityError(`index.json.entries[${index}].type is invalid`);
+        }
+        if (!ENTRY_SCOPES.includes(row['scope'])) {
+            throw new IntegrityError(`index.json.entries[${index}].scope is invalid`);
+        }
+        if (!ENTRY_STATUSES.includes(row['status'])) {
+            throw new IntegrityError(`index.json.entries[${index}].status is invalid`);
+        }
+        if (!ENTRY_IMPORTANCES.includes(row['importance'])) {
+            throw new IntegrityError(`index.json.entries[${index}].importance is invalid`);
+        }
+        if (row['project'] !== null && typeof row['project'] !== 'string') {
+            throw new IntegrityError(`index.json.entries[${index}].project must be a string or null`);
+        }
+        if (!Array.isArray(row['tags']) || !row['tags'].every((tag) => typeof tag === 'string')) {
+            throw new IntegrityError(`index.json.entries[${index}].tags must be a string array`);
+        }
+        const path = row['path'];
+        if (typeof path !== 'string' ||
+            !path.startsWith('entries/') ||
+            path.includes('..') ||
+            path.includes('\\')) {
+            throw new IntegrityError(`index.json.entries[${index}].path is invalid`);
+        }
+    }
+    return raw;
+}
+/**
+ * Search the generated index only. It never reads Entry bodies; callers that
+ * need details must use `readEntry` with the returned id.
+ */
+export function searchEntries(root, query = {}) {
+    const index = readIndex(root);
+    const text = query.query?.trim().toLowerCase();
+    const tags = (query.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean);
+    const status = query.status ?? 'active';
+    const limit = query.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+        throw new ValidationError('search limit must be an integer from 1 to 200');
+    }
+    const matches = index.entries.filter((entry) => {
+        if (entry.status !== status)
+            return false;
+        if (query.scope !== undefined && entry.scope !== query.scope)
+            return false;
+        if (query.type !== undefined && entry.type !== query.type)
+            return false;
+        if (query.project !== undefined && entry.project !== query.project)
+            return false;
+        if (tags.length > 0) {
+            const entryTags = new Set(entry.tags.map((tag) => tag.toLowerCase()));
+            if (!tags.every((tag) => entryTags.has(tag)))
+                return false;
+        }
+        if (text === undefined || text === '')
+            return true;
+        const haystack = [entry.id, entry.title, entry.summary, ...entry.tags].join('\n').toLowerCase();
+        return haystack.includes(text);
+    });
+    return matches
+        .sort((left, right) => {
+        const timeOrder = right.updated_at.localeCompare(left.updated_at);
+        return timeOrder === 0 ? left.id.localeCompare(right.id) : timeOrder;
+    })
+        .slice(0, limit)
+        .map((entry) => ({ ...entry }));
+}
+function canonicalEntry(meta, body, label) {
+    const parsed = parseEntryFile(serializeEntryFile(meta, body), label);
+    const text = serializeEntryFile(parsed.meta, parsed.body);
+    parseEntryFile(text, label);
+    return { meta: parsed.meta, body: parsed.body, text };
+}
+function buildMeta(input, now) {
+    if (input.scope === 'agent' && input.project !== undefined && input.project !== null) {
+        throw new ValidationError('scope "agent" requires project to be omitted or null');
+    }
+    const meta = {
+        id: input.id ?? newEntryId(now),
+        title: input.title,
+        summary: input.summary,
+        type: input.type,
+        scope: input.scope,
+        project: input.scope === 'agent' ? null : (input.project ?? null),
+        tags: input.tags ?? [],
+        status: input.status ?? 'active',
+        importance: input.importance ?? 'normal',
+        supersedes: input.supersedes ?? [],
+        superseded_by: null,
+        source: input.source ?? 'conversation',
+        created_at: isoNow(now),
+        updated_at: isoNow(now),
+    };
+    return canonicalEntry(meta, input.body, 'new entry');
+}
+export function createEntry(root, input, now = new Date()) {
+    const loaded = loadRepo(root);
+    const { meta, body, text } = buildMeta(input, now);
+    let directory;
+    if (meta.scope === 'project') {
+        const project = meta.project;
+        if (project === null)
+            throw new ValidationError('project entry requires project');
+        const projectDir = ensureSafeSubdir(loaded.root, ['entries', 'project', project], true);
+        if (projectDir === null)
+            throw new IntegrityError('project entry directory could not be created');
+        directory = projectDir;
+    }
+    else {
+        const agentDir = ensureSafeSubdir(loaded.root, ['entries', 'agent'], true);
+        if (agentDir === null)
+            throw new IntegrityError('agent entry directory could not be created');
+        directory = agentDir;
+    }
+    const filePath = join(directory, `${meta.id}.md`);
+    if (lstatOrNull(filePath) !== null)
+        throw new ValidationError(`entry id already exists: ${meta.id}`);
+    try {
+        writeExclusive(filePath, text);
+    }
+    catch (error) {
+        if (error.code === 'EEXIST') {
+            throw new ValidationError(`entry id already exists: ${meta.id}`);
+        }
+        throw error;
+    }
+    rebuildIndex(loaded.root);
+    const parsed = parseEntryFile(readFileVerified(filePath, `entry ${meta.id}`).toString('utf8'), meta.id);
+    return {
+        meta: parsed.meta,
+        body: parsed.body,
+        path: relative(loaded.root, filePath).split(sep).join('/'),
+        filePath,
+    };
+}
+export function readEntry(root, id) {
+    const entry = scanEntries(root).find((candidate) => candidate.meta.id === id);
+    if (entry === undefined)
+        throw new NotFoundError(`entry ${id} does not exist in this repository`);
+    return entry;
+}
+export function updateEntry(root, id, patch, now = new Date()) {
+    const loaded = loadRepo(root);
+    const existing = readEntry(loaded.root, id);
+    const meta = {
+        ...existing.meta,
+        ...(patch.title === undefined ? {} : { title: patch.title }),
+        ...(patch.summary === undefined ? {} : { summary: patch.summary }),
+        ...(patch.tags === undefined ? {} : { tags: patch.tags }),
+        ...(patch.status === undefined ? {} : { status: patch.status }),
+        ...(patch.importance === undefined ? {} : { importance: patch.importance }),
+        ...(patch.supersedes === undefined ? {} : { supersedes: patch.supersedes }),
+        ...(patch.superseded_by === undefined ? {} : { superseded_by: patch.superseded_by }),
+        updated_at: isoNow(now),
+    };
+    const body = patch.body === undefined ? existing.body : patch.body;
+    const validated = canonicalEntry(meta, body, existing.path);
+    writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), validated.text);
+    rebuildIndex(loaded.root);
+    return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
+}
+export function archiveEntry(root, id, now = new Date()) {
+    const existing = readEntry(root, id);
+    if (existing.meta.status === 'superseded') {
+        throw new ValidationError(`entry ${id} is superseded; archive is not applicable`);
+    }
+    if (existing.meta.status === 'archived')
+        return existing;
+    return updateEntry(root, id, { status: 'archived' }, now);
+}
+/**
+ * Mark `oldId` superseded by `newId`.
+ *
+ * This is two file writes, not a distributed transaction. It validates both
+ * entries first and is idempotent for the same pair; a filesystem failure can
+ * still leave one side updated, which the next rebuild will expose.
+ */
+export function supersedeEntry(root, oldId, newId, now = new Date()) {
+    if (oldId === newId)
+        throw new ValidationError('an entry cannot supersede itself');
+    const old = readEntry(root, oldId);
+    const next = readEntry(root, newId);
+    if (old.meta.superseded_by !== null && old.meta.superseded_by !== newId) {
+        throw new ValidationError(`entry ${oldId} is already superseded by ${old.meta.superseded_by}`);
+    }
+    if (next.meta.status === 'superseded') {
+        throw new ValidationError(`entry ${newId} is itself superseded`);
+    }
+    if (old.meta.status === 'superseded' && old.meta.superseded_by === newId) {
+        return { old, next };
+    }
+    const updatedNext = updateEntry(root, newId, {
+        supersedes: next.meta.supersedes.includes(oldId)
+            ? next.meta.supersedes
+            : [...next.meta.supersedes, oldId],
+    }, now);
+    const updatedOld = updateEntry(root, oldId, { status: 'superseded', superseded_by: newId }, now);
+    return { old: updatedOld, next: updatedNext };
+}

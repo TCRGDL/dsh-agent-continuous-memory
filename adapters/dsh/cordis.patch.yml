@@ -1,0 +1,7 @@
+- insert:
+    - id: agentmemory
+      name: '@local/agentmemory'
+      config:
+        presetBindingsPath: ''
+        sessionsPath: ''
+        host: dsh
