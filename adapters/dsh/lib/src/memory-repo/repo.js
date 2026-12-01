@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { assertAgentId } from "../core/access-policy.js";
 import { IntegrityError, NotFoundError, SecurityError, ValidationError } from "../core/errors.js";
 import { ensureRootDir, ensureSafeSubdir, realPath, lstatOrNull, readFileVerified, writeExclusive, writeFileAtomic, } from "../core/fs-safe.js";
 import { parseEntryFile, serializeEntryFile } from "./frontmatter.js";
 import { withFileLock } from "../core/file-lock.js";
+import { sha256 } from "../core/hash.js";
 import { buildTombstone, deleteEntryFile, readTombstones, tombstonePath, writeTombstone, } from "./tombstones.js";
 import { DEFAULT_TEMPLATE_VERSION, ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES, INDEX_VERSION, REPO_FORMAT, REPO_FORMAT_VERSION, } from "./types.js";
 const STRONG_RULES_TEMPLATE = `# Strong Rules
@@ -85,7 +86,7 @@ export function loadRepo(root) {
         throw new IntegrityError('repo.json must be an object');
     }
     const value = raw;
-    onlyKeys(value, ['format', 'format_version', 'agent_id', 'template_version', 'created_at'], 'repo.json');
+    onlyKeys(value, ['format', 'format_version', 'agent_id', 'template_version', 'created_at', 'death_epoch'], 'repo.json');
     if (value['format'] !== REPO_FORMAT)
         throw new IntegrityError(`repo.json.format must be "${REPO_FORMAT}"`);
     if (value['format_version'] !== REPO_FORMAT_VERSION) {
@@ -96,6 +97,10 @@ export function loadRepo(root) {
         throw new IntegrityError('repo.json.template_version must be a non-empty string');
     }
     const createdAt = assertIso(value['created_at'], 'repo.json.created_at');
+    const deathEpoch = value['death_epoch'] ?? 0;
+    if (!Number.isSafeInteger(deathEpoch) || deathEpoch < 0) {
+        throw new IntegrityError('repo.json.death_epoch must be a non-negative safe integer');
+    }
     return {
         root: absolute,
         record: {
@@ -104,6 +109,7 @@ export function loadRepo(root) {
             agent_id: agentId,
             template_version: value['template_version'],
             created_at: createdAt,
+            death_epoch: deathEpoch,
         },
     };
 }
@@ -123,6 +129,7 @@ export function initMemoryRepo(root, agentId, options = {}) {
         agent_id: id,
         template_version: options.templateVersion ?? DEFAULT_TEMPLATE_VERSION,
         created_at: isoNow(now),
+        death_epoch: 0,
     };
     ensureSafeSubdir(absolute, ['contracts'], true);
     ensureSafeSubdir(absolute, ['entries', 'agent'], true);
@@ -428,13 +435,42 @@ export function deleteEntry(root, id, now = new Date()) {
         const loaded = loadRepo(root);
         const existing = readEntry(loaded.root, id);
         const bytes = readFileVerified(existing.filePath, `entry ${id}`);
-        const record = buildTombstone(loaded.root, loaded.record.agent_id, id, existing.path, bytes, now);
+        const tombstones = readTombstones(loaded.root);
+        const maxEpoch = tombstones.reduce((max, tombstone) => Math.max(max, tombstone.epoch), loaded.record.death_epoch);
+        if (maxEpoch >= Number.MAX_SAFE_INTEGER)
+            throw new IntegrityError('death epoch is exhausted');
+        const epoch = maxEpoch + 1;
+        const record = buildTombstone(loaded.root, loaded.record.agent_id, id, epoch, existing.path, bytes, now);
         // Tombstone first: a crash after this point leaves a deleted Entry that the
         // next scan will ignore, not a resurrected one.
         writeTombstone(loaded.root, record);
+        writeFileAtomic(loaded.root, 'repo.json', JSON.stringify({ ...loaded.record, death_epoch: epoch }, null, 2) + '\n');
         deleteEntryFile(loaded.root, record);
         rebuildIndexUnlocked(loaded.root);
         return record;
+    });
+}
+export function gcTombstonedEntries(root) {
+    return withFileLock(root, () => {
+        const loaded = loadRepo(root);
+        const removed = [];
+        for (const tombstone of readTombstones(loaded.root)) {
+            if (tombstone.agent_id !== loaded.record.agent_id) {
+                throw new IntegrityError(`tombstone ${tombstone.id} belongs to another agent`);
+            }
+            const filePath = join(loaded.root, tombstone.path);
+            if (lstatOrNull(filePath) === null)
+                continue;
+            const bytes = readFileVerified(filePath, `entry ${tombstone.id}`);
+            if (bytes.length !== tombstone.bytes || sha256(bytes) !== tombstone.sha256) {
+                throw new IntegrityError(`refusing to remove changed deleted Entry: ${tombstone.id}`);
+            }
+            unlinkSync(filePath);
+            removed.push(tombstone.id);
+        }
+        if (removed.length > 0)
+            rebuildIndexUnlocked(loaded.root);
+        return removed;
     });
 }
 export function archiveEntry(root, id, now = new Date()) {

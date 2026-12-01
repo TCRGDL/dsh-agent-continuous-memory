@@ -12,6 +12,7 @@ const TOMBSTONE_FIELDS = new Set([
     'agent_id',
     'id',
     'deleted_at',
+    'epoch',
     'path',
     'sha256',
     'bytes',
@@ -56,6 +57,9 @@ export function parseTombstone(text, expectedId) {
     }
     if (typeof value['deleted_at'] !== 'string' || Number.isNaN(Date.parse(value['deleted_at']))) {
         throw new IntegrityError('tombstone deleted_at is invalid');
+    }
+    if (!Number.isSafeInteger(value['epoch']) || value['epoch'] < 1) {
+        throw new IntegrityError('tombstone epoch is invalid');
     }
     if (typeof value['path'] !== 'string' ||
         !value['path'].startsWith('entries/') ||
@@ -111,13 +115,14 @@ export function deleteEntryFile(root, record) {
     }
     unlinkSync(path);
 }
-export function buildTombstone(root, agentId, id, entryPath, entryBytes, now) {
+export function buildTombstone(root, agentId, id, epoch, entryPath, entryBytes, now) {
     const record = {
         format: TOMBSTONE_FORMAT,
         format_version: TOMBSTONE_VERSION,
         agent_id: agentId,
         id,
         deleted_at: now.toISOString(),
+        epoch,
         path: entryPath,
         sha256: sha256(entryBytes),
         bytes: entryBytes.length,
