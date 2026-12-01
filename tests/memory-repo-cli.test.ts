@@ -77,6 +77,27 @@ describe('memory repo CLI', () => {
     assert.equal(read.stdout.trim(), '正文内容');
   });
 
+  test('delete accepts --id and removes the entry from list', () => {
+    const s = setupSession();
+    const added = run([
+      'memory', 'add', ...sessionArgs(s),
+      '--title', 'CLI delete test',
+      '--summary', 'delete through CLI',
+      '--type', 'fact',
+      '--scope', 'agent',
+      '--body', 'delete body',
+    ]);
+    requireOk(added);
+    const id = added.stdout.trim().split(/\r?\n/)[0]!;
+    const deleted = run(['memory', 'delete', ...sessionArgs(s), '--id', id]);
+    requireOk(deleted);
+    assert.match(deleted.stdout, /deleted /);
+    const listed = run(['memory', 'list', ...sessionArgs(s)]);
+    requireOk(listed);
+    assert.equal(listed.stdout.includes(id), false);
+    assert.equal(run(['repo', 'check', '--repo', s.repo]).status, 0);
+  });
+
   test('binds and resolves a preset through the CLI', () => {
     const s = setupSession();
     const resolved = run(['host', 'resolve', '--bindings', s.bindings, '--preset', 'standard', '--json']);

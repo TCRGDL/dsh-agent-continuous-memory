@@ -125,6 +125,7 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     read: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'json'],
     context: ['action', 'bindings', 'sessions', 'host', 'session', 'json'],
     archive: ['action', 'bindings', 'sessions', 'host', 'session', 'id'],
+    delete: ['action', 'bindings', 'sessions', 'host', 'session', 'id'],
     supersede: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'by'],
     update: ['action', 'bindings', 'sessions', 'host', 'session', 'id', 'title', 'summary', 'tags', 'importance', 'body', 'status'],
   },
