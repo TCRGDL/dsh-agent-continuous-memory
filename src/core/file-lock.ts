@@ -2,9 +2,9 @@ import { hostname } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { LockError, SecurityError } from '../core/errors.ts';
-import { fileIdentity, lstatOrNull, removeIfSameFile, writeExclusive } from '../core/fs-safe.ts';
 import { mkdirSync } from 'node:fs';
+import { LockError, SecurityError } from './errors.ts';
+import { fileIdentity, lstatOrNull, removeIfSameFile, writeExclusive } from './fs-safe.ts';
 
 interface LockOwner {
   version: 1;
@@ -14,7 +14,7 @@ interface LockOwner {
   acquired_at: string;
 }
 
-interface LockOptions {
+export interface FileLockOptions {
   attempts?: number;
   delayMs?: number;
   staleMs?: number;
@@ -52,14 +52,13 @@ function pidAlive(pid: number): boolean {
 }
 
 /**
- * Cross-process lock for host-side binding files.
+ * Cross-process lock for a single mutable file.
  *
- * This is not a repository lock: it only serializes the read-modify-write of
- * the preset/session binding JSON. A crashed owner is reclaimed only when its
- * PID is gone and the lock is older than `staleMs`; an unreadable live-looking
- * lock fails closed.
+ * The lock is itself an exclusive file. A crashed owner is reclaimed only when
+ * its PID is gone and the lock is older than `staleMs`; an unreadable
+ * live-looking lock fails closed.
  */
-export function withHostFileLock<T>(target: string, fn: () => T, options: LockOptions = {}): T {
+export function withFileLock<T>(target: string, fn: () => T, options: FileLockOptions = {}): T {
   const attempts = options.attempts ?? 200;
   const delayMs = options.delayMs ?? 25;
   const staleMs = options.staleMs ?? 30_000;
@@ -68,9 +67,9 @@ export function withHostFileLock<T>(target: string, fn: () => T, options: LockOp
   const parentStat = lstatOrNull(parent);
   if (parentStat === null) mkdirSync(parent, { recursive: true, mode: 0o700 });
   else if (parentStat.isSymbolicLink()) {
-    throw new SecurityError(`refusing a linked binding directory: ${parent}`);
+    throw new SecurityError(`refusing a linked lock directory: ${parent}`);
   } else if (!parentStat.isDirectory()) {
-    throw new SecurityError(`binding parent is not a directory: ${parent}`);
+    throw new SecurityError(`lock parent is not a directory: ${parent}`);
   }
 
   const owner: LockOwner = {
@@ -85,7 +84,7 @@ export function withHostFileLock<T>(target: string, fn: () => T, options: LockOp
     try {
       const identity = writeExclusive(lockPath, JSON.stringify(owner) + '\n');
       if (identity === null) {
-        throw new LockError('binding lock was created but its identity is unverifiable', [lockPath]);
+        throw new LockError('lock was created but its identity is unverifiable', [lockPath]);
       }
       try {
         return fn();
@@ -112,7 +111,7 @@ export function withHostFileLock<T>(target: string, fn: () => T, options: LockOp
   }
 
   throw new LockError(
-    `binding file is locked: ${target}`,
+    `file is locked: ${target}`,
     [`lock file: ${lockPath}`, 'retry after the other process finishes; do not delete a live lock'],
   );
 }

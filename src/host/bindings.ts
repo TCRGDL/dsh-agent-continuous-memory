@@ -9,7 +9,7 @@ import {
 } from '../core/fs-safe.ts';
 import { loadRepo } from '../memory-repo/repo.ts';
 import type { RepoRecord } from '../memory-repo/types.ts';
-import { withHostFileLock } from './file-lock.ts';
+import { withFileLock } from '../core/file-lock.ts';
 
 export const BINDINGS_FORMAT = 'agentmemory-preset-bindings' as const;
 export const BINDINGS_FORMAT_VERSION = 1 as const;
@@ -77,7 +77,7 @@ function serialize(bindings: HostBindingsFile): string {
 
 export function initHostBindings(path: string, primaryAgentId: string, now = new Date()): HostBindingsFile {
   const primary = assertAgentId(primaryAgentId);
-  return withHostFileLock(path, () => {
+  return withFileLock(path, () => {
     if (lstatOrNull(path) !== null) throw new ValidationError(`bindings already exist at ${path}`);
     ensureParent(path);
     const file: HostBindingsFile = {
@@ -161,7 +161,7 @@ export function bindPreset(path: string, input: BindPresetInput): PresetBinding 
     throw new ValidationError(`preset ${preset} is already bound; refusing a silent rebind`);
   }
 
-  return withHostFileLock(path, () => {
+  return withFileLock(path, () => {
     const locked = loadHostBindings(path);
     const lockedExisting = locked.bindings[preset];
     if (lockedExisting !== undefined) {

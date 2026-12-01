@@ -5,7 +5,7 @@ import { IntegrityError, NotFoundError, SecurityError, ValidationError } from '.
 import { lstatOrNull, readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import { resolvePreset } from './bindings.ts';
 import type { PresetBinding } from './bindings.ts';
-import { withHostFileLock } from './file-lock.ts';
+import { withFileLock } from '../core/file-lock.ts';
 import type { RepoRecord } from '../memory-repo/types.ts';
 
 export const SESSION_BINDINGS_FORMAT = 'agentmemory-session-bindings' as const;
@@ -89,7 +89,7 @@ function serialize(file: SessionBindingsFile): string {
 }
 
 export function initSessionBindings(path: string, now = new Date()): SessionBindingsFile {
-  return withHostFileLock(path, () => {
+  return withFileLock(path, () => {
     if (lstatOrNull(path) !== null) throw new ValidationError(`session bindings already exist at ${path}`);
     ensureParent(path);
     const file: SessionBindingsFile = {
@@ -175,7 +175,7 @@ export function bindSession(
   const preset = assertPreset(input.presetId);
   const resolved = resolvePreset(presetBindingsPath, preset);
 
-  return withHostFileLock(sessionsPath, () => {
+  return withFileLock(sessionsPath, () => {
     const file = loadSessionBindings(sessionsPath);
     const existing = file.bindings.find((entry) => entry.host === host && entry.session_id === sessionId);
     if (existing !== undefined) {

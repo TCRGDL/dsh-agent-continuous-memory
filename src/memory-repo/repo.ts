@@ -13,6 +13,7 @@ import {
   writeFileAtomic,
 } from '../core/fs-safe.ts';
 import { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
+import { withFileLock } from '../core/file-lock.ts';
 import {
   DEFAULT_TEMPLATE_VERSION,
   ENTRY_IMPORTANCES,
@@ -244,7 +245,7 @@ export function scanEntries(root: string): EntryRecord[] {
   return out.sort((left, right) => left.meta.id.localeCompare(right.meta.id));
 }
 
-export function rebuildIndex(root: string, now = new Date()): IndexFile {
+function rebuildIndexUnlocked(root: string, now = new Date()): IndexFile {
   const loaded = loadRepo(root);
   const entries: IndexEntry[] = scanEntries(loaded.root).map((entry) => ({
     ...entry.meta,
@@ -257,6 +258,10 @@ export function rebuildIndex(root: string, now = new Date()): IndexFile {
   };
   writeFileAtomic(loaded.root, 'index.json', JSON.stringify(index, null, 2) + '\n');
   return index;
+}
+
+export function rebuildIndex(root: string, now = new Date()): IndexFile {
+  return withFileLock(root, () => rebuildIndexUnlocked(root, now));
 }
 
 export function readIndex(root: string): IndexFile {
@@ -405,6 +410,10 @@ function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body:
 }
 
 export function createEntry(root: string, input: CreateEntryInput, now = new Date()): EntryRecord {
+  return withFileLock(root, () => createEntryUnlocked(root, input, now));
+}
+
+function createEntryUnlocked(root: string, input: CreateEntryInput, now: Date): EntryRecord {
   const loaded = loadRepo(root);
   const { meta, body, text } = buildMeta(input, now);
   let directory: string;
@@ -429,7 +438,7 @@ export function createEntry(root: string, input: CreateEntryInput, now = new Dat
     }
     throw error;
   }
-  rebuildIndex(loaded.root);
+  rebuildIndexUnlocked(loaded.root);
   const parsed = parseEntryFile(readFileVerified(filePath, `entry ${meta.id}`).toString('utf8'), meta.id);
   return {
     meta: parsed.meta,
@@ -446,6 +455,10 @@ export function readEntry(root: string, id: string): EntryRecord {
 }
 
 export function updateEntry(root: string, id: string, patch: UpdateEntryInput, now = new Date()): EntryRecord {
+  return withFileLock(root, () => updateEntryUnlocked(root, id, patch, now));
+}
+
+function updateEntryUnlocked(root: string, id: string, patch: UpdateEntryInput, now: Date): EntryRecord {
   const loaded = loadRepo(root);
   const existing = readEntry(loaded.root, id);
   const meta: EntryMeta = {
@@ -462,17 +475,21 @@ export function updateEntry(root: string, id: string, patch: UpdateEntryInput, n
   const body = patch.body === undefined ? existing.body : patch.body;
   const validated = canonicalEntry(meta, body, existing.path);
   writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), validated.text);
-  rebuildIndex(loaded.root);
+  rebuildIndexUnlocked(loaded.root);
   return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
 }
 
 export function archiveEntry(root: string, id: string, now = new Date()): EntryRecord {
+  return withFileLock(root, () => archiveEntryUnlocked(root, id, now));
+}
+
+function archiveEntryUnlocked(root: string, id: string, now: Date): EntryRecord {
   const existing = readEntry(root, id);
   if (existing.meta.status === 'superseded') {
     throw new ValidationError(`entry ${id} is superseded; archive is not applicable`);
   }
   if (existing.meta.status === 'archived') return existing;
-  return updateEntry(root, id, { status: 'archived' }, now);
+  return updateEntryUnlocked(root, id, { status: 'archived' }, now);
 }
 
 /**
@@ -488,6 +505,15 @@ export function supersedeEntry(
   newId: string,
   now = new Date(),
 ): { old: EntryRecord; next: EntryRecord } {
+  return withFileLock(root, () => supersedeEntryUnlocked(root, oldId, newId, now));
+}
+
+function supersedeEntryUnlocked(
+  root: string,
+  oldId: string,
+  newId: string,
+  now: Date,
+): { old: EntryRecord; next: EntryRecord } {
   if (oldId === newId) throw new ValidationError('an entry cannot supersede itself');
   const old = readEntry(root, oldId);
   const next = readEntry(root, newId);
@@ -501,7 +527,7 @@ export function supersedeEntry(
     return { old, next };
   }
 
-  const updatedNext = updateEntry(
+  const updatedNext = updateEntryUnlocked(
     root,
     newId,
     {
@@ -511,7 +537,7 @@ export function supersedeEntry(
     },
     now,
   );
-  const updatedOld = updateEntry(
+  const updatedOld = updateEntryUnlocked(
     root,
     oldId,
     { status: 'superseded', superseded_by: newId },
