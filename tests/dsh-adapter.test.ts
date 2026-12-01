@@ -63,9 +63,9 @@ describe('DSH adapter tool boundary', () => {
     }
 
     const exec = { agent: { id: 's-feiyu' } };
-    const context = await tool(tools, 'memory_context').execute({}, exec);
-    assert.match(String(context), /agent_id: feiyu/);
-    assert.match(String(context), /P0 strong rules/);
+    const context = await tool(tools, 'memory_context').execute({}, exec) as { text: string };
+    assert.match(context.text, /agent_id: feiyu/);
+    assert.match(context.text, /P0 strong rules/);
   });
 
   test('memory tools resolve through the execution session and isolate Agents', async () => {
@@ -85,13 +85,13 @@ describe('DSH adapter tool boundary', () => {
     }, feiyu) as { id: string };
     assert.match(added.id, /^evt-/);
 
-    const feiyuHits = await tool(tools, 'memory_search').execute({ query: 'adapter' }, feiyu) as Array<Record<string, unknown>>;
-    assert.equal(feiyuHits.length, 1);
-    assert.equal('body' in feiyuHits[0]!, false);
-    assert.equal(feiyuHits[0]?.['id'], added.id);
+    const feiyuHits = await tool(tools, 'memory_search').execute({ query: 'adapter' }, feiyu) as { entries: Array<Record<string, unknown>> };
+    assert.equal(feiyuHits.entries.length, 1);
+    assert.equal('body' in feiyuHits.entries[0]!, false);
+    assert.equal(feiyuHits.entries[0]?.['id'], added.id);
 
-    const gptHits = await tool(tools, 'memory_search').execute({ query: 'adapter' }, gpt) as Array<Record<string, unknown>>;
-    assert.deepEqual(gptHits, []);
+    const gptHits = await tool(tools, 'memory_search').execute({ query: 'adapter' }, gpt) as { entries: Array<Record<string, unknown>> };
+    assert.deepEqual(gptHits.entries, []);
 
     const read = await tool(tools, 'memory_read').execute({ id: added.id }, feiyu) as { body: string };
     assert.equal(read.body, 'private body');

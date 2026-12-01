@@ -2,6 +2,62 @@ import { ValidationError } from "../core/errors.js";
 import { openSessionContext, renderSessionBootstrap } from "../host/context.js";
 import { archiveEntry, createEntry, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
 import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from "../memory-repo/types.js";
+function outputSchema(schema) {
+    return {
+        schema,
+        render(_args, value) {
+            return [{ type: 'text', text: JSON.stringify(value) }];
+        },
+    };
+}
+const CONTEXT_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: { text: { type: 'string' } },
+    required: ['text'],
+});
+const ADD_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        id: { type: 'string' },
+        path: { type: 'string' },
+        status: { type: 'string' },
+    },
+    required: ['id', 'path', 'status'],
+});
+const SEARCH_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: { entries: { type: 'array', items: { type: 'object' } } },
+    required: ['entries'],
+});
+const READ_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        meta: { type: 'object' },
+        body: { type: 'string' },
+        path: { type: 'string' },
+    },
+    required: ['meta', 'body', 'path'],
+});
+const STATUS_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: { id: { type: 'string' }, status: { type: 'string' } },
+    required: ['id', 'status'],
+});
+const SUPERSEDE_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        old: { type: 'string' },
+        by: { type: 'string' },
+        status: { type: 'string' },
+    },
+    required: ['old', 'by', 'status'],
+});
 function objectSchema(properties, required = []) {
     return {
         type: 'object',
@@ -91,8 +147,9 @@ export function createMemoryTools(options) {
             name: 'memory_context',
             description: 'Load this Agent session\'s P0/P1 memory contracts. Does not load the entry index.',
             parameters: objectSchema({}),
+            output: CONTEXT_OUTPUT,
             execute(_args, exec) {
-                return renderSessionBootstrap(contextFromExecution(options, exec));
+                return { text: renderSessionBootstrap(contextFromExecution(options, exec)) };
             },
         },
         {
@@ -108,6 +165,7 @@ export function createMemoryTools(options) {
                 importance: { type: 'string', enum: [...ENTRY_IMPORTANCES] },
                 body: { type: 'string' },
             }, ['title', 'summary', 'type', 'scope', 'body']),
+            output: ADD_OUTPUT,
             execute(args, exec) {
                 const context = contextFromExecution(options, exec);
                 const entry = createEntry(context.binding.repo_root, addInput(asRecord(args)));
@@ -126,30 +184,32 @@ export function createMemoryTools(options) {
                 type: { type: 'string', enum: [...ENTRY_TYPES] },
                 limit: { type: 'integer', minimum: 1, maximum: 200 },
             }),
+            output: SEARCH_OUTPUT,
             execute(args, exec) {
                 const context = contextFromExecution(options, exec);
                 const input = asRecord(args);
-                return searchEntries(context.binding.repo_root, {
-                    ...(optionalString(input, 'query') === undefined ? {} : { query: optionalString(input, 'query') }),
-                    ...(optionalStringArray(input, 'tags') === undefined ? {} : { tags: optionalStringArray(input, 'tags') }),
-                    ...(enumValue(input['scope'], ENTRY_SCOPES, 'scope') === undefined
-                        ? {}
-                        : { scope: enumValue(input['scope'], ENTRY_SCOPES, 'scope') }),
-                    ...(optionalString(input, 'project') === undefined ? {} : { project: optionalString(input, 'project') }),
-                    ...(enumValue(input['status'], ENTRY_STATUSES, 'status') === undefined
-                        ? {}
-                        : { status: enumValue(input['status'], ENTRY_STATUSES, 'status') }),
-                    ...(enumValue(input['type'], ENTRY_TYPES, 'type') === undefined
-                        ? {}
-                        : { type: enumValue(input['type'], ENTRY_TYPES, 'type') }),
-                    ...(input['limit'] === undefined ? {} : { limit: input['limit'] }),
-                });
+                return { entries: searchEntries(context.binding.repo_root, {
+                        ...(optionalString(input, 'query') === undefined ? {} : { query: optionalString(input, 'query') }),
+                        ...(optionalStringArray(input, 'tags') === undefined ? {} : { tags: optionalStringArray(input, 'tags') }),
+                        ...(enumValue(input['scope'], ENTRY_SCOPES, 'scope') === undefined
+                            ? {}
+                            : { scope: enumValue(input['scope'], ENTRY_SCOPES, 'scope') }),
+                        ...(optionalString(input, 'project') === undefined ? {} : { project: optionalString(input, 'project') }),
+                        ...(enumValue(input['status'], ENTRY_STATUSES, 'status') === undefined
+                            ? {}
+                            : { status: enumValue(input['status'], ENTRY_STATUSES, 'status') }),
+                        ...(enumValue(input['type'], ENTRY_TYPES, 'type') === undefined
+                            ? {}
+                            : { type: enumValue(input['type'], ENTRY_TYPES, 'type') }),
+                        ...(input['limit'] === undefined ? {} : { limit: input['limit'] }),
+                    }) };
             },
         },
         {
             name: 'memory_read',
             description: 'Read one full Entry from this Agent\'s repository by id.',
             parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+            output: READ_OUTPUT,
             execute(args, exec) {
                 const context = contextFromExecution(options, exec);
                 const entry = readEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
@@ -160,6 +220,7 @@ export function createMemoryTools(options) {
             name: 'memory_archive',
             description: 'Archive one Entry in this Agent\'s repository.',
             parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+            output: STATUS_OUTPUT,
             execute(args, exec) {
                 const context = contextFromExecution(options, exec);
                 const entry = archiveEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
@@ -170,6 +231,7 @@ export function createMemoryTools(options) {
             name: 'memory_supersede',
             description: 'Mark one Entry as superseded by another Entry in this Agent\'s repository.',
             parameters: objectSchema({ id: { type: 'string' }, by: { type: 'string' } }, ['id', 'by']),
+            output: SUPERSEDE_OUTPUT,
             execute(args, exec) {
                 const context = contextFromExecution(options, exec);
                 const input = asRecord(args);

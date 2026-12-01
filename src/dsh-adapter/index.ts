@@ -36,8 +36,75 @@ export interface DshToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly parameters: Record<string, unknown>;
+  readonly output: {
+    readonly schema: Record<string, unknown>;
+    render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>;
+  };
   execute(args: unknown, exec: DshExecutionLike): unknown | Promise<unknown>;
 }
+
+function outputSchema(schema: Record<string, unknown>): DshToolDefinition['output'] {
+  return {
+    schema,
+    render(_args, value) {
+      return [{ type: 'text', text: JSON.stringify(value) }];
+    },
+  };
+}
+
+const CONTEXT_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: { text: { type: 'string' } },
+  required: ['text'],
+});
+
+const ADD_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    path: { type: 'string' },
+    status: { type: 'string' },
+  },
+  required: ['id', 'path', 'status'],
+});
+
+const SEARCH_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: { entries: { type: 'array', items: { type: 'object' } } },
+  required: ['entries'],
+});
+
+const READ_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    meta: { type: 'object' },
+    body: { type: 'string' },
+    path: { type: 'string' },
+  },
+  required: ['meta', 'body', 'path'],
+});
+
+const STATUS_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: { id: { type: 'string' }, status: { type: 'string' } },
+  required: ['id', 'status'],
+});
+
+const SUPERSEDE_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    old: { type: 'string' },
+    by: { type: 'string' },
+    status: { type: 'string' },
+  },
+  required: ['old', 'by', 'status'],
+});
 
 function objectSchema(
   properties: Record<string, unknown>,
@@ -151,8 +218,9 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
       description:
         'Load this Agent session\'s P0/P1 memory contracts. Does not load the entry index.',
       parameters: objectSchema({}),
+      output: CONTEXT_OUTPUT,
       execute(_args, exec) {
-        return renderSessionBootstrap(contextFromExecution(options, exec));
+        return { text: renderSessionBootstrap(contextFromExecution(options, exec)) };
       },
     },
     {
@@ -172,6 +240,7 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
         },
         ['title', 'summary', 'type', 'scope', 'body'],
       ),
+      output: ADD_OUTPUT,
       execute(args, exec) {
         const context = contextFromExecution(options, exec);
         const entry = createEntry(context.binding.repo_root, addInput(asRecord(args)));
@@ -191,10 +260,11 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
         type: { type: 'string', enum: [...ENTRY_TYPES] },
         limit: { type: 'integer', minimum: 1, maximum: 200 },
       }),
+      output: SEARCH_OUTPUT,
       execute(args, exec) {
         const context = contextFromExecution(options, exec);
         const input = asRecord(args);
-        return searchEntries(context.binding.repo_root, {
+        return { entries: searchEntries(context.binding.repo_root, {
           ...(optionalString(input, 'query') === undefined ? {} : { query: optionalString(input, 'query') }),
           ...(optionalStringArray(input, 'tags') === undefined ? {} : { tags: optionalStringArray(input, 'tags') }),
           ...(enumValue<EntryScope>(input['scope'], ENTRY_SCOPES, 'scope') === undefined
@@ -208,13 +278,14 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
             ? {}
             : { type: enumValue<EntryType>(input['type'], ENTRY_TYPES, 'type') }),
           ...(input['limit'] === undefined ? {} : { limit: input['limit'] as number }),
-        });
+        }) };
       },
     },
     {
       name: 'memory_read',
       description: 'Read one full Entry from this Agent\'s repository by id.',
       parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+      output: READ_OUTPUT,
       execute(args, exec) {
         const context = contextFromExecution(options, exec);
         const entry = readEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
@@ -225,6 +296,7 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
       name: 'memory_archive',
       description: 'Archive one Entry in this Agent\'s repository.',
       parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+      output: STATUS_OUTPUT,
       execute(args, exec) {
         const context = contextFromExecution(options, exec);
         const entry = archiveEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
@@ -235,6 +307,7 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
       name: 'memory_supersede',
       description: 'Mark one Entry as superseded by another Entry in this Agent\'s repository.',
       parameters: objectSchema({ id: { type: 'string' }, by: { type: 'string' } }, ['id', 'by']),
+      output: SUPERSEDE_OUTPUT,
       execute(args, exec) {
         const context = contextFromExecution(options, exec);
         const input = asRecord(args);
