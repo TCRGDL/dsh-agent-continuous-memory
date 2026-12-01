@@ -25,6 +25,7 @@ window.__ModuleLoader__.load({
 
     function AgentMemoryConfig(props) {
       const form = props.form;
+      const pickDirectory = props.pickDirectory;
       const value = (form && form.state && form.state.value) || {};
       const backup = value.backup || {};
       const [enabled, setEnabled] = React.useState(backup.enabled === true);
@@ -218,28 +219,42 @@ window.__ModuleLoader__.load({
         }, ConfigPage));
 
         function SettingsPage() {
-          const ids = [KEY, 'include:agentmemory', 'agentmemory'];
-          const forms = ids.map((id) => ({ id, form: ctx.configForms.get(id) }));
-          const [, setRevision] = React.useState(0);
-          React.useEffect(() => {
-            const offs = forms.map(({ form }) => form.subscribe(() => setRevision((value) => value + 1)));
-            return () => { for (const off of offs) off(); };
-          }, []);
-          const selected = forms.find(({ form }) => {
-            const snapshot = form.getSnapshot();
-            if (snapshot.status !== 'ready' || !snapshot.value || typeof snapshot.value !== 'object') return false;
-            return snapshot.value.backup !== undefined || snapshot.value.presetBindingsPath !== undefined;
-          }) || forms.find(({ form }) => form.getSnapshot().status === 'ready') || forms[0];
-          const snapshot = selected.form.getSnapshot();
-          if (snapshot.status !== 'ready') {
-            return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } },
-              'AgentMemory 配置尚不可用：' + forms.map(({ id, form }) => id + '=' + form.getSnapshot().status).join(', '));
+          try {
+            const ids = [KEY, 'include:agentmemory', 'agentmemory'];
+            const forms = ids.map((id) => ({ id, form: ctx.configForms.get(id) }));
+            const [, setRevision] = React.useState(0);
+            React.useEffect(() => {
+              const offs = forms.map(({ form }) => form.subscribe(() => setRevision((value) => value + 1)));
+              return () => { for (const off of offs) off(); };
+            }, []);
+            const selected = forms.find(({ form }) => {
+              const snapshot = form.getSnapshot();
+              if (snapshot.status !== 'ready' || !snapshot.value || typeof snapshot.value !== 'object') return false;
+              return snapshot.value.backup !== undefined || snapshot.value.presetBindingsPath !== undefined;
+            }) || forms.find(({ form }) => form.getSnapshot().status === 'ready') || forms[0];
+            const snapshot = selected.form.getSnapshot();
+            if (snapshot.status !== 'ready') {
+              return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } },
+                'AgentMemory 配置尚不可用：' + forms.map(({ id, form }) => id + '=' + form.getSnapshot().status).join(', '));
+            }
+            return h(Boundary, null, h(AgentMemoryConfig, {
+              view: 'page',
+              pickDirectory,
+              form: { state: snapshot, mutate: (ops, revision) => selected.form.mutate(ops, revision) },
+            }));
+          } catch (error) {
+            return h('pre', {
+              style: {
+                margin: 0,
+                padding: '12px',
+                whiteSpace: 'pre-wrap',
+                color: 'var(--dsw-alias-danger, #ff6b6b)',
+                background: 'var(--dsw-alias-bg-secondary, #171717)',
+                borderRadius: '8px',
+                fontSize: '12px',
+              },
+            }, String(error && (error.stack || error.message || error)));
           }
-          return h(AgentMemoryConfig, {
-            view: 'page',
-            pickDirectory,
-            form: { state: snapshot, mutate: (ops, revision) => selected.form.mutate(ops, revision) },
-          });
         }
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
