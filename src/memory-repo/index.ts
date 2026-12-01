@@ -32,6 +32,7 @@ export {
   REPO_ARCHIVE_VERSION,
   REPO_BACKUP_FORMAT,
   REPO_EXPORT_FORMAT,
+  restoreRepoBackup,
   verifyRepoArchive,
 } from './archive.ts';
 export type {
@@ -39,6 +40,7 @@ export type {
   RepoArchiveKind,
   RepoArchiveManifest,
   RepoArchiveReport,
+  RestoreRepoResult,
 } from './archive.ts';
 export {
   archiveEntry,

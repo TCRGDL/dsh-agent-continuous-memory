@@ -17,7 +17,7 @@ import { createRootBackup } from './backup/create.ts';
 import { createAgentExport } from './backup/export.ts';
 import { verifyArchive } from './backup/verify.ts';
 import { readArchiveBounded } from './backup/read-archive.ts';
-import { createRepoArchive, verifyRepoArchive } from './memory-repo/archive.ts';
+import { createRepoArchive, restoreRepoBackup, verifyRepoArchive } from './memory-repo/archive.ts';
 import { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
 import { assertInteractiveTty } from './workspace/tty.ts';
 import { inspectAgent, inspectRoot, personasOf } from './workspace/inspect.ts';
@@ -69,7 +69,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'backup', 'export', 'verify'],
+  repo: ['init', 'show', 'backup', 'export', 'verify', 'restore'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
   memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'supersede', 'update'],
 };
@@ -100,6 +100,7 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     backup: ['action', 'repo', 'out', 'json'],
     export: ['action', 'repo', 'out', 'json'],
     verify: ['action', 'file', 'json'],
+    restore: ['action', 'file', 'repo', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
@@ -795,6 +796,16 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'restore') {
+        const result = restoreRepoBackup(required(args, 'file'), required(args, 'repo'));
+        if (args['json']) console.log(JSON.stringify(result, null, 2));
+        else {
+          console.log(`restored: ${result.agent_id}`);
+          console.log(`root: ${result.root}`);
+          console.log(`files: ${result.files}`);
+        }
+        return 0;
+      }
       if (action === 'verify') {
         const report = verifyRepoArchive(required(args, 'file'));
         if (args['json']) console.log(JSON.stringify(report, null, 2));
@@ -1064,6 +1075,7 @@ function main(argv: readonly string[]): number {
           '  repo     backup --repo <dir> --out <file.zip> [--json]',
           '  repo     export --repo <dir> --out <file.zip> [--json]',
           '  repo     verify --file <file.zip> [--json]',
+          '  repo     restore --file <file.zip> --repo <new-dir> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',

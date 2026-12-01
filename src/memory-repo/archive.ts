@@ -1,9 +1,9 @@
 import { basename, dirname, join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { assertAgentId } from '../core/access-policy.ts';
 import { IntegrityError, NotFoundError, ValidationError } from '../core/errors.ts';
 import { withFileLock } from '../core/file-lock.ts';
-import { lstatOrNull, readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
+import { ensureSafeSubdir, lstatOrNull, readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import { sha256 } from '../core/hash.ts';
 import { readArchiveBounded } from '../backup/read-archive.ts';
 import { crc32, createZip } from '../review/zip.ts';
@@ -397,4 +397,80 @@ export function verifyRepoArchive(path: string): RepoArchiveReport {
     files,
     errors,
   };
+}
+
+export interface RestoreRepoResult {
+  root: string;
+  agent_id: string;
+  files: number;
+}
+
+/**
+ * Restore a verified backup into a new, absent target directory.
+ *
+ * The archive is staged in a sibling directory first; the target is published
+ * only after the staged repository loads and its index matches its Entries.
+ * Existing targets are never overwritten.
+ */
+export function restoreRepoBackup(path: string, targetRoot: string, now = new Date()): RestoreRepoResult {
+  const report = verifyRepoArchive(path);
+  if (!report.valid) {
+    throw new IntegrityError(`backup is not valid: ${report.errors.join('; ')}`);
+  }
+  if (report.kind !== 'backup') throw new ValidationError('restore requires a backup archive, not an export');
+  if (lstatOrNull(targetRoot) !== null) {
+    throw new ValidationError(`restore target already exists: ${targetRoot}`);
+  }
+
+  const zip = readArchiveBounded(path, REPO_ARCHIVE_LIMITS.maxArchiveBytes);
+  const files = extractStoredZip(zip);
+  const manifest = manifestFromZip(zip);
+  const repoBytes = files.get('repo.json');
+  if (repoBytes === undefined) throw new IntegrityError('backup has no repo.json');
+  let repo: Record<string, unknown>;
+  try {
+    repo = JSON.parse(repoBytes.toString('utf8')) as Record<string, unknown>;
+  } catch {
+    throw new IntegrityError('repo.json is not valid JSON');
+  }
+  const agentId = assertAgentId(repo['agent_id']);
+  if (agentId !== manifest.source_agent_id) throw new IntegrityError('repo.json does not match source_agent_id');
+
+  const parent = dirname(targetRoot);
+  if (lstatOrNull(parent) === null) mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const staging = join(parent, `.restore-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  mkdirSync(staging, { recursive: false, mode: 0o700 });
+  try {
+    for (const file of [...manifest.files].sort((left, right) => left.path.localeCompare(right.path))) {
+      const data = files.get(file.path);
+      if (data === undefined) throw new IntegrityError(`backup file is missing: ${file.path}`);
+      const segments = file.path.split('/');
+      const name = segments.pop()!;
+      const dir = ensureSafeSubdir(staging, segments, true);
+      if (dir === null) throw new IntegrityError(`could not create restore directory for ${file.path}`);
+      writeFileAtomic(dir, name, data);
+    }
+    // Empty scope directories are structural: ZIP files alone do not recreate them.
+    if (ensureSafeSubdir(staging, ['entries', 'agent'], true) === null) {
+      throw new IntegrityError('could not create restored entries/agent');
+    }
+    if (ensureSafeSubdir(staging, ['entries', 'project'], true) === null) {
+      throw new IntegrityError('could not create restored entries/project');
+    }
+    const loaded = loadRepo(staging);
+    if (loaded.record.agent_id !== agentId) throw new IntegrityError('restored repo.json agent changed during restore');
+    const index = readIndex(staging);
+    const entries = scanEntries(staging);
+    if (index.entries.length !== entries.length) throw new IntegrityError('restored index does not match restored entries');
+    for (const entry of entries) {
+      if (!index.entries.some((row) => row.id === entry.meta.id && row.path === entry.path)) {
+        throw new IntegrityError(`restored index misses ${entry.meta.id}`);
+      }
+    }
+    renameSync(staging, targetRoot);
+    return { root: targetRoot, agent_id: agentId, files: manifest.files.length };
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
 }

@@ -7,6 +7,8 @@ import { listZipEntries } from '../src/review/zip.ts';
 import {
   createEntry,
   createRepoArchive,
+  readEntry,
+  restoreRepoBackup,
   initMemoryRepo,
   verifyRepoArchive,
 } from '../src/memory-repo/index.ts';
@@ -64,6 +66,35 @@ describe('repository backup and export', () => {
     assert.equal(exportNames.includes('repo.json'), false);
     assert.equal(exportNames.some((name) => name.startsWith('contracts/')), false);
     assert.equal(exportNames.includes('index.json'), true);
+  });
+
+  test('restores a backup into a new directory and preserves entries', () => {
+    const root = repo();
+    const base = temp();
+    const backup = join(base, 'backup.zip');
+    const target = join(base, 'restored');
+    createRepoArchive('backup', root, backup, NOW);
+    const result = restoreRepoBackup(backup, target, NOW);
+    assert.equal(result.agent_id, 'feiyu');
+    assert.equal(result.files, 5);
+    const id = JSON.parse(readFileSync(join(root, 'index.json'), 'utf8')).entries[0].id as string;
+    assert.equal(readEntry(target, id).body, 'archive body');
+    assert.throws(() => restoreRepoBackup(backup, target, NOW), { name: 'ValidationError' });
+  });
+
+  test('restore rejects an export and a tampered backup', () => {
+    const root = repo();
+    const base = temp();
+    const exported = join(base, 'export.zip');
+    const backup = join(base, 'backup.zip');
+    createRepoArchive('export', root, exported, NOW);
+    assert.throws(() => restoreRepoBackup(exported, join(base, 'from-export'), NOW), { name: 'ValidationError' });
+    createRepoArchive('backup', root, backup, NOW);
+    const bytes = readFileSync(backup);
+    const marker = bytes.indexOf(Buffer.from('archive body'));
+    bytes[marker] = 0x42;
+    writeFileSync(backup, bytes);
+    assert.throws(() => restoreRepoBackup(backup, join(base, 'from-bad'), NOW), { name: 'IntegrityError' });
   });
 
   test('verify detects tampered bytes', () => {
