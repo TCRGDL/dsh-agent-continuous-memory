@@ -169,19 +169,26 @@
         }, AgentMemoryConfig));
 
         function SettingsPage() {
-          const form = ctx.configForms.get(KEY);
-          const [snapshot, setSnapshot] = React.useState(form ? form.getSnapshot() : undefined);
+          const ids = [KEY, 'include:agentmemory', 'agentmemory'];
+          const forms = ids.map((id) => ({ id, form: ctx.configForms.get(id) }));
+          const [, setRevision] = React.useState(0);
           React.useEffect(() => {
-            if (!form) return undefined;
-            setSnapshot(form.getSnapshot());
-            return form.subscribe(() => setSnapshot(form.getSnapshot()));
-          }, [form]);
-          if (!form || !snapshot) {
-            return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } }, 'AgentMemory 配置尚不可用');
+            const offs = forms.map(({ form }) => form.subscribe(() => setRevision((value) => value + 1)));
+            return () => { for (const off of offs) off(); };
+          }, []);
+          const selected = forms.find(({ form }) => {
+            const snapshot = form.getSnapshot();
+            if (snapshot.status !== 'ready' || !snapshot.value || typeof snapshot.value !== 'object') return false;
+            return snapshot.value.backup !== undefined || snapshot.value.presetBindingsPath !== undefined;
+          }) || forms.find(({ form }) => form.getSnapshot().status === 'ready') || forms[0];
+          const snapshot = selected.form.getSnapshot();
+          if (snapshot.status !== 'ready') {
+            return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } },
+              'AgentMemory 配置尚不可用：' + forms.map(({ id, form }) => id + '=' + form.getSnapshot().status).join(', '));
           }
           return h(AgentMemoryConfig, {
             view: 'page',
-            form: { state: snapshot, mutate: (ops, revision) => form.mutate(ops, revision) },
+            form: { state: snapshot, mutate: (ops, revision) => selected.form.mutate(ops, revision) },
           });
         }
 
