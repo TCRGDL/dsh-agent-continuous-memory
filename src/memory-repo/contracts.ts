@@ -1,6 +1,7 @@
 import { IntegrityError, NotFoundError } from '../core/errors.ts';
-import { lstatOrNull, readFileVerified } from '../core/fs-safe.ts';
-import { repoPaths } from './repo.ts';
+import { ensureSafeSubdir, lstatOrNull, readFileVerified } from '../core/fs-safe.ts';
+import { join } from 'node:path';
+import { loadRepo } from './repo.ts';
 
 export interface RepoContracts {
   strongRules: string;
@@ -16,9 +17,10 @@ function readContract(path: string, label: string): string {
 
 /** Read the P0/P1 contracts; this is a read-only operation. */
 export function loadRepoContracts(root: string): RepoContracts {
-  const paths = repoPaths(root);
-  return {
-    strongRules: readContract(paths.strongRules, 'contracts/strong-rules.md'),
-    handbook: readContract(paths.handbook, 'contracts/handbook.md'),
-  };
+  const loaded = loadRepo(root);
+  const contractsDir = ensureSafeSubdir(loaded.root, ['contracts'], false);
+  if (contractsDir === null) throw new NotFoundError('contracts directory does not exist');
+  const strongRules = readContract(join(contractsDir, 'strong-rules.md'), 'contracts/strong-rules.md');
+  const handbook = readContract(join(contractsDir, 'handbook.md'), 'contracts/handbook.md');
+  return { strongRules, handbook };
 }

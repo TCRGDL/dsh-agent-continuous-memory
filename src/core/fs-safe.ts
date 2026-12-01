@@ -109,6 +109,14 @@ export function ensureSafeSubdir(
     if (existing === null) {
       if (!create) return null;
       ops.mkdir(current, DIR_MODE);
+      const created = ops.lstat(current);
+      if (created.isSymbolicLink() || !created.isDirectory()) {
+        throw new SecurityError(`expected a directory after creating ${current}`);
+      }
+      const createdReal = ops.realpath(current);
+      if (!samePath(createdReal, current) || !isInside(rootReal, createdReal)) {
+        throw new SecurityError(`${current} resolves to ${createdReal}; refusing an aliased path`);
+      }
       continue;
     }
 

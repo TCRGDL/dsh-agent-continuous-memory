@@ -94,7 +94,13 @@ export function repoPaths(root: string) {
 
 export function loadRepo(root: string): { root: string; record: RepoRecord } {
   const stat = lstatOrNull(root);
-  if (stat === null || !stat.isDirectory()) {
+  if (stat === null) {
+    throw new NotFoundError(`memory repository not found at ${root}`);
+  }
+  if (stat.isSymbolicLink()) {
+    throw new SecurityError(`refusing a symlinked repository root: ${root}`);
+  }
+  if (!stat.isDirectory()) {
     throw new NotFoundError(`memory repository not found at ${root}`);
   }
   const absolute = realPath(root);
@@ -221,9 +227,14 @@ function walkEntryDir(
 
 export function scanEntries(root: string): EntryRecord[] {
   const loaded = loadRepo(root);
+  const agentDir = ensureSafeSubdir(loaded.root, ['entries', 'agent'], false);
+  const projectDir = ensureSafeSubdir(loaded.root, ['entries', 'project'], false);
+  if (agentDir === null || projectDir === null) {
+    throw new IntegrityError('entries/agent or entries/project is missing');
+  }
   const out: EntryRecord[] = [];
-  walkEntryDir(loaded.root, repoPaths(loaded.root).agentEntries, out);
-  walkEntryDir(loaded.root, repoPaths(loaded.root).projectEntries, out);
+  walkEntryDir(loaded.root, agentDir, out);
+  walkEntryDir(loaded.root, projectDir, out);
 
   const seen = new Set<string>();
   for (const entry of out) {
@@ -396,15 +407,18 @@ function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body:
 export function createEntry(root: string, input: CreateEntryInput, now = new Date()): EntryRecord {
   const loaded = loadRepo(root);
   const { meta, body, text } = buildMeta(input, now);
+  let directory: string;
   if (meta.scope === 'project') {
     const project = meta.project;
     if (project === null) throw new ValidationError('project entry requires project');
-    ensureSafeSubdir(loaded.root, ['entries', 'project', project], true);
+    const projectDir = ensureSafeSubdir(loaded.root, ['entries', 'project', project], true);
+    if (projectDir === null) throw new IntegrityError('project entry directory could not be created');
+    directory = projectDir;
+  } else {
+    const agentDir = ensureSafeSubdir(loaded.root, ['entries', 'agent'], true);
+    if (agentDir === null) throw new IntegrityError('agent entry directory could not be created');
+    directory = agentDir;
   }
-  const directory =
-    meta.scope === 'agent'
-      ? repoPaths(loaded.root).agentEntries
-      : join(repoPaths(loaded.root).projectEntries, meta.project!);
   const filePath = join(directory, `${meta.id}.md`);
   if (lstatOrNull(filePath) !== null) throw new ValidationError(`entry id already exists: ${meta.id}`);
   try {

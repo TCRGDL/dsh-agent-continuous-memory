@@ -57,6 +57,7 @@ import '../tests/e2e-system.test.ts';
 import '../tests/cli-backup-export.test.ts';
 import '../tests/cli-verify-matrix.test.ts';
 import '../tests/memory-repo.test.ts';
+import '../tests/memory-repo-links.test.ts';
 import '../tests/host-bindings.test.ts';
 import '../tests/memory-repo-cli.test.ts';
 import '../tests/host-sessions.test.ts';
