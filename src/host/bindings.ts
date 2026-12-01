@@ -171,7 +171,16 @@ export function bindPreset(path: string, input: BindPresetInput): PresetBinding 
       throw new ValidationError(`preset ${preset} is already bound; refusing a silent rebind`);
     }
 
-    if (agentId !== locked.primary_agent_id) {
+    if (agentId === locked.primary_agent_id) {
+      for (const [otherPreset, other] of Object.entries(locked.bindings)) {
+        if (otherPreset !== preset && other.agent_id === agentId && other.repo_root !== repo.root) {
+          throw new ValidationError(
+            `primary Agent ${agentId} already uses repository ${other.repo_root} via preset ${otherPreset}; ` +
+              'all presets for one Agent must share one repository',
+          );
+        }
+      }
+    } else {
       for (const [otherPreset, other] of Object.entries(locked.bindings)) {
         if (otherPreset !== preset && other.agent_id === agentId) {
           throw new ValidationError(

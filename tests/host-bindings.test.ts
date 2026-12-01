@@ -59,6 +59,27 @@ describe('preset -> agent -> repository bindings', () => {
     assert.equal(listPresetBindings(s.bindingsPath).length, 2);
   });
 
+  test('primary Agent presets must all share one repository', () => {
+    const s = setup();
+    bindPreset(s.bindingsPath, {
+      presetId: 'standard',
+      agentId: 'agent_feiyu',
+      repoRoot: s.feiyuRepo,
+      now: NOW,
+    });
+    const alt = join(s.base, 'feiyu-alt');
+    initMemoryRepo(alt, 'agent_feiyu', { now: NOW });
+    assert.throws(
+      () => bindPreset(s.bindingsPath, {
+        presetId: 'creator',
+        agentId: 'agent_feiyu',
+        repoRoot: alt,
+        now: NOW,
+      }),
+      { name: 'ValidationError' },
+    );
+  });
+
   test('external Agent gets exactly one preset', () => {
     const s = setup();
     bindPreset(s.bindingsPath, {
