@@ -5,6 +5,7 @@ import { IntegrityError, NotFoundError, SecurityError, ValidationError } from '.
 import { lstatOrNull, readFileVerified, writeFileAtomic } from '../core/fs-safe.ts';
 import { resolvePreset } from './bindings.ts';
 import type { PresetBinding } from './bindings.ts';
+import { withHostFileLock } from './file-lock.ts';
 import type { RepoRecord } from '../memory-repo/types.ts';
 
 export const SESSION_BINDINGS_FORMAT = 'agentmemory-session-bindings' as const;
@@ -88,16 +89,18 @@ function serialize(file: SessionBindingsFile): string {
 }
 
 export function initSessionBindings(path: string, now = new Date()): SessionBindingsFile {
-  if (lstatOrNull(path) !== null) throw new ValidationError(`session bindings already exist at ${path}`);
-  ensureParent(path);
-  const file: SessionBindingsFile = {
-    format: SESSION_BINDINGS_FORMAT,
-    format_version: SESSION_BINDINGS_FORMAT_VERSION,
-    updated_at: now.toISOString(),
-    bindings: [],
-  };
-  writeFileAtomic(dirname(path), basename(path), serialize(file));
-  return file;
+  return withHostFileLock(path, () => {
+    if (lstatOrNull(path) !== null) throw new ValidationError(`session bindings already exist at ${path}`);
+    ensureParent(path);
+    const file: SessionBindingsFile = {
+      format: SESSION_BINDINGS_FORMAT,
+      format_version: SESSION_BINDINGS_FORMAT_VERSION,
+      updated_at: now.toISOString(),
+      bindings: [],
+    };
+    writeFileAtomic(dirname(path), basename(path), serialize(file));
+    return file;
+  });
 }
 
 export function loadSessionBindings(path: string): SessionBindingsFile {
@@ -171,33 +174,35 @@ export function bindSession(
   const sessionId = assertSessionId(input.sessionId);
   const preset = assertPreset(input.presetId);
   const resolved = resolvePreset(presetBindingsPath, preset);
-  const file = loadSessionBindings(sessionsPath);
 
-  const existing = file.bindings.find((entry) => entry.host === host && entry.session_id === sessionId);
-  if (existing !== undefined) {
-    if (
-      existing.preset_id === preset &&
-      existing.agent_id === resolved.repo.agent_id &&
-      existing.repo_root === resolved.binding.repo_root
-    ) {
-      return existing;
+  return withHostFileLock(sessionsPath, () => {
+    const file = loadSessionBindings(sessionsPath);
+    const existing = file.bindings.find((entry) => entry.host === host && entry.session_id === sessionId);
+    if (existing !== undefined) {
+      if (
+        existing.preset_id === preset &&
+        existing.agent_id === resolved.repo.agent_id &&
+        existing.repo_root === resolved.binding.repo_root
+      ) {
+        return existing;
+      }
+      throw new ValidationError(`session ${host}/${sessionId} is already bound; refusing a silent rebind`);
     }
-    throw new ValidationError(`session ${host}/${sessionId} is already bound; refusing a silent rebind`);
-  }
 
-  const now = input.now ?? new Date();
-  const binding: SessionBinding = {
-    host,
-    session_id: sessionId,
-    preset_id: preset,
-    agent_id: resolved.repo.agent_id,
-    repo_root: resolved.binding.repo_root,
-    created_at: now.toISOString(),
-  };
-  file.bindings.push(binding);
-  file.updated_at = now.toISOString();
-  write(sessionsPath, file);
-  return binding;
+    const now = input.now ?? new Date();
+    const binding: SessionBinding = {
+      host,
+      session_id: sessionId,
+      preset_id: preset,
+      agent_id: resolved.repo.agent_id,
+      repo_root: resolved.binding.repo_root,
+      created_at: now.toISOString(),
+    };
+    file.bindings.push(binding);
+    file.updated_at = now.toISOString();
+    write(sessionsPath, file);
+    return binding;
+  });
 }
 
 export function resolveSession(

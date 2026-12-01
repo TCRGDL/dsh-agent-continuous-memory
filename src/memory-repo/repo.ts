@@ -15,6 +15,10 @@ import {
 import { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
 import {
   DEFAULT_TEMPLATE_VERSION,
+  ENTRY_IMPORTANCES,
+  ENTRY_SCOPES,
+  ENTRY_STATUSES,
+  ENTRY_TYPES,
   INDEX_VERSION,
   REPO_FORMAT,
   REPO_FORMAT_VERSION,
@@ -59,7 +63,7 @@ function idTimestamp(at: Date): string {
 }
 
 function newEntryId(at: Date): string {
-  return `evt-${idTimestamp(at)}-${randomBytes(3).toString('hex')}`;
+  return `evt-${idTimestamp(at)}-${randomBytes(6).toString('hex')}`;
 }
 
 function assertIso(value: unknown, field: string): string {
@@ -257,6 +261,54 @@ export function readIndex(root: string): IndexFile {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new IntegrityError('index.json must be an object');
   }
+  const value = raw as Record<string, unknown>;
+  if (value['version'] !== INDEX_VERSION) {
+    throw new IntegrityError(`index.json.version must be ${INDEX_VERSION}`);
+  }
+  if (typeof value['updated_at'] !== 'string' || Number.isNaN(Date.parse(value['updated_at']))) {
+    throw new IntegrityError('index.json.updated_at must be an ISO timestamp');
+  }
+  if (!Array.isArray(value['entries'])) {
+    throw new IntegrityError('index.json.entries must be an array');
+  }
+  for (const [index, entry] of value['entries'].entries()) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new IntegrityError(`index.json.entries[${index}] must be an object`);
+    }
+    const row = entry as Record<string, unknown>;
+    for (const field of ['id', 'title', 'summary', 'type', 'scope', 'status', 'path'] as const) {
+      if (typeof row[field] !== 'string') {
+        throw new IntegrityError(`index.json.entries[${index}].${field} must be a string`);
+      }
+    }
+    if (!ENTRY_TYPES.includes(row['type'] as (typeof ENTRY_TYPES)[number])) {
+      throw new IntegrityError(`index.json.entries[${index}].type is invalid`);
+    }
+    if (!ENTRY_SCOPES.includes(row['scope'] as (typeof ENTRY_SCOPES)[number])) {
+      throw new IntegrityError(`index.json.entries[${index}].scope is invalid`);
+    }
+    if (!ENTRY_STATUSES.includes(row['status'] as (typeof ENTRY_STATUSES)[number])) {
+      throw new IntegrityError(`index.json.entries[${index}].status is invalid`);
+    }
+    if (!ENTRY_IMPORTANCES.includes(row['importance'] as (typeof ENTRY_IMPORTANCES)[number])) {
+      throw new IntegrityError(`index.json.entries[${index}].importance is invalid`);
+    }
+    if (row['project'] !== null && typeof row['project'] !== 'string') {
+      throw new IntegrityError(`index.json.entries[${index}].project must be a string or null`);
+    }
+    if (!Array.isArray(row['tags']) || !row['tags'].every((tag) => typeof tag === 'string')) {
+      throw new IntegrityError(`index.json.entries[${index}].tags must be a string array`);
+    }
+    const path = row['path'];
+    if (
+      typeof path !== 'string' ||
+      !path.startsWith('entries/') ||
+      path.includes('..') ||
+      path.includes('\\')
+    ) {
+      throw new IntegrityError(`index.json.entries[${index}].path is invalid`);
+    }
+  }
   return raw as IndexFile;
 }
 
@@ -307,7 +359,18 @@ export function searchEntries(root: string, query: EntrySearchQuery = {}): Index
     .map((entry) => ({ ...entry }));
 }
 
-function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body: string } {
+function canonicalEntry(
+  meta: EntryMeta,
+  body: string,
+  label: string,
+): { meta: EntryMeta; body: string; text: string } {
+  const parsed = parseEntryFile(serializeEntryFile(meta, body), label);
+  const text = serializeEntryFile(parsed.meta, parsed.body);
+  parseEntryFile(text, label);
+  return { meta: parsed.meta, body: parsed.body, text };
+}
+
+function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body: string; text: string } {
   if (input.scope === 'agent' && input.project !== undefined && input.project !== null) {
     throw new ValidationError('scope "agent" requires project to be omitted or null');
   }
@@ -327,13 +390,12 @@ function buildMeta(input: CreateEntryInput, now: Date): { meta: EntryMeta; body:
     created_at: isoNow(now),
     updated_at: isoNow(now),
   };
-  const text = serializeEntryFile(meta, input.body);
-  return parseEntryFile(text, 'new entry');
+  return canonicalEntry(meta, input.body, 'new entry');
 }
 
 export function createEntry(root: string, input: CreateEntryInput, now = new Date()): EntryRecord {
   const loaded = loadRepo(root);
-  const { meta, body } = buildMeta(input, now);
+  const { meta, body, text } = buildMeta(input, now);
   if (meta.scope === 'project') {
     const project = meta.project;
     if (project === null) throw new ValidationError('project entry requires project');
@@ -346,7 +408,7 @@ export function createEntry(root: string, input: CreateEntryInput, now = new Dat
   const filePath = join(directory, `${meta.id}.md`);
   if (lstatOrNull(filePath) !== null) throw new ValidationError(`entry id already exists: ${meta.id}`);
   try {
-    writeExclusive(filePath, serializeEntryFile(meta, body));
+    writeExclusive(filePath, text);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new ValidationError(`entry id already exists: ${meta.id}`);
@@ -384,9 +446,8 @@ export function updateEntry(root: string, id: string, patch: UpdateEntryInput, n
     updated_at: isoNow(now),
   };
   const body = patch.body === undefined ? existing.body : patch.body;
-  const text = serializeEntryFile(meta, body);
-  const validated = parseEntryFile(text, existing.path);
-  writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), text);
+  const validated = canonicalEntry(meta, body, existing.path);
+  writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), validated.text);
   rebuildIndex(loaded.root);
   return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
 }

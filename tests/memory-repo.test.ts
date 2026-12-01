@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,7 +78,7 @@ describe('per-Agent memory repository', () => {
       NOW,
     );
 
-    assert.match(agentEntry.meta.id, /^evt-20261201-[0-9a-f]{6}$/);
+    assert.match(agentEntry.meta.id, /^evt-20261201-[0-9a-f]{12}$/);
     assert.equal(agentEntry.path, `entries/agent/${agentEntry.meta.id}.md`);
     assert.equal(projectEntry.path, `entries/project/memory-system/${projectEntry.meta.id}.md`);
     assert.equal(readFileSync(agentEntry.filePath, 'utf8').includes('summary:'), true);
@@ -178,6 +178,37 @@ describe('per-Agent memory repository', () => {
     assert.equal(readEntry(feiyuRoot, entry.meta.id).meta.id, entry.meta.id);
     assert.throws(() => readEntry(otherRoot, entry.meta.id), { name: 'NotFoundError' });
     assert.deepEqual(scanEntries(otherRoot), []);
+  });
+
+  test('array serialization round-trips escaped backslashes', () => {
+    const root = temp();
+    initMemoryRepo(root, 'agent_feiyu', { now: NOW });
+    const entry = createEntry(root, {
+      title: 'escape roundtrip',
+      summary: 'backslash tag',
+      type: 'fact',
+      scope: 'agent',
+      tags: ['a\\', 'normal'],
+      body: 'body',
+    }, NOW);
+    const reread = readEntry(root, entry.meta.id);
+    assert.deepEqual(reread.meta.tags, ['a\\', 'normal']);
+  });
+
+  test('rejects a project id starting with a dot', () => {
+    const root = temp();
+    initMemoryRepo(root, 'agent_feiyu', { now: NOW });
+    assert.throws(
+      () => createEntry(root, {
+        title: 'hidden project',
+        summary: 'must not disappear from scans',
+        type: 'fact',
+        scope: 'project',
+        project: '.hidden',
+        body: 'body',
+      }, NOW),
+      { name: 'ValidationError' },
+    );
   });
 
   test('rejects invalid scope and project combinations', () => {

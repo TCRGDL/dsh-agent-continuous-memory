@@ -109,11 +109,20 @@ function splitFlow(value: string, field: string): string[] {
   const parts: string[] = [];
   let current = '';
   let quote: '"' | "'" | null = null;
+  let escaped = false;
   for (let i = 0; i < value.length; i += 1) {
     const ch = value[i]!;
     if (quote !== null) {
       current += ch;
-      if (ch === quote && value[i - 1] !== '\\') quote = null;
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -177,6 +186,9 @@ function validateMeta(values: Map<string, unknown>, sourcePath: string): EntryMe
   }
   if (scope === 'project' && project === null) {
     throw new ValidationError(`${sourcePath}: scope "project" requires a project id`);
+  }
+  if (scope === 'project' && project !== null && project.startsWith('.')) {
+    throw new ValidationError(`${sourcePath}: project id must not start with a dot`);
   }
 
   const tags = stringArray(required(values, 'tags', sourcePath), 'tags', LIMITS.maxTags, LIMITS.maxTag);

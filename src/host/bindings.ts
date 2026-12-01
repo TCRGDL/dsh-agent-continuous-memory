@@ -9,6 +9,7 @@ import {
 } from '../core/fs-safe.ts';
 import { loadRepo } from '../memory-repo/repo.ts';
 import type { RepoRecord } from '../memory-repo/types.ts';
+import { withHostFileLock } from './file-lock.ts';
 
 export const BINDINGS_FORMAT = 'agentmemory-preset-bindings' as const;
 export const BINDINGS_FORMAT_VERSION = 1 as const;
@@ -76,17 +77,19 @@ function serialize(bindings: HostBindingsFile): string {
 
 export function initHostBindings(path: string, primaryAgentId: string, now = new Date()): HostBindingsFile {
   const primary = assertAgentId(primaryAgentId);
-  if (lstatOrNull(path) !== null) throw new ValidationError(`bindings already exist at ${path}`);
-  ensureParent(path);
-  const file: HostBindingsFile = {
-    format: BINDINGS_FORMAT,
-    format_version: BINDINGS_FORMAT_VERSION,
-    primary_agent_id: primary,
-    updated_at: now.toISOString(),
-    bindings: {},
-  };
-  writeFileAtomic(dirname(path), basename(path), serialize(file));
-  return file;
+  return withHostFileLock(path, () => {
+    if (lstatOrNull(path) !== null) throw new ValidationError(`bindings already exist at ${path}`);
+    ensureParent(path);
+    const file: HostBindingsFile = {
+      format: BINDINGS_FORMAT,
+      format_version: BINDINGS_FORMAT_VERSION,
+      primary_agent_id: primary,
+      updated_at: now.toISOString(),
+      bindings: {},
+    };
+    writeFileAtomic(dirname(path), basename(path), serialize(file));
+    return file;
+  });
 }
 
 export function loadHostBindings(path: string): HostBindingsFile {
@@ -158,27 +161,38 @@ export function bindPreset(path: string, input: BindPresetInput): PresetBinding 
     throw new ValidationError(`preset ${preset} is already bound; refusing a silent rebind`);
   }
 
-  if (agentId !== file.primary_agent_id) {
-    for (const [otherPreset, other] of Object.entries(file.bindings)) {
-      if (otherPreset !== preset && other.agent_id === agentId) {
-        throw new ValidationError(
-          `agent ${agentId} already uses preset ${otherPreset}; external Agents allow one preset`,
-        );
+  return withHostFileLock(path, () => {
+    const locked = loadHostBindings(path);
+    const lockedExisting = locked.bindings[preset];
+    if (lockedExisting !== undefined) {
+      if (lockedExisting.agent_id === agentId && lockedExisting.repo_root === repo.root) {
+        return lockedExisting;
+      }
+      throw new ValidationError(`preset ${preset} is already bound; refusing a silent rebind`);
+    }
+
+    if (agentId !== locked.primary_agent_id) {
+      for (const [otherPreset, other] of Object.entries(locked.bindings)) {
+        if (otherPreset !== preset && other.agent_id === agentId) {
+          throw new ValidationError(
+            `agent ${agentId} already uses preset ${otherPreset}; external Agents allow one preset`,
+          );
+        }
       }
     }
-  }
 
-  const now = input.now ?? new Date();
-  const binding: PresetBinding = {
-    preset_id: preset,
-    agent_id: agentId,
-    repo_root: repo.root,
-    created_at: now.toISOString(),
-  };
-  file.bindings[preset] = binding;
-  file.updated_at = now.toISOString();
-  writeBindings(path, file);
-  return binding;
+    const now = input.now ?? new Date();
+    const binding: PresetBinding = {
+      preset_id: preset,
+      agent_id: agentId,
+      repo_root: repo.root,
+      created_at: now.toISOString(),
+    };
+    locked.bindings[preset] = binding;
+    locked.updated_at = now.toISOString();
+    writeBindings(path, locked);
+    return binding;
+  });
 }
 
 export function resolvePreset(path: string, presetId: string): { binding: PresetBinding; repo: RepoRecord } {

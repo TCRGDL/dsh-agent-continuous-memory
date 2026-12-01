@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
 import {
   bindPreset,
@@ -27,6 +28,18 @@ after(() => {
 });
 
 const NOW = new Date('2026-12-01T00:00:00.000Z');
+const project = resolve(import.meta.dirname, '..');
+
+function runChild(args: string[]): Promise<number> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, [join(project, 'support', 'bind-session-child.ts'), ...args], {
+      cwd: project,
+      stdio: 'ignore',
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolvePromise(code ?? 1));
+  });
+}
 
 function setup() {
   const base = temp();
@@ -125,6 +138,18 @@ describe('session -> preset -> repository binding', () => {
     assert.equal(resolveSession(s.presetPath, s.sessionsPath, 'cli', 'same-id').repo.agent_id, 'agent_feiyu');
     assert.equal(resolveSession(s.presetPath, s.sessionsPath, 'dsh', 'same-id').repo.agent_id, 'agent_claude');
     assert.equal(loadSessionBindings(s.sessionsPath).bindings.length, 2);
+  });
+
+  test('concurrent session binds do not lose updates', async () => {
+    const s = setup();
+    const [a, b] = await Promise.all([
+      runChild([s.presetPath, s.sessionsPath, 'concurrent-a']),
+      runChild([s.presetPath, s.sessionsPath, 'concurrent-b']),
+    ]);
+    assert.equal(a, 0);
+    assert.equal(b, 0);
+    const ids = loadSessionBindings(s.sessionsPath).bindings.map((binding) => binding.session_id).sort();
+    assert.deepEqual(ids, ['concurrent-a', 'concurrent-b']);
   });
 
   test('missing session binding fails closed', () => {

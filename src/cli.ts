@@ -69,7 +69,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'context'],
+  repo: ['init', 'show'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
   memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'supersede', 'update'],
 };
@@ -97,7 +97,6 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   repo: {
     init: ['action', 'repo', 'agent'],
     show: ['action', 'repo', 'json'],
-    context: ['action', 'repo', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
@@ -779,18 +778,6 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
-      if (action === 'context') {
-        const contracts = loadRepoContracts(repoRoot);
-        if (args['json']) {
-          console.log(JSON.stringify(contracts, null, 2));
-        } else {
-          console.log('# P0 strong rules');
-          console.log(contracts.strongRules);
-          console.log('\n# P1 handbook');
-          console.log(contracts.handbook);
-        }
-        return 0;
-      }
       throw new UsageError(`unsupported repo action: ${action}`);
     }
 
@@ -1048,7 +1035,6 @@ function main(argv: readonly string[]): number {
           '  agent    migrate --root <dir> --agent <id>',
           '  repo     init --repo <dir> --agent <id>',
           '  repo     show --repo <dir> [--json]',
-          '  repo     context --repo <dir> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',

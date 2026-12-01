@@ -59,7 +59,7 @@ describe('memory repo CLI', () => {
     ]);
     requireOk(added);
     const id = added.stdout.trim().split(/\r?\n/)[0]!;
-    assert.match(id, /^evt-\d{8}-[0-9a-f]{6}$/);
+    assert.match(id, /^evt-\d{8}-[0-9a-f]{12}$/);
 
     const listed = run(['memory', 'list', ...sessionArgs(s)]);
     requireOk(listed);
@@ -86,12 +86,10 @@ describe('memory repo CLI', () => {
     assert.equal(out.repo.agent_id, 'agent_feiyu');
   });
 
-  test('loads P0/P1 through repo context', () => {
+  test('repo context is not exposed without a session', () => {
     const s = setupSession();
     const result = run(['repo', 'context', '--repo', s.repo]);
-    requireOk(result);
-    assert.match(result.stdout, /Strong Rules/);
-    assert.match(result.stdout, /Memory Handbook/);
+    assert.notEqual(result.status, 0);
   });
 
   test('memory context renders P0/P1 without entries', () => {
