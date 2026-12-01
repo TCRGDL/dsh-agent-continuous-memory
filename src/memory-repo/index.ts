@@ -44,6 +44,7 @@ export type {
 } from './archive.ts';
 export {
   archiveEntry,
+  checkRepo,
   createEntry,
   deleteEntry,
   gcTombstonedEntries,
@@ -65,4 +66,4 @@ export {
   TOMBSTONE_VERSION,
 } from './tombstones.ts';
 export type { TombstoneRecord } from './tombstones.ts';
-export type { EntrySearchQuery, InitRepoOptions } from './repo.ts';
+export type { EntrySearchQuery, InitRepoOptions, RepoCheckReport } from './repo.ts';

@@ -1,4 +1,4 @@
-﻿import { randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { assertAgentId } from '../core/access-policy.ts';
@@ -367,8 +367,67 @@ export interface EntrySearchQuery {
  * Search the generated index only. It never reads Entry bodies; callers that
  * need details must use `readEntry` with the returned id.
  */
+export interface RepoCheckReport {
+  valid: boolean;
+  entries: number;
+  tombstones: number;
+  errors: string[];
+}
+
+/** Read-only consistency check for the generated index and deletion ledger. */
+export function checkRepo(root: string): RepoCheckReport {
+  const errors: string[] = [];
+  let entries = 0;
+  let tombstones = 0;
+  try {
+    const loaded = loadRepo(root);
+    const records = readTombstones(loaded.root);
+    tombstones = records.length;
+    const deleted = new Set<string>();
+    let maxEpoch = loaded.record.death_epoch;
+    for (const record of records) {
+      if (record.agent_id !== loaded.record.agent_id) errors.push(`tombstone ${record.id} belongs to another agent`);
+      if (deleted.has(record.id)) errors.push(`duplicate tombstone ${record.id}`);
+      deleted.add(record.id);
+      maxEpoch = Math.max(maxEpoch, record.epoch);
+      if (lstatOrNull(join(loaded.root, record.path)) !== null) {
+        errors.push(`deleted Entry still exists: ${record.path}`);
+      }
+    }
+    if (maxEpoch > loaded.record.death_epoch) errors.push('repo.json.death_epoch is below the tombstone epoch');
+
+    const live = scanEntries(loaded.root);
+    entries = live.length;
+    const index = readIndex(loaded.root);
+    const liveById = new Map(live.map((entry) => [entry.meta.id, entry.path]));
+    const indexedById = new Map<string, string>();
+    for (const row of index.entries) {
+      if (indexedById.has(row.id)) errors.push(`duplicate index id ${row.id}`);
+      indexedById.set(row.id, row.path);
+      if (deleted.has(row.id)) errors.push(`index contains deleted entry ${row.id}`);
+    }
+    for (const [id, path] of liveById) {
+      if (indexedById.get(id) !== path) errors.push(`Entry is not indexed correctly: ${id}`);
+    }
+    for (const [id, path] of indexedById) {
+      if (liveById.get(id) !== path) errors.push(`index points at missing Entry: ${id} -> ${path}`);
+    }
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : String(error));
+  }
+  return { valid: errors.length === 0, entries, tombstones, errors };
+}
+
 export function searchEntries(root: string, query: EntrySearchQuery = {}): IndexEntry[] {
-  const index = readIndex(root);
+  const loaded = loadRepo(root);
+  const index = readIndex(loaded.root);
+  const deleted = new Set<string>();
+  for (const tombstone of readTombstones(loaded.root)) {
+    if (tombstone.agent_id !== loaded.record.agent_id) {
+      throw new IntegrityError(`tombstone ${tombstone.id} belongs to another agent`);
+    }
+    deleted.add(tombstone.id);
+  }
   const text = query.query?.trim().toLowerCase();
   const tags = (query.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean);
   const status = query.status ?? 'active';
@@ -378,6 +437,7 @@ export function searchEntries(root: string, query: EntrySearchQuery = {}): Index
   }
 
   const matches = index.entries.filter((entry) => {
+    if (deleted.has(entry.id)) return false;
     if (entry.status !== status) return false;
     if (query.scope !== undefined && entry.scope !== query.scope) return false;
     if (query.type !== undefined && entry.type !== query.type) return false;
