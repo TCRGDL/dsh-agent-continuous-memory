@@ -1,7 +1,7 @@
 import { registerMemoryTools } from "../../src/dsh-adapter/register.js";
 export const name = 'agentmemory';
-/** DSH tools service is the only required host capability. */
-export const inject = ['tools'];
+/** DSH tools service and host preset projection. */
+export const inject = ['tools', 'agentPresets'];
 export function apply(ctx, config) {
     if (typeof config.presetBindingsPath !== 'string' || config.presetBindingsPath.trim() === '') {
         throw new Error('agentmemory: presetBindingsPath is required');
@@ -13,5 +13,12 @@ export function apply(ctx, config) {
         presetBindingsPath: config.presetBindingsPath,
         sessionsPath: config.sessionsPath,
         host: config.host ?? 'dsh',
+        autoBind: config.autoBind === true,
+        resolvePresetForSession: (exec) => {
+            const session = exec.agent?.session;
+            if (session === undefined)
+                return null;
+            return ctx.agentPresets.presetForSession(session);
+        },
     });
 }

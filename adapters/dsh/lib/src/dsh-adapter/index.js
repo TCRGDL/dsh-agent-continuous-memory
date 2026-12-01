@@ -1,5 +1,6 @@
-import { ValidationError } from "../core/errors.js";
+import { NotFoundError, ValidationError } from "../core/errors.js";
 import { openSessionContext, renderSessionBootstrap } from "../host/context.js";
+import { bindSession } from "../host/sessions.js";
 import { archiveEntry, createEntry, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
 import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from "../memory-repo/types.js";
 function outputSchema(schema) {
@@ -81,7 +82,23 @@ function sessionIdFromExecution(exec) {
  */
 export function contextFromExecution(options, exec) {
     const host = options.host ?? 'dsh';
-    return openSessionContext(options.presetBindingsPath, options.sessionsPath, host, sessionIdFromExecution(exec));
+    const sessionId = sessionIdFromExecution(exec);
+    try {
+        return openSessionContext(options.presetBindingsPath, options.sessionsPath, host, sessionId);
+    }
+    catch (error) {
+        if (!(error instanceof NotFoundError) || options.autoBind !== true)
+            throw error;
+        const presetId = options.resolvePresetForSession?.(exec) ?? null;
+        if (presetId === null || presetId.trim() === '')
+            throw error;
+        bindSession(options.presetBindingsPath, options.sessionsPath, {
+            host,
+            sessionId,
+            presetId,
+        });
+        return openSessionContext(options.presetBindingsPath, options.sessionsPath, host, sessionId);
+    }
 }
 function asRecord(args) {
     if (typeof args !== 'object' || args === null || Array.isArray(args)) {

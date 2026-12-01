@@ -1,6 +1,7 @@
-import { ValidationError } from '../core/errors.ts';
+import { NotFoundError, ValidationError } from '../core/errors.ts';
 import { openSessionContext, renderSessionBootstrap } from '../host/context.ts';
 import type { SessionContext } from '../host/context.ts';
+import { bindSession } from '../host/sessions.ts';
 import {
   archiveEntry,
   createEntry,
@@ -21,6 +22,8 @@ import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from '..
 export interface DshExecutionLike {
   readonly agent?: {
     readonly id?: string;
+    /** DSH Session projection used by agentPresets.presetForSession. */
+    readonly session?: unknown;
   };
 }
 
@@ -30,6 +33,10 @@ export interface DshAdapterOptions {
   /** Host-owned session binding file. Never supplied by the model. */
   readonly sessionsPath: string;
   readonly host?: string;
+  /** Bind an unbound session from the user-selected DSH preset. */
+  readonly autoBind?: boolean;
+  /** Resolve the current DSH preset from host-only context. */
+  readonly resolvePresetForSession?: (exec: DshExecutionLike) => string | null;
 }
 
 export interface DshToolDefinition {
@@ -139,12 +146,20 @@ export function contextFromExecution(
   exec: DshExecutionLike,
 ): SessionContext {
   const host = options.host ?? 'dsh';
-  return openSessionContext(
-    options.presetBindingsPath,
-    options.sessionsPath,
-    host,
-    sessionIdFromExecution(exec),
-  );
+  const sessionId = sessionIdFromExecution(exec);
+  try {
+    return openSessionContext(options.presetBindingsPath, options.sessionsPath, host, sessionId);
+  } catch (error) {
+    if (!(error instanceof NotFoundError) || options.autoBind !== true) throw error;
+    const presetId = options.resolvePresetForSession?.(exec) ?? null;
+    if (presetId === null || presetId.trim() === '') throw error;
+    bindSession(options.presetBindingsPath, options.sessionsPath, {
+      host,
+      sessionId,
+      presetId,
+    });
+    return openSessionContext(options.presetBindingsPath, options.sessionsPath, host, sessionId);
+  }
 }
 
 function asRecord(args: unknown): Record<string, unknown> {

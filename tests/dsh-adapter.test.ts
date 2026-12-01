@@ -11,6 +11,7 @@ import {
 import {
   bindSession,
   initSessionBindings,
+  loadSessionBindings,
 } from '../src/host/sessions.ts';
 import { initMemoryRepo } from '../src/memory-repo/index.ts';
 
@@ -98,6 +99,27 @@ describe('DSH adapter tool boundary', () => {
     await assert.rejects(
       async () => tool(tools, 'memory_read').execute({ id: added.id }, gpt),
       { name: 'NotFoundError' },
+    );
+  });
+
+  test('auto-binds an unbound session from the user-selected preset', async () => {
+    const s = setup();
+    const tools = createMemoryTools({
+      presetBindingsPath: s.presetBindingsPath,
+      sessionsPath: s.sessionsPath,
+      autoBind: true,
+      resolvePresetForSession: () => 'feiyu',
+    });
+    const context = await tool(tools, 'memory_context').execute(
+      {},
+      { agent: { id: 'new-window', session: {} } },
+    ) as { text: string };
+    assert.match(context.text, /agent_id: feiyu/);
+    assert.equal(
+      loadSessionBindings(s.sessionsPath).bindings.some(
+        (binding) => binding.session_id === 'new-window' && binding.agent_id === 'feiyu',
+      ),
+      true,
     );
   });
 

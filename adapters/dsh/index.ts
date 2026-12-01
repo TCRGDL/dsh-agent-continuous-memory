@@ -2,8 +2,8 @@ import { registerMemoryTools } from '../../src/dsh-adapter/register.ts';
 
 export const name = 'agentmemory';
 
-/** DSH tools service is the only required host capability. */
-export const inject = ['tools'];
+/** DSH tools service and host preset projection. */
+export const inject = ['tools', 'agentPresets'];
 
 export interface Config {
   /** Host-owned preset binding file. Never exposed to a model. */
@@ -12,9 +12,27 @@ export interface Config {
   sessionsPath: string;
   /** Host namespace, "dsh" by default. */
   host?: string;
+  /** Bind a new session from its user-selected DSH preset. */
+  autoBind?: boolean;
 }
 
-export function apply(ctx: Parameters<typeof registerMemoryTools>[0], config: Config): void {
+export interface HostContextLike {
+  readonly tools: {
+    register(definition: {
+      name: string;
+      description: string;
+      parameters: Record<string, unknown>;
+      output: unknown;
+      execute(args: unknown, exec: unknown): unknown;
+    }): unknown;
+  };
+  readonly agentPresets: {
+    presetForSession(session: unknown): string | null;
+  };
+  effect?(fn: () => unknown, label?: string): unknown;
+}
+
+export function apply(ctx: HostContextLike, config: Config): void {
   if (typeof config.presetBindingsPath !== 'string' || config.presetBindingsPath.trim() === '') {
     throw new Error('agentmemory: presetBindingsPath is required');
   }
@@ -25,5 +43,11 @@ export function apply(ctx: Parameters<typeof registerMemoryTools>[0], config: Co
     presetBindingsPath: config.presetBindingsPath,
     sessionsPath: config.sessionsPath,
     host: config.host ?? 'dsh',
+    autoBind: config.autoBind === true,
+    resolvePresetForSession: (exec) => {
+      const session = exec.agent?.session;
+      if (session === undefined) return null;
+      return ctx.agentPresets.presetForSession(session);
+    },
   });
 }
