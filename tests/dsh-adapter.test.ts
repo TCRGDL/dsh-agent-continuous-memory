@@ -102,6 +102,27 @@ describe('DSH adapter tool boundary', () => {
     );
   });
 
+  test('memory_delete removes the Entry and its search result', async () => {
+    const s = setup();
+    const tools = createMemoryTools({
+      presetBindingsPath: s.presetBindingsPath,
+      sessionsPath: s.sessionsPath,
+    });
+    const exec = { agent: { id: 's-feiyu' } };
+    const added = await tool(tools, 'memory_add').execute({
+      title: 'delete via adapter',
+      summary: 'delete',
+      type: 'fact',
+      scope: 'agent',
+      body: 'body',
+    }, exec) as { id: string };
+    const deleted = await tool(tools, 'memory_delete').execute({ id: added.id }, exec) as { id: string };
+    assert.equal(deleted.id, added.id);
+    const hits = await tool(tools, 'memory_search').execute({ query: 'delete via' }, exec) as { entries: unknown[] };
+    assert.equal(hits.entries.length, 0);
+    await assert.rejects(async () => tool(tools, 'memory_read').execute({ id: added.id }, exec), { name: 'NotFoundError' });
+  });
+
   test('auto-binds an unbound session from the user-selected preset', async () => {
     const s = setup();
     const tools = createMemoryTools({

@@ -45,6 +45,7 @@ export type {
 export {
   archiveEntry,
   createEntry,
+  deleteEntry,
   initMemoryRepo,
   loadRepo,
   readEntry,
@@ -56,4 +57,11 @@ export {
   supersedeEntry,
   updateEntry,
 } from './repo.ts';
+export {
+  parseTombstone,
+  readTombstones,
+  TOMBSTONE_FORMAT,
+  TOMBSTONE_VERSION,
+} from './tombstones.ts';
+export type { TombstoneRecord } from './tombstones.ts';
 export type { EntrySearchQuery, InitRepoOptions } from './repo.ts';

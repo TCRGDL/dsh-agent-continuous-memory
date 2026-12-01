@@ -1,7 +1,7 @@
 import { NotFoundError, ValidationError } from "../core/errors.js";
 import { openSessionContext, renderSessionBootstrap } from "../host/context.js";
 import { bindSession } from "../host/sessions.js";
-import { archiveEntry, createEntry, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
+import { archiveEntry, createEntry, deleteEntry, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
 import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from "../memory-repo/types.js";
 function outputSchema(schema) {
     return {
@@ -42,6 +42,16 @@ const READ_OUTPUT = outputSchema({
         path: { type: 'string' },
     },
     required: ['meta', 'body', 'path'],
+});
+const DELETE_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        id: { type: 'string' },
+        deleted_at: { type: 'string' },
+        path: { type: 'string' },
+    },
+    required: ['id', 'deleted_at', 'path'],
 });
 const STATUS_OUTPUT = outputSchema({
     type: 'object',
@@ -231,6 +241,17 @@ export function createMemoryTools(options) {
                 const context = contextFromExecution(options, exec);
                 const entry = readEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
                 return { meta: entry.meta, body: entry.body, path: entry.path };
+            },
+        },
+        {
+            name: 'memory_delete',
+            description: 'Delete one Entry with a tombstone. The Entry file is removed; the tombstone prevents reuse and survives backup.',
+            parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+            output: DELETE_OUTPUT,
+            execute(args, exec) {
+                const context = contextFromExecution(options, exec);
+                const tombstone = deleteEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
+                return { id: tombstone.id, deleted_at: tombstone.deleted_at, path: `tombstones/${tombstone.id}.json` };
             },
         },
         {

@@ -28,6 +28,7 @@ import type { PolicyKey } from './core/memory-types.ts';
 import {
   archiveEntry,
   createEntry,
+  deleteEntry,
   initMemoryRepo,
   loadRepo,
   readEntry,
@@ -71,7 +72,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   persona: ['list', 'create', 'disable'],
   repo: ['init', 'show', 'backup', 'export', 'verify', 'restore'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
-  memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'supersede', 'update'],
+  memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'delete', 'supersede', 'update'],
 };
 
 const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
@@ -904,6 +905,12 @@ function main(argv: readonly string[]): number {
             console.log(`${entry.id}\t${entry.type}\t${entry.scope}\t${entry.summary}`);
           }
         }
+        return 0;
+      }
+      if (action === 'delete') {
+        const tombstone = deleteEntry(context.binding.repo_root, required(args, 'id'));
+        console.log(`deleted ${tombstone.id}`);
+        console.log(`tombstone: tombstones/${tombstone.id}.json`);
         return 0;
       }
       if (action === 'archive') {

@@ -6,6 +6,7 @@ import { IntegrityError, NotFoundError, SecurityError, ValidationError } from ".
 import { ensureRootDir, ensureSafeSubdir, realPath, lstatOrNull, readFileVerified, writeExclusive, writeFileAtomic, } from "../core/fs-safe.js";
 import { parseEntryFile, serializeEntryFile } from "./frontmatter.js";
 import { withFileLock } from "../core/file-lock.js";
+import { buildTombstone, deleteEntryFile, readTombstones, tombstonePath, writeTombstone, } from "./tombstones.js";
 import { DEFAULT_TEMPLATE_VERSION, ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES, INDEX_VERSION, REPO_FORMAT, REPO_FORMAT_VERSION, } from "./types.js";
 const STRONG_RULES_TEMPLATE = `# Strong Rules
 
@@ -126,6 +127,7 @@ export function initMemoryRepo(root, agentId, options = {}) {
     ensureSafeSubdir(absolute, ['contracts'], true);
     ensureSafeSubdir(absolute, ['entries', 'agent'], true);
     ensureSafeSubdir(absolute, ['entries', 'project'], true);
+    ensureSafeSubdir(absolute, ['tombstones'], true);
     writeExclusive(repoPaths(absolute).strongRules, STRONG_RULES_TEMPLATE);
     writeExclusive(repoPaths(absolute).handbook, HANDBOOK_TEMPLATE);
     writeFileAtomic(absolute, 'repo.json', JSON.stringify(record, null, 2) + '\n');
@@ -182,13 +184,21 @@ export function scanEntries(root) {
     const out = [];
     walkEntryDir(loaded.root, agentDir, out);
     walkEntryDir(loaded.root, projectDir, out);
+    const deleted = new Set();
+    for (const tombstone of readTombstones(loaded.root)) {
+        if (tombstone.agent_id !== loaded.record.agent_id) {
+            throw new IntegrityError(`tombstone ${tombstone.id} belongs to another agent`);
+        }
+        deleted.add(tombstone.id);
+    }
+    const live = out.filter((entry) => !deleted.has(entry.meta.id));
     const seen = new Set();
-    for (const entry of out) {
+    for (const entry of live) {
         if (seen.has(entry.meta.id))
             throw new IntegrityError(`duplicate entry id: ${entry.meta.id}`);
         seen.add(entry.meta.id);
     }
-    return out.sort((left, right) => left.meta.id.localeCompare(right.meta.id));
+    return live.sort((left, right) => left.meta.id.localeCompare(right.meta.id));
 }
 function rebuildIndexUnlocked(root, now = new Date()) {
     const loaded = loadRepo(root);
@@ -363,6 +373,9 @@ function createEntryUnlocked(root, input, now) {
     const filePath = join(directory, `${meta.id}.md`);
     if (lstatOrNull(filePath) !== null)
         throw new ValidationError(`entry id already exists: ${meta.id}`);
+    if (lstatOrNull(tombstonePath(loaded.root, meta.id)) !== null) {
+        throw new ValidationError(`entry id was deleted and cannot be reused: ${meta.id}`);
+    }
     try {
         writeExclusive(filePath, text);
     }
@@ -409,6 +422,20 @@ function updateEntryUnlocked(root, id, patch, now) {
     writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), validated.text);
     rebuildIndexUnlocked(loaded.root);
     return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
+}
+export function deleteEntry(root, id, now = new Date()) {
+    return withFileLock(root, () => {
+        const loaded = loadRepo(root);
+        const existing = readEntry(loaded.root, id);
+        const bytes = readFileVerified(existing.filePath, `entry ${id}`);
+        const record = buildTombstone(loaded.root, loaded.record.agent_id, id, existing.path, bytes, now);
+        // Tombstone first: a crash after this point leaves a deleted Entry that the
+        // next scan will ignore, not a resurrected one.
+        writeTombstone(loaded.root, record);
+        deleteEntryFile(loaded.root, record);
+        rebuildIndexUnlocked(loaded.root);
+        return record;
+    });
 }
 export function archiveEntry(root, id, now = new Date()) {
     return withFileLock(root, () => archiveEntryUnlocked(root, id, now));

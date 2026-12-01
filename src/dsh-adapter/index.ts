@@ -5,6 +5,7 @@ import { bindSession } from '../host/sessions.ts';
 import {
   archiveEntry,
   createEntry,
+  deleteEntry,
   readEntry,
   searchEntries,
   supersedeEntry,
@@ -93,6 +94,17 @@ const READ_OUTPUT = outputSchema({
     path: { type: 'string' },
   },
   required: ['meta', 'body', 'path'],
+});
+
+const DELETE_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    deleted_at: { type: 'string' },
+    path: { type: 'string' },
+  },
+  required: ['id', 'deleted_at', 'path'],
 });
 
 const STATUS_OUTPUT = outputSchema({
@@ -305,6 +317,17 @@ export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition
         const context = contextFromExecution(options, exec);
         const entry = readEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
         return { meta: entry.meta, body: entry.body, path: entry.path };
+      },
+    },
+    {
+      name: 'memory_delete',
+      description: 'Delete one Entry with a tombstone. The Entry file is removed; the tombstone prevents reuse and survives backup.',
+      parameters: objectSchema({ id: { type: 'string' } }, ['id']),
+      output: DELETE_OUTPUT,
+      execute(args, exec) {
+        const context = contextFromExecution(options, exec);
+        const tombstone = deleteEntry(context.binding.repo_root, requiredString(asRecord(args), 'id'));
+        return { id: tombstone.id, deleted_at: tombstone.deleted_at, path: `tombstones/${tombstone.id}.json` };
       },
     },
     {

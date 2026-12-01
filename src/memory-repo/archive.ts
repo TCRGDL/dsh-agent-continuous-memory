@@ -8,6 +8,7 @@ import { sha256 } from '../core/hash.ts';
 import { readArchiveBounded } from '../backup/read-archive.ts';
 import { crc32, createZip } from '../review/zip.ts';
 import { parseEntryFile } from './frontmatter.ts';
+import { parseTombstone, readTombstones } from './tombstones.ts';
 import { loadRepo, readIndex, repoPaths, scanEntries } from './repo.ts';
 
 export const REPO_BACKUP_FORMAT = 'agentmemory-repo-backup' as const;
@@ -64,10 +65,13 @@ function safeArchivePath(path: string): void {
 function allowedPath(kind: RepoArchiveKind, path: string): boolean {
   safeArchivePath(path);
   if (path === 'index.json') return true;
-  if (kind === 'export') return path.startsWith('entries/') && path.endsWith('.md');
+  const tombstone = path.startsWith('tombstones/') && path.endsWith('.json');
+  if (kind === 'export') {
+    return (path.startsWith('entries/') && path.endsWith('.md')) || tombstone;
+  }
   if (path === 'repo.json') return true;
   if (path === 'contracts/strong-rules.md' || path === 'contracts/handbook.md') return true;
-  return path.startsWith('entries/') && path.endsWith('.md');
+  return (path.startsWith('entries/') && path.endsWith('.md')) || tombstone;
 }
 
 function fileEntry(root: string, relativePath: string): RepoArchiveFile {
@@ -100,6 +104,9 @@ function collectFiles(
   }
   for (const entry of scanEntries(root)) {
     add(entry.path);
+  }
+  for (const tombstone of readTombstones(root)) {
+    add(`tombstones/${tombstone.id}.json`);
   }
   add('index.json');
   if (paths.size > REPO_ARCHIVE_LIMITS.maxFiles) throw new IntegrityError('archive has too many files');
@@ -362,9 +369,37 @@ export function verifyRepoArchive(path: string): RepoArchiveReport {
         if (data !== undefined) entryFiles.set(file.path, data);
       }
     }
+    const tombstoneIds = new Set<string>();
+    for (const [name, data] of entries) {
+      if (!name.startsWith('tombstones/')) continue;
+      const id = name.slice('tombstones/'.length, -'.json'.length);
+      try {
+        const record = parseTombstone(data.toString('utf8'), id);
+        if (record.agent_id !== manifest.source_agent_id) {
+          errors.push(`tombstone ${id} belongs to another agent`);
+        }
+        if (tombstoneIds.has(id)) errors.push(`duplicate tombstone ${id}`);
+        tombstoneIds.add(id);
+        if (entryFiles.has(record.path)) errors.push(`deleted entry is still present: ${record.path}`);
+      } catch (error) {
+        errors.push(`tombstone ${id} is invalid: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
     const indexBytes = entries.get('index.json');
     if (indexBytes === undefined) errors.push('archive has no index.json');
-    else errors.push(...validateIndexAgainstEntries(indexBytes, entryFiles));
+    else {
+      errors.push(...validateIndexAgainstEntries(indexBytes, entryFiles));
+      try {
+        const index = JSON.parse(indexBytes.toString('utf8')) as { entries?: Array<{ id?: unknown }> };
+        for (const row of index.entries ?? []) {
+          if (typeof row.id === 'string' && tombstoneIds.has(row.id)) {
+            errors.push(`index contains deleted entry: ${row.id}`);
+          }
+        }
+      } catch {
+        // validateIndexAgainstEntries already reports malformed JSON.
+      }
+    }
 
     if (manifest.kind === 'backup') {
       const repoBytes = entries.get('repo.json');
@@ -456,6 +491,9 @@ export function restoreRepoBackup(path: string, targetRoot: string, now = new Da
     }
     if (ensureSafeSubdir(staging, ['entries', 'project'], true) === null) {
       throw new IntegrityError('could not create restored entries/project');
+    }
+    if (ensureSafeSubdir(staging, ['tombstones'], true) === null) {
+      throw new IntegrityError('could not create restored tombstones');
     }
     const loaded = loadRepo(staging);
     if (loaded.record.agent_id !== agentId) throw new IntegrityError('restored repo.json agent changed during restore');
