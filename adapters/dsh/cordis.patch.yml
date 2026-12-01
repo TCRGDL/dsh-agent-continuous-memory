@@ -5,3 +5,8 @@
         presetBindingsPath: ''
         sessionsPath: ''
         host: dsh
+        backup:
+          enabled: false
+          outDir: ''
+          keep: 0
+          maxIntervalHours: 24

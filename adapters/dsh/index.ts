@@ -1,4 +1,6 @@
 import { registerMemoryTools } from '../../src/dsh-adapter/register.ts';
+import { loadHostBindings } from '../../src/host/bindings.ts';
+import { runRepoBackup } from '../../src/memory-repo/backup-runner.ts';
 
 export const name = 'agentmemory';
 
@@ -14,6 +16,13 @@ export interface Config {
   host?: string;
   /** Bind a new session from its user-selected DSH preset. */
   autoBind?: boolean;
+  /** Optional host-owned backup schedule. */
+  backup?: {
+    enabled?: boolean;
+    outDir?: string;
+    keep?: number;
+    maxIntervalHours?: number;
+  };
 }
 
 export interface HostContextLike {
@@ -39,6 +48,7 @@ export function apply(ctx: HostContextLike, config: Config): void {
   if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
     throw new Error('agentmemory: sessionsPath is required');
   }
+  scheduleStartupBackup(ctx, config);
   registerMemoryTools(ctx, {
     presetBindingsPath: config.presetBindingsPath,
     sessionsPath: config.sessionsPath,
@@ -50,4 +60,37 @@ export function apply(ctx: HostContextLike, config: Config): void {
       return ctx.agentPresets.presetForSession(session);
     },
   });
+}
+
+
+function scheduleStartupBackup(ctx: HostContextLike, config: Config): void {
+  const backup = config.backup;
+  if (backup?.enabled !== true) return;
+  if (typeof backup.outDir !== 'string' || backup.outDir.trim() === '') {
+    console.error('agentmemory: backup is enabled but backup.outDir is empty');
+    return;
+  }
+  const run = (): void => {
+    try {
+      const host = loadHostBindings(config.presetBindingsPath);
+      const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
+      if (primary === undefined) throw new Error('no preset binding for the primary Agent');
+      runRepoBackup({
+        repoRoot: primary.repo_root,
+        outDir: backup.outDir!,
+        keep: backup.keep ?? 0,
+        ifDueHours: backup.maxIntervalHours ?? 24,
+      });
+    } catch (error) {
+      console.error('agentmemory: startup backup failed:', error instanceof Error ? error.message : String(error));
+    }
+  };
+  if (ctx.effect !== undefined) {
+    ctx.effect(() => {
+      const timer = setTimeout(run, 0);
+      return () => clearTimeout(timer);
+    }, 'agentmemory: startup backup check');
+  } else {
+    setTimeout(run, 0).unref?.();
+  }
 }
