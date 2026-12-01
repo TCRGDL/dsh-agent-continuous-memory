@@ -50,7 +50,6 @@ import {
   resolveSession,
 } from './host/sessions.ts';
 import { openSessionContext, renderSessionBootstrap } from './host/context.ts';
-import { loadRepoContracts } from './memory-repo/contracts.ts';
 
 interface Args {
   [key: string]: string | boolean | undefined;
@@ -996,16 +995,13 @@ function main(argv: readonly string[]): number {
           required(args, 'host'),
           required(args, 'session'),
         );
-        const contracts = loadRepoContracts(resolved.binding.repo_root);
         if (args['json']) {
-          console.log(JSON.stringify({ ...resolved, contracts }, null, 2));
+          console.log(JSON.stringify(resolved, null, 2));
         } else {
           console.log(`session: ${resolved.binding.host}/${resolved.binding.session_id}`);
           console.log(`preset: ${resolved.binding.preset_id}`);
           console.log(`agent: ${resolved.repo.agent_id}`);
           console.log(`repo: ${resolved.binding.repo_root}`);
-          console.log(`P0 bytes: ${Buffer.byteLength(contracts.strongRules, 'utf8')}`);
-          console.log(`P1 bytes: ${Buffer.byteLength(contracts.handbook, 'utf8')}`);
         }
         return 0;
       }

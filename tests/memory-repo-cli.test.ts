@@ -102,12 +102,13 @@ describe('memory repo CLI', () => {
     assert.doesNotMatch(result.stdout, /evt-/);
   });
 
-  test('session resolve includes contracts', () => {
+  test('session resolve returns binding metadata without contracts', () => {
     const s = setupSession();
     const resolved = run(['host', 'session-resolve', ...sessionArgs(s)]);
     requireOk(resolved);
     assert.match(resolved.stdout, /agent_feiyu/);
-    assert.match(resolved.stdout, /P0 bytes:/);
+    assert.doesNotMatch(resolved.stdout, /P0 bytes:/);
+    assert.doesNotMatch(resolved.stdout, /Strong Rules/);
   });
 
   test('archive, supersede and update lifecycle entries', () => {
