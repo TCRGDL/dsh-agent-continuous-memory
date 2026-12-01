@@ -42,7 +42,10 @@ function dailyDelay(at, now = new Date()) {
     return next.getTime() - now.getTime();
 }
 function scheduleBackups(ctx, config) {
-    const backup = config.backup;
+    const backupRef = config.backup;
+    const backup = backupRef !== undefined && typeof backupRef.get === 'function'
+        ? backupRef.get()
+        : backupRef;
     if (backup?.enabled !== true)
         return;
     if (typeof backup.outDir !== 'string' || backup.outDir.trim() === '') {

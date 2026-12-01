@@ -20,13 +20,15 @@ export interface AgentMemoryConfig {
   /** Bind a new session from its user-selected DSH preset. */
   autoBind?: boolean;
   /** Optional host-owned backup schedule. */
-  backup?: {
-    enabled?: boolean;
-    outDir?: string;
-    keep?: number;
-    maxIntervalHours?: number;
-    dailyAt?: string;
-  };
+  backup?: BackupConfig | { get(): BackupConfig };
+}
+
+export interface BackupConfig {
+  enabled?: boolean;
+  outDir?: string;
+  keep?: number;
+  maxIntervalHours?: number;
+  dailyAt?: string;
 }
 
 export interface HostContextLike {
@@ -80,7 +82,10 @@ function dailyDelay(at: string, now = new Date()): number | null {
 }
 
 function scheduleBackups(ctx: HostContextLike, config: AgentMemoryConfig): void {
-  const backup = config.backup;
+  const backupRef = config.backup;
+  const backup = backupRef !== undefined && typeof (backupRef as { get?: unknown }).get === 'function'
+    ? (backupRef as { get(): BackupConfig }).get()
+    : backupRef as BackupConfig | undefined;
   if (backup?.enabled !== true) return;
   if (typeof backup.outDir !== 'string' || backup.outDir.trim() === '') {
     console.error('agentmemory: backup is enabled but backup.outDir is empty');
