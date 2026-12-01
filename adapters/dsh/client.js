@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/agentmemory',
   factory(require) {
     const React = require('react');
@@ -108,14 +108,37 @@
           disabled: disabled,
           onChange: (event) => setEnabled(event.target.checked),
         })),
-        field('备份目录', h('input', {
-          type: 'text',
-          value: outDir,
-          disabled: disabled,
-          placeholder: 'D:\\AgentMemoryBackups\\feiyu',
-          style: inputStyle,
-          onChange: (event) => setOutDir(event.target.value),
-        }), '必须位于记忆仓库之外。'),
+        field('备份目录', h('div', { style: { display: 'flex', gap: '8px' } },
+          h('input', {
+            type: 'text',
+            value: outDir,
+            disabled: disabled,
+            placeholder: 'D:\\AgentMemoryBackups\\feiyu',
+            style: inputStyle,
+            onChange: (event) => setOutDir(event.target.value),
+          }),
+          pickDirectory === undefined ? null : h('button', {
+            type: 'button',
+            disabled: disabled,
+            onClick: async () => {
+              try {
+                const picked = await pickDirectory();
+                if (picked) setOutDir(picked);
+              } catch (error) {
+                setStatus(error && error.message ? error.message : '选择目录失败');
+              }
+            },
+            style: {
+              flex: '0 0 auto',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-border, #444)',
+              background: 'transparent',
+              color: 'var(--dsw-alias-text-primary, #e6e6e6)',
+              cursor: disabled ? 'default' : 'pointer',
+            },
+          }, '选择…'),
+        ), '必须位于记忆仓库之外。'),
         field('每日备份时间', h('input', {
           type: 'time',
           value: dailyAt,
@@ -161,12 +184,16 @@
     }
 
     return {
-      inject: ['slots', 'configForms'],
+      inject: ['slots', 'configForms', 'uiWorkspace'],
       apply(ctx) {
+        const pickDirectory = () => ctx.uiWorkspace.pickDirectory();
+        function ConfigPage(props) {
+          return h(AgentMemoryConfig, { ...props, pickDirectory });
+        }
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
           key: KEY,
-        }, AgentMemoryConfig));
+        }, ConfigPage));
 
         function SettingsPage() {
           const ids = [KEY, 'include:agentmemory', 'agentmemory'];
@@ -188,6 +215,7 @@
           }
           return h(AgentMemoryConfig, {
             view: 'page',
+            pickDirectory,
             form: { state: snapshot, mutate: (ops, revision) => selected.form.mutate(ops, revision) },
           });
         }
