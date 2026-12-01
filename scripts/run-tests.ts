@@ -61,3 +61,4 @@ import '../tests/memory-repo-links.test.ts';
 import '../tests/host-bindings.test.ts';
 import '../tests/memory-repo-cli.test.ts';
 import '../tests/host-sessions.test.ts';
+import '../tests/dsh-adapter.test.ts';
