@@ -152,6 +152,20 @@ describe('session -> preset -> repository binding', () => {
     assert.deepEqual(ids, ['concurrent-a', 'concurrent-b']);
   });
 
+  test('same session bound to two presets has one winner and one conflict', async () => {
+    const s = setup();
+    const [a, b] = await Promise.all([
+      runChild([s.presetPath, s.sessionsPath, 'same-session', 'standard']),
+      runChild([s.presetPath, s.sessionsPath, 'same-session', 'claude']),
+    ]);
+    assert.equal([a, b].filter((code) => code === 0).length, 1);
+    assert.equal([a, b].filter((code) => code !== 0).length, 1);
+    const bindings = loadSessionBindings(s.sessionsPath).bindings;
+    assert.equal(bindings.length, 1);
+    assert.equal(bindings[0]?.session_id, 'same-session');
+    assert.ok(['standard', 'claude'].includes(bindings[0]!.preset_id));
+  });
+
   test('missing session binding fails closed', () => {
     const s = setup();
     assert.throws(() => resolveSession(s.presetPath, s.sessionsPath, 'cli', 'missing'), {
