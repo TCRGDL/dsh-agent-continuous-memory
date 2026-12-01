@@ -1,0 +1,173 @@
+window.__ModuleLoader__.load({
+  id: '@local/agentmemory',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const KEY = '@local/agentmemory';
+
+    function field(label, control, hint) {
+      return h('label', {
+        style: {
+          display: 'grid',
+          gap: '6px',
+          marginBottom: '14px',
+          color: 'var(--dsw-alias-text-primary, #e6e6e6)',
+          fontSize: '13px',
+        },
+      },
+        h('span', { style: { fontWeight: 600 } }, label),
+        control,
+        hint === undefined ? null : h('span', {
+          style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
+        }, hint),
+      );
+    }
+
+    function AgentMemoryConfig(props) {
+      const form = props.form;
+      const value = (form && form.state && form.state.value) || {};
+      const backup = value.backup || {};
+      const [enabled, setEnabled] = React.useState(backup.enabled === true);
+      const [outDir, setOutDir] = React.useState(backup.outDir || '');
+      const [keep, setKeep] = React.useState(String(backup.keep ?? 0));
+      const [maxIntervalHours, setMaxIntervalHours] = React.useState(String(backup.maxIntervalHours ?? 24));
+      const [dailyAt, setDailyAt] = React.useState(backup.dailyAt || '03:00');
+      const [status, setStatus] = React.useState('');
+
+      React.useEffect(() => {
+        const next = (form && form.state && form.state.value && form.state.value.backup) || {};
+        setEnabled(next.enabled === true);
+        setOutDir(next.outDir || '');
+        setKeep(String(next.keep ?? 0));
+        setMaxIntervalHours(String(next.maxIntervalHours ?? 24));
+        setDailyAt(next.dailyAt || '03:00');
+      }, [form && form.state && form.state.revision]);
+
+      if (props.view === 'summary') {
+        return h('span', null, backup.enabled === true
+          ? `自动备份已启用 · ${backup.outDir || '未设置目录'} · 每日 ${backup.dailyAt || '03:00'}`
+          : '自动备份未启用');
+      }
+      if (!form) {
+        return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } }, '备份配置尚不可用');
+      }
+
+      const disabled = form.state.writable !== true;
+      const inputStyle = {
+        boxSizing: 'border-box',
+        width: '100%',
+        padding: '8px 10px',
+        borderRadius: '8px',
+        border: '1px solid var(--dsw-alias-border, #444)',
+        background: 'var(--dsw-alias-bg-secondary, #1b1b1b)',
+        color: 'var(--dsw-alias-text-primary, #e6e6e6)',
+      };
+      const save = async () => {
+        const keepNumber = Number(keep);
+        const intervalNumber = Number(maxIntervalHours);
+        if (!Number.isInteger(keepNumber) || keepNumber < 0) {
+          setStatus('保留份数必须是非负整数');
+          return;
+        }
+        if (!Number.isInteger(intervalNumber) || intervalNumber < 0) {
+          setStatus('检查间隔必须是非负整数');
+          return;
+        }
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyAt)) {
+          setStatus('时间必须使用 HH:MM');
+          return;
+        }
+        setStatus('保存中…');
+        try {
+          const accepted = await form.mutate([
+            { op: 'set', path: ['backup', 'enabled'], value: enabled },
+            { op: 'set', path: ['backup', 'outDir'], value: outDir },
+            { op: 'set', path: ['backup', 'keep'], value: keepNumber },
+            { op: 'set', path: ['backup', 'maxIntervalHours'], value: intervalNumber },
+            { op: 'set', path: ['backup', 'dailyAt'], value: dailyAt },
+          ]);
+          setStatus(accepted ? '已保存' : '保存被拒绝');
+        } catch (error) {
+          setStatus(error && error.message ? error.message : '保存失败');
+        }
+      };
+
+      return h('section', {
+        style: {
+          border: '1px solid var(--dsw-alias-border, #333)',
+          borderRadius: '12px',
+          padding: '16px',
+          marginTop: '8px',
+          background: 'var(--dsw-alias-bg-secondary, #171717)',
+        },
+      },
+        h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '自动备份'),
+        field('启用自动备份', h('input', {
+          type: 'checkbox',
+          checked: enabled,
+          disabled: disabled,
+          onChange: (event) => setEnabled(event.target.checked),
+        })),
+        field('备份目录', h('input', {
+          type: 'text',
+          value: outDir,
+          disabled: disabled,
+          placeholder: 'D:\\AgentMemoryBackups\\feiyu',
+          style: inputStyle,
+          onChange: (event) => setOutDir(event.target.value),
+        }), '必须位于记忆仓库之外。'),
+        field('每日备份时间', h('input', {
+          type: 'time',
+          value: dailyAt,
+          disabled: disabled,
+          style: inputStyle,
+          onChange: (event) => setDailyAt(event.target.value),
+        }), '电脑关机时会错过；下次启动时由遗漏检查补跑。'),
+        field('保留份数', h('input', {
+          type: 'number',
+          min: 0,
+          value: keep,
+          disabled: disabled,
+          style: inputStyle,
+          onChange: (event) => setKeep(event.target.value),
+        }), '0 表示保留全部。'),
+        field('启动检查间隔（小时）', h('input', {
+          type: 'number',
+          min: 0,
+          value: maxIntervalHours,
+          disabled: disabled,
+          style: inputStyle,
+          onChange: (event) => setMaxIntervalHours(event.target.value),
+        }), '启动时若最近备份超过该间隔，会立即补备份。'),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px' } },
+          h('button', {
+            type: 'button',
+            disabled: disabled || status === '保存中…',
+            onClick: save,
+            style: {
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-accent, #4d7cff)',
+              background: 'var(--dsw-alias-accent, #4d7cff)',
+              color: '#fff',
+              cursor: disabled ? 'default' : 'pointer',
+            },
+          }, '保存'),
+          h('span', {
+            style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
+          }, status),
+        ),
+      );
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: KEY,
+        }, AgentMemoryConfig));
+      },
+    };
+  },
+});

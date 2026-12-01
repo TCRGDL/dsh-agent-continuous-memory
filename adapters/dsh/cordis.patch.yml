@@ -5,8 +5,10 @@
         presetBindingsPath: ''
         sessionsPath: ''
         host: dsh
+        autoBind: false
         backup:
           enabled: false
           outDir: ''
           keep: 0
           maxIntervalHours: 24
+          dailyAt: '03:00'

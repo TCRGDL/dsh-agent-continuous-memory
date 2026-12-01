@@ -1,6 +1,8 @@
 import { registerMemoryTools } from "../../src/dsh-adapter/register.js";
 import { loadHostBindings } from "../../src/host/bindings.js";
 import { runRepoBackup } from "../../src/memory-repo/backup-runner.js";
+import { Config } from "./schema.js";
+export { Config };
 export const name = 'agentmemory';
 /** DSH tools service and host preset projection. */
 export const inject = ['tools', 'agentPresets'];
@@ -11,7 +13,7 @@ export function apply(ctx, config) {
     if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
         throw new Error('agentmemory: sessionsPath is required');
     }
-    scheduleStartupBackup(ctx, config);
+    scheduleBackups(ctx, config);
     registerMemoryTools(ctx, {
         presetBindingsPath: config.presetBindingsPath,
         sessionsPath: config.sessionsPath,
@@ -25,7 +27,21 @@ export function apply(ctx, config) {
         },
     });
 }
-function scheduleStartupBackup(ctx, config) {
+function dailyDelay(at, now = new Date()) {
+    const match = /^(\d{2}):(\d{2})$/.exec(at);
+    if (match === null)
+        return null;
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (hour > 23 || minute > 59)
+        return null;
+    const next = new Date(now);
+    next.setHours(hour, minute, 0, 0);
+    if (next.getTime() <= now.getTime())
+        next.setDate(next.getDate() + 1);
+    return next.getTime() - now.getTime();
+}
+function scheduleBackups(ctx, config) {
     const backup = config.backup;
     if (backup?.enabled !== true)
         return;
@@ -47,16 +63,44 @@ function scheduleStartupBackup(ctx, config) {
             });
         }
         catch (error) {
-            console.error('agentmemory: startup backup failed:', error instanceof Error ? error.message : String(error));
+            console.error('agentmemory: scheduled backup failed:', error instanceof Error ? error.message : String(error));
         }
     };
+    const at = backup.dailyAt ?? '03:00';
+    const delay = dailyDelay(at);
+    if (delay === null)
+        console.error(`agentmemory: invalid backup.dailyAt: ${at}`);
     if (ctx.effect !== undefined) {
         ctx.effect(() => {
-            const timer = setTimeout(run, 0);
-            return () => clearTimeout(timer);
-        }, 'agentmemory: startup backup check');
+            const startup = setTimeout(run, 0);
+            let daily;
+            const arm = () => {
+                if (delay === null)
+                    return;
+                daily = setTimeout(() => {
+                    run();
+                    arm();
+                }, dailyDelay(at) ?? 0);
+                daily.unref?.();
+            };
+            arm();
+            return () => {
+                clearTimeout(startup);
+                if (daily !== undefined)
+                    clearTimeout(daily);
+            };
+        }, 'agentmemory: backup schedule');
     }
     else {
         setTimeout(run, 0).unref?.();
+        if (delay !== null) {
+            const arm = () => {
+                setTimeout(() => {
+                    run();
+                    arm();
+                }, dailyDelay(at) ?? 0).unref?.();
+            };
+            arm();
+        }
     }
 }

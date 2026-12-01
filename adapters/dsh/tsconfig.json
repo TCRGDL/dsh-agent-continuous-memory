@@ -1,4 +1,4 @@
-{
+﻿{
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
@@ -9,6 +9,6 @@
     "rewriteRelativeImportExtensions": true,
     "allowImportingTsExtensions": false
   },
-  "files": ["./index.ts"],
+  "files": ["./index.ts", "./schema.ts", "./schemastery.d.ts"],
   "include": []
 }
