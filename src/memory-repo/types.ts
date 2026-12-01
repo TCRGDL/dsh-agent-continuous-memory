@@ -23,6 +23,7 @@ export interface RepoRecord {
   agent_id: string;
   template_version: string;
   created_at: string;
+  death_epoch: number;
 }
 
 export interface EntryMeta {

@@ -29,6 +29,7 @@ import {
   archiveEntry,
   createEntry,
   deleteEntry,
+  gcTombstonedEntries,
   initMemoryRepo,
   loadRepo,
   readEntry,
@@ -70,7 +71,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show', 'backup', 'export', 'verify', 'restore'],
+  repo: ['init', 'show', 'backup', 'export', 'verify', 'restore', 'gc'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
   memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'delete', 'supersede', 'update'],
 };
@@ -101,7 +102,8 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
     backup: ['action', 'repo', 'out', 'json'],
     export: ['action', 'repo', 'out', 'json'],
     verify: ['action', 'file', 'json'],
-    restore: ['action', 'file', 'repo', 'json'],
+    restore: ['action', 'file', 'repo', 'current', 'json'],
+    gc: ['action', 'repo', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
@@ -797,8 +799,22 @@ function main(argv: readonly string[]): number {
         }
         return 0;
       }
+      if (action === 'gc') {
+        const removed = gcTombstonedEntries(required(args, 'repo'));
+        if (args['json']) console.log(JSON.stringify({ removed }, null, 2));
+        else console.log(`removed: ${removed.length}`);
+        return 0;
+      }
       if (action === 'restore') {
-        const result = restoreRepoBackup(required(args, 'file'), required(args, 'repo'));
+        const current = optional(args, 'current');
+        if (current === undefined) {
+          console.error('warning: restore has no --current repository; tombstones inside the backup are the only death records');
+        }
+        const result = restoreRepoBackup(
+          required(args, 'file'),
+          required(args, 'repo'),
+          current === undefined ? new Date() : { currentRoot: current },
+        );
         if (args['json']) console.log(JSON.stringify(result, null, 2));
         else {
           console.log(`restored: ${result.agent_id}`);
@@ -1082,7 +1098,8 @@ function main(argv: readonly string[]): number {
           '  repo     backup --repo <dir> --out <file.zip> [--json]',
           '  repo     export --repo <dir> --out <file.zip> [--json]',
           '  repo     verify --file <file.zip> [--json]',
-          '  repo     restore --file <file.zip> --repo <new-dir> [--json]',
+          '  repo     restore --file <file.zip> --repo <new-dir> [--current <current-repo>] [--json]',
+          '  repo     gc --repo <dir> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',

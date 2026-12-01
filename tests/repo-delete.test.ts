@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -7,6 +7,7 @@ import {
   createEntry,
   createRepoArchive,
   deleteEntry,
+  gcTombstonedEntries,
   initMemoryRepo,
   readEntry,
   readIndex,
@@ -45,7 +46,10 @@ describe('Entry deletion tombstones', () => {
     const tombstone = deleteEntry(root, id, NOW);
     assert.equal(tombstone.id, id);
     assert.equal(existsSync(join(root, 'tombstones', `${id}.json`)), true);
-    assert.equal(readTombstones(root).length, 1);
+    const tombstones = readTombstones(root);
+    assert.equal(tombstones.length, 1);
+    assert.equal(tombstones[0]!.epoch, 1);
+    assert.equal(JSON.parse(readFileSync(join(root, 'repo.json'), 'utf8')).death_epoch, 1);
     assert.equal(scanEntries(root).length, 0);
     assert.equal(readIndex(root).entries.length, 0);
     assert.throws(() => readEntry(root, id), { name: 'NotFoundError' });
@@ -60,6 +64,32 @@ describe('Entry deletion tombstones', () => {
       }, NOW),
       { name: 'ValidationError' },
     );
+  });
+
+  test('restoring an old backup cannot resurrect a currently deleted Entry', () => {
+    const { root, id } = setup();
+    const base = temp();
+    const oldBackup = join(base, 'before-delete.zip');
+    createRepoArchive('backup', root, oldBackup, NOW);
+    deleteEntry(root, id, NOW);
+    const restored = join(base, 'restored');
+    restoreRepoBackup(oldBackup, restored, { currentRoot: root });
+    assert.equal(readTombstones(restored).length, 1);
+    assert.equal(scanEntries(restored).length, 0);
+    assert.throws(() => readEntry(restored, id), { name: 'NotFoundError' });
+    assert.equal(JSON.parse(readFileSync(join(restored, 'repo.json'), 'utf8')).death_epoch, 1);
+  });
+
+  test('gc removes a ghost Entry left after a crash', () => {
+    const { root, id } = setup();
+    const file = join(root, 'entries', 'agent', `${id}.md`);
+    const original = readFileSync(file);
+    deleteEntry(root, id, NOW);
+    writeFileSync(file, original);
+    assert.equal(scanEntries(root).length, 0);
+    assert.deepEqual(gcTombstonedEntries(root), [id]);
+    assert.equal(existsSync(file), false);
+    assert.equal(scanEntries(root).length, 0);
   });
 
   test('backup and restore preserve deletion history', () => {

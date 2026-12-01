@@ -9,7 +9,8 @@ import { readArchiveBounded } from '../backup/read-archive.ts';
 import { crc32, createZip } from '../review/zip.ts';
 import { parseEntryFile } from './frontmatter.ts';
 import { parseTombstone, readTombstones } from './tombstones.ts';
-import { loadRepo, readIndex, repoPaths, scanEntries } from './repo.ts';
+import type { TombstoneRecord } from './tombstones.ts';
+import { loadRepo, readIndex, rebuildIndex, repoPaths, scanEntries } from './repo.ts';
 
 export const REPO_BACKUP_FORMAT = 'agentmemory-repo-backup' as const;
 export const REPO_EXPORT_FORMAT = 'agentmemory-repo-export' as const;
@@ -370,6 +371,7 @@ export function verifyRepoArchive(path: string): RepoArchiveReport {
       }
     }
     const tombstoneIds = new Set<string>();
+    let maxTombstoneEpoch = 0;
     for (const [name, data] of entries) {
       if (!name.startsWith('tombstones/')) continue;
       const id = name.slice('tombstones/'.length, -'.json'.length);
@@ -408,6 +410,10 @@ export function verifyRepoArchive(path: string): RepoArchiveReport {
         try {
           const repo = JSON.parse(repoBytes.toString('utf8')) as Record<string, unknown>;
           if (repo['agent_id'] !== manifest.source_agent_id) errors.push('repo.json agent does not match source_agent_id');
+          const epoch = repo['death_epoch'] ?? 0;
+          if (!Number.isSafeInteger(epoch) || (epoch as number) < maxTombstoneEpoch) {
+            errors.push('repo.json.death_epoch is below a tombstone epoch');
+          }
         } catch {
           errors.push('repo.json is not valid JSON');
         }
@@ -440,14 +446,58 @@ export interface RestoreRepoResult {
   files: number;
 }
 
+export interface RestoreRepoOptions {
+  now?: Date;
+  /**
+   * Current repository whose tombstones must override anything in the archive.
+   * Required to prevent an old backup from resurrecting a deleted Entry.
+   */
+  currentRoot?: string;
+}
+
+function tombstoneSame(left: TombstoneRecord, right: TombstoneRecord): boolean {
+  return left.id === right.id &&
+    left.agent_id === right.agent_id &&
+    left.epoch === right.epoch &&
+    left.deleted_at === right.deleted_at &&
+    left.path === right.path &&
+    left.sha256 === right.sha256 &&
+    left.bytes === right.bytes;
+}
+
+function mergeTombstone(
+  merged: Map<string, TombstoneRecord>,
+  record: TombstoneRecord,
+): void {
+  const previous = merged.get(record.id);
+  if (previous === undefined) {
+    merged.set(record.id, record);
+    return;
+  }
+  if (previous.epoch > record.epoch) return;
+  if (previous.epoch < record.epoch) {
+    merged.set(record.id, record);
+    return;
+  }
+  if (!tombstoneSame(previous, record)) {
+    throw new IntegrityError(`conflicting tombstones for ${record.id} at epoch ${record.epoch}`);
+  }
+}
+
 /**
  * Restore a verified backup into a new, absent target directory.
  *
  * The archive is staged in a sibling directory first; the target is published
  * only after the staged repository loads and its index matches its Entries.
- * Existing targets are never overwritten.
+ * Existing targets are never overwritten. When `currentRoot` is supplied, its
+ * tombstones are merged with the archive's and always win over an older entry.
  */
-export function restoreRepoBackup(path: string, targetRoot: string, now = new Date()): RestoreRepoResult {
+export function restoreRepoBackup(
+  path: string,
+  targetRoot: string,
+  when: Date | RestoreRepoOptions = new Date(),
+): RestoreRepoResult {
+  const options = when instanceof Date ? { now: when } : when;
   const report = verifyRepoArchive(path);
   if (!report.valid) {
     throw new IntegrityError(`backup is not valid: ${report.errors.join('; ')}`);
@@ -471,32 +521,74 @@ export function restoreRepoBackup(path: string, targetRoot: string, now = new Da
   const agentId = assertAgentId(repo['agent_id']);
   if (agentId !== manifest.source_agent_id) throw new IntegrityError('repo.json does not match source_agent_id');
 
+  const currentTombstones: TombstoneRecord[] = [];
+  if (options.currentRoot !== undefined) {
+    const current = loadRepo(options.currentRoot);
+    if (current.record.agent_id !== agentId) {
+      throw new ValidationError('current repository belongs to another Agent');
+    }
+    currentTombstones.push(...readTombstones(current.root));
+  }
+
+  const archiveTombstones = new Map<string, TombstoneRecord>();
+  for (const [name, data] of files) {
+    if (!name.startsWith('tombstones/')) continue;
+    const id = name.slice('tombstones/'.length, -'.json'.length);
+    archiveTombstones.set(id, parseTombstone(data.toString('utf8'), id));
+  }
+  const mergedTombstones = new Map<string, TombstoneRecord>();
+  for (const record of archiveTombstones.values()) mergeTombstone(mergedTombstones, record);
+  for (const record of currentTombstones) mergeTombstone(mergedTombstones, record);
+
+  let deathEpoch = Number.isSafeInteger(repo['death_epoch']) ? repo['death_epoch'] as number : 0;
+  if (options.currentRoot !== undefined) {
+    deathEpoch = Math.max(deathEpoch, loadRepo(options.currentRoot).record.death_epoch);
+  }
+  for (const record of mergedTombstones.values()) deathEpoch = Math.max(deathEpoch, record.epoch);
+
   const parent = dirname(targetRoot);
   if (lstatOrNull(parent) === null) mkdirSync(parent, { recursive: true, mode: 0o700 });
   const staging = join(parent, `.restore-${Date.now()}-${Math.random().toString(16).slice(2)}`);
   mkdirSync(staging, { recursive: false, mode: 0o700 });
   try {
-    for (const file of [...manifest.files].sort((left, right) => left.path.localeCompare(right.path))) {
-      const data = files.get(file.path);
-      if (data === undefined) throw new IntegrityError(`backup file is missing: ${file.path}`);
-      const segments = file.path.split('/');
+    const written: string[] = [];
+    const writeOne = (relativePath: string, data: Buffer): void => {
+      const segments = relativePath.split('/');
       const name = segments.pop()!;
       const dir = ensureSafeSubdir(staging, segments, true);
-      if (dir === null) throw new IntegrityError(`could not create restore directory for ${file.path}`);
+      if (dir === null) throw new IntegrityError(`could not create restore directory for ${relativePath}`);
       writeFileAtomic(dir, name, data);
+      written.push(relativePath);
+    };
+
+    // The archive index is never trusted after a tombstone merge. It is rebuilt
+    // from the live Entries that actually survive restoration.
+    const updatedRepo = { ...repo, death_epoch: deathEpoch };
+    writeOne('repo.json', Buffer.from(JSON.stringify(updatedRepo, null, 2) + '\n', 'utf8'));
+    for (const file of [...manifest.files].sort((left, right) => left.path.localeCompare(right.path))) {
+      if (file.path === 'repo.json' || file.path === 'index.json') continue;
+      if (file.path.startsWith('tombstones/')) continue;
+      const data = files.get(file.path);
+      if (data === undefined) throw new IntegrityError(`backup file is missing: ${file.path}`);
+      if (file.path.startsWith('entries/')) {
+        const parsed = parseEntryFile(data.toString('utf8'), file.path);
+        if (mergedTombstones.has(parsed.meta.id)) continue;
+      }
+      writeOne(file.path, data);
     }
-    // Empty scope directories are structural: ZIP files alone do not recreate them.
-    if (ensureSafeSubdir(staging, ['entries', 'agent'], true) === null) {
-      throw new IntegrityError('could not create restored entries/agent');
+    for (const record of [...mergedTombstones.values()].sort((left, right) => left.id.localeCompare(right.id))) {
+      writeOne(`tombstones/${record.id}.json`, Buffer.from(JSON.stringify(record, null, 2) + '\n', 'utf8'));
     }
-    if (ensureSafeSubdir(staging, ['entries', 'project'], true) === null) {
-      throw new IntegrityError('could not create restored entries/project');
-    }
-    if (ensureSafeSubdir(staging, ['tombstones'], true) === null) {
-      throw new IntegrityError('could not create restored tombstones');
+    // Structural directories that a ZIP cannot represent.
+    for (const dir of [['entries', 'agent'], ['entries', 'project'], ['tombstones']]) {
+      if (ensureSafeSubdir(staging, dir, true) === null) {
+        throw new IntegrityError(`could not create restored ${dir.join('/')}`);
+      }
     }
     const loaded = loadRepo(staging);
     if (loaded.record.agent_id !== agentId) throw new IntegrityError('restored repo.json agent changed during restore');
+    rebuildIndex(staging);
+    written.push('index.json');
     const index = readIndex(staging);
     const entries = scanEntries(staging);
     if (index.entries.length !== entries.length) throw new IntegrityError('restored index does not match restored entries');
@@ -506,7 +598,7 @@ export function restoreRepoBackup(path: string, targetRoot: string, now = new Da
       }
     }
     renameSync(staging, targetRoot);
-    return { root: targetRoot, agent_id: agentId, files: manifest.files.length };
+    return { root: targetRoot, agent_id: agentId, files: written.length };
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
     throw error;

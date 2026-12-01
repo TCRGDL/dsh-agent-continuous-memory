@@ -46,6 +46,7 @@ export {
   archiveEntry,
   createEntry,
   deleteEntry,
+  gcTombstonedEntries,
   initMemoryRepo,
   loadRepo,
   readEntry,

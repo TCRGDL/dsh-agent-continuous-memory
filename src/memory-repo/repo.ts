@@ -1,5 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import { lstatSync, readdirSync } from 'node:fs';
+﻿import { randomBytes } from 'node:crypto';
+import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { assertAgentId } from '../core/access-policy.ts';
 import { IntegrityError, NotFoundError, SecurityError, ValidationError } from '../core/errors.ts';
@@ -14,6 +14,7 @@ import {
 } from '../core/fs-safe.ts';
 import { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
 import { withFileLock } from '../core/file-lock.ts';
+import { sha256 } from '../core/hash.ts';
 import type { TombstoneRecord } from './tombstones.ts';
 import {
   buildTombstone,
@@ -130,7 +131,7 @@ export function loadRepo(root: string): { root: string; record: RepoRecord } {
   const value = raw as Record<string, unknown>;
   onlyKeys(
     value,
-    ['format', 'format_version', 'agent_id', 'template_version', 'created_at'],
+    ['format', 'format_version', 'agent_id', 'template_version', 'created_at', 'death_epoch'],
     'repo.json',
   );
   if (value['format'] !== REPO_FORMAT) throw new IntegrityError(`repo.json.format must be "${REPO_FORMAT}"`);
@@ -142,6 +143,10 @@ export function loadRepo(root: string): { root: string; record: RepoRecord } {
     throw new IntegrityError('repo.json.template_version must be a non-empty string');
   }
   const createdAt = assertIso(value['created_at'], 'repo.json.created_at');
+  const deathEpoch = value['death_epoch'] ?? 0;
+  if (!Number.isSafeInteger(deathEpoch) || (deathEpoch as number) < 0) {
+    throw new IntegrityError('repo.json.death_epoch must be a non-negative safe integer');
+  }
   return {
     root: absolute,
     record: {
@@ -150,6 +155,7 @@ export function loadRepo(root: string): { root: string; record: RepoRecord } {
       agent_id: agentId,
       template_version: value['template_version'],
       created_at: createdAt,
+      death_epoch: deathEpoch as number,
     },
   };
 }
@@ -176,6 +182,7 @@ export function initMemoryRepo(root: string, agentId: string, options: InitRepoO
     agent_id: id,
     template_version: options.templateVersion ?? DEFAULT_TEMPLATE_VERSION,
     created_at: isoNow(now),
+    death_epoch: 0,
   };
 
   ensureSafeSubdir(absolute, ['contracts'], true);
@@ -505,10 +512,18 @@ export function deleteEntry(root: string, id: string, now = new Date()): Tombsto
     const loaded = loadRepo(root);
     const existing = readEntry(loaded.root, id);
     const bytes = readFileVerified(existing.filePath, `entry ${id}`);
+    const tombstones = readTombstones(loaded.root);
+    const maxEpoch = tombstones.reduce(
+      (max, tombstone) => Math.max(max, tombstone.epoch),
+      loaded.record.death_epoch,
+    );
+    if (maxEpoch >= Number.MAX_SAFE_INTEGER) throw new IntegrityError('death epoch is exhausted');
+    const epoch = maxEpoch + 1;
     const record = buildTombstone(
       loaded.root,
       loaded.record.agent_id,
       id,
+      epoch,
       existing.path,
       bytes,
       now,
@@ -516,9 +531,36 @@ export function deleteEntry(root: string, id: string, now = new Date()): Tombsto
     // Tombstone first: a crash after this point leaves a deleted Entry that the
     // next scan will ignore, not a resurrected one.
     writeTombstone(loaded.root, record);
+    writeFileAtomic(
+      loaded.root,
+      'repo.json',
+      JSON.stringify({ ...loaded.record, death_epoch: epoch }, null, 2) + '\n',
+    );
     deleteEntryFile(loaded.root, record);
     rebuildIndexUnlocked(loaded.root);
     return record;
+  });
+}
+
+export function gcTombstonedEntries(root: string): string[] {
+  return withFileLock(root, () => {
+    const loaded = loadRepo(root);
+    const removed: string[] = [];
+    for (const tombstone of readTombstones(loaded.root)) {
+      if (tombstone.agent_id !== loaded.record.agent_id) {
+        throw new IntegrityError(`tombstone ${tombstone.id} belongs to another agent`);
+      }
+      const filePath = join(loaded.root, tombstone.path);
+      if (lstatOrNull(filePath) === null) continue;
+      const bytes = readFileVerified(filePath, `entry ${tombstone.id}`);
+      if (bytes.length !== tombstone.bytes || sha256(bytes) !== tombstone.sha256) {
+        throw new IntegrityError(`refusing to remove changed deleted Entry: ${tombstone.id}`);
+      }
+      unlinkSync(filePath);
+      removed.push(tombstone.id);
+    }
+    if (removed.length > 0) rebuildIndexUnlocked(loaded.root);
+    return removed;
   });
 }
 

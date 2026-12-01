@@ -13,6 +13,7 @@ const TOMBSTONE_FIELDS = new Set([
   'agent_id',
   'id',
   'deleted_at',
+  'epoch',
   'path',
   'sha256',
   'bytes',
@@ -24,6 +25,7 @@ export interface TombstoneRecord {
   agent_id: string;
   id: string;
   deleted_at: string;
+  epoch: number;
   path: string;
   sha256: string;
   bytes: number;
@@ -65,6 +67,9 @@ export function parseTombstone(text: string, expectedId?: string): TombstoneReco
   }
   if (typeof value['deleted_at'] !== 'string' || Number.isNaN(Date.parse(value['deleted_at']))) {
     throw new IntegrityError('tombstone deleted_at is invalid');
+  }
+  if (!Number.isSafeInteger(value['epoch']) || (value['epoch'] as number) < 1) {
+    throw new IntegrityError('tombstone epoch is invalid');
   }
   if (
     typeof value['path'] !== 'string' ||
@@ -128,6 +133,7 @@ export function buildTombstone(
   root: string,
   agentId: string,
   id: string,
+  epoch: number,
   entryPath: string,
   entryBytes: Buffer,
   now: Date,
@@ -138,6 +144,7 @@ export function buildTombstone(
     agent_id: agentId,
     id,
     deleted_at: now.toISOString(),
+    epoch,
     path: entryPath,
     sha256: sha256(entryBytes),
     bytes: entryBytes.length,
