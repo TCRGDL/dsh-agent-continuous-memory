@@ -161,12 +161,36 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'configForms'],
       apply(ctx) {
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
           key: KEY,
         }, AgentMemoryConfig));
+
+        function SettingsPage() {
+          const form = ctx.configForms.get('include:agentmemory');
+          const [snapshot, setSnapshot] = React.useState(form ? form.getSnapshot() : undefined);
+          React.useEffect(() => {
+            if (!form) return undefined;
+            setSnapshot(form.getSnapshot());
+            return form.subscribe(() => setSnapshot(form.getSnapshot()));
+          }, [form]);
+          if (!form || !snapshot) {
+            return h('div', { style: { color: 'var(--dsw-alias-text-secondary, #999)' } }, 'AgentMemory 配置尚不可用');
+          }
+          return h(AgentMemoryConfig, {
+            view: 'page',
+            form: { state: snapshot, mutate: (ops, revision) => form.mutate(ops, revision) },
+          });
+        }
+
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: 'agentmemory',
+          order: 50,
+          label: 'AgentMemory',
+        }, SettingsPage));
       },
     };
   },
