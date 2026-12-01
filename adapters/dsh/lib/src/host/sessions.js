@@ -4,7 +4,7 @@ import { assertAgentId } from "../core/access-policy.js";
 import { IntegrityError, NotFoundError, SecurityError, ValidationError } from "../core/errors.js";
 import { lstatOrNull, readFileVerified, writeFileAtomic } from "../core/fs-safe.js";
 import { resolvePreset } from "./bindings.js";
-import { withHostFileLock } from "./file-lock.js";
+import { withFileLock } from "../core/file-lock.js";
 export const SESSION_BINDINGS_FORMAT = 'agentmemory-session-bindings';
 export const SESSION_BINDINGS_FORMAT_VERSION = 1;
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -58,7 +58,7 @@ function serialize(file) {
     return JSON.stringify({ ...file, bindings }, null, 2) + '\n';
 }
 export function initSessionBindings(path, now = new Date()) {
-    return withHostFileLock(path, () => {
+    return withFileLock(path, () => {
         if (lstatOrNull(path) !== null)
             throw new ValidationError(`session bindings already exist at ${path}`);
         ensureParent(path);
@@ -141,7 +141,7 @@ export function bindSession(presetBindingsPath, sessionsPath, input) {
     const sessionId = assertSessionId(input.sessionId);
     const preset = assertPreset(input.presetId);
     const resolved = resolvePreset(presetBindingsPath, preset);
-    return withHostFileLock(sessionsPath, () => {
+    return withFileLock(sessionsPath, () => {
         const file = loadSessionBindings(sessionsPath);
         const existing = file.bindings.find((entry) => entry.host === host && entry.session_id === sessionId);
         if (existing !== undefined) {

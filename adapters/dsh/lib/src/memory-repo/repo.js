@@ -5,6 +5,7 @@ import { assertAgentId } from "../core/access-policy.js";
 import { IntegrityError, NotFoundError, SecurityError, ValidationError } from "../core/errors.js";
 import { ensureRootDir, ensureSafeSubdir, realPath, lstatOrNull, readFileVerified, writeExclusive, writeFileAtomic, } from "../core/fs-safe.js";
 import { parseEntryFile, serializeEntryFile } from "./frontmatter.js";
+import { withFileLock } from "../core/file-lock.js";
 import { DEFAULT_TEMPLATE_VERSION, ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES, INDEX_VERSION, REPO_FORMAT, REPO_FORMAT_VERSION, } from "./types.js";
 const STRONG_RULES_TEMPLATE = `# Strong Rules
 
@@ -189,7 +190,7 @@ export function scanEntries(root) {
     }
     return out.sort((left, right) => left.meta.id.localeCompare(right.meta.id));
 }
-export function rebuildIndex(root, now = new Date()) {
+function rebuildIndexUnlocked(root, now = new Date()) {
     const loaded = loadRepo(root);
     const entries = scanEntries(loaded.root).map((entry) => ({
         ...entry.meta,
@@ -202,6 +203,9 @@ export function rebuildIndex(root, now = new Date()) {
     };
     writeFileAtomic(loaded.root, 'index.json', JSON.stringify(index, null, 2) + '\n');
     return index;
+}
+export function rebuildIndex(root, now = new Date()) {
+    return withFileLock(root, () => rebuildIndexUnlocked(root, now));
 }
 export function readIndex(root) {
     const loaded = loadRepo(root);
@@ -335,6 +339,9 @@ function buildMeta(input, now) {
     return canonicalEntry(meta, input.body, 'new entry');
 }
 export function createEntry(root, input, now = new Date()) {
+    return withFileLock(root, () => createEntryUnlocked(root, input, now));
+}
+function createEntryUnlocked(root, input, now) {
     const loaded = loadRepo(root);
     const { meta, body, text } = buildMeta(input, now);
     let directory;
@@ -365,7 +372,7 @@ export function createEntry(root, input, now = new Date()) {
         }
         throw error;
     }
-    rebuildIndex(loaded.root);
+    rebuildIndexUnlocked(loaded.root);
     const parsed = parseEntryFile(readFileVerified(filePath, `entry ${meta.id}`).toString('utf8'), meta.id);
     return {
         meta: parsed.meta,
@@ -381,6 +388,9 @@ export function readEntry(root, id) {
     return entry;
 }
 export function updateEntry(root, id, patch, now = new Date()) {
+    return withFileLock(root, () => updateEntryUnlocked(root, id, patch, now));
+}
+function updateEntryUnlocked(root, id, patch, now) {
     const loaded = loadRepo(root);
     const existing = readEntry(loaded.root, id);
     const meta = {
@@ -397,17 +407,20 @@ export function updateEntry(root, id, patch, now = new Date()) {
     const body = patch.body === undefined ? existing.body : patch.body;
     const validated = canonicalEntry(meta, body, existing.path);
     writeFileAtomic(dirname(existing.filePath), basename(existing.filePath), validated.text);
-    rebuildIndex(loaded.root);
+    rebuildIndexUnlocked(loaded.root);
     return { ...existing, meta: validated.meta, body: validated.body, path: existing.path };
 }
 export function archiveEntry(root, id, now = new Date()) {
+    return withFileLock(root, () => archiveEntryUnlocked(root, id, now));
+}
+function archiveEntryUnlocked(root, id, now) {
     const existing = readEntry(root, id);
     if (existing.meta.status === 'superseded') {
         throw new ValidationError(`entry ${id} is superseded; archive is not applicable`);
     }
     if (existing.meta.status === 'archived')
         return existing;
-    return updateEntry(root, id, { status: 'archived' }, now);
+    return updateEntryUnlocked(root, id, { status: 'archived' }, now);
 }
 /**
  * Mark `oldId` superseded by `newId`.
@@ -417,6 +430,9 @@ export function archiveEntry(root, id, now = new Date()) {
  * still leave one side updated, which the next rebuild will expose.
  */
 export function supersedeEntry(root, oldId, newId, now = new Date()) {
+    return withFileLock(root, () => supersedeEntryUnlocked(root, oldId, newId, now));
+}
+function supersedeEntryUnlocked(root, oldId, newId, now) {
     if (oldId === newId)
         throw new ValidationError('an entry cannot supersede itself');
     const old = readEntry(root, oldId);
@@ -430,11 +446,11 @@ export function supersedeEntry(root, oldId, newId, now = new Date()) {
     if (old.meta.status === 'superseded' && old.meta.superseded_by === newId) {
         return { old, next };
     }
-    const updatedNext = updateEntry(root, newId, {
+    const updatedNext = updateEntryUnlocked(root, newId, {
         supersedes: next.meta.supersedes.includes(oldId)
             ? next.meta.supersedes
             : [...next.meta.supersedes, oldId],
     }, now);
-    const updatedOld = updateEntry(root, oldId, { status: 'superseded', superseded_by: newId }, now);
+    const updatedOld = updateEntryUnlocked(root, oldId, { status: 'superseded', superseded_by: newId }, now);
     return { old: updatedOld, next: updatedNext };
 }

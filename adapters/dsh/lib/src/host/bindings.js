@@ -4,7 +4,7 @@ import { assertAgentId } from "../core/access-policy.js";
 import { IntegrityError, NotFoundError, SecurityError, ValidationError } from "../core/errors.js";
 import { lstatOrNull, readFileVerified, writeFileAtomic, } from "../core/fs-safe.js";
 import { loadRepo } from "../memory-repo/repo.js";
-import { withHostFileLock } from "./file-lock.js";
+import { withFileLock } from "../core/file-lock.js";
 export const BINDINGS_FORMAT = 'agentmemory-preset-bindings';
 export const BINDINGS_FORMAT_VERSION = 1;
 const PRESET_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -46,7 +46,7 @@ function serialize(bindings) {
 }
 export function initHostBindings(path, primaryAgentId, now = new Date()) {
     const primary = assertAgentId(primaryAgentId);
-    return withHostFileLock(path, () => {
+    return withFileLock(path, () => {
         if (lstatOrNull(path) !== null)
             throw new ValidationError(`bindings already exist at ${path}`);
         ensureParent(path);
@@ -129,7 +129,7 @@ export function bindPreset(path, input) {
             return existing;
         throw new ValidationError(`preset ${preset} is already bound; refusing a silent rebind`);
     }
-    return withHostFileLock(path, () => {
+    return withFileLock(path, () => {
         const locked = loadHostBindings(path);
         const lockedExisting = locked.bindings[preset];
         if (lockedExisting !== undefined) {
