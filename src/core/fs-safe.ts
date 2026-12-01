@@ -319,7 +319,7 @@ export function renameWithRetry(
 export function writeFileAtomic(
   dir: string,
   name: string,
-  data: string,
+  data: string | Uint8Array,
   ops: FsOps = nodeFsOps,
 ): void {
   const temp = join(dir, `.${assertSafeComponent(name)}.${randomBytes(6).toString('hex')}.tmp`);

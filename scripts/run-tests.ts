@@ -59,6 +59,7 @@ import '../tests/cli-verify-matrix.test.ts';
 import '../tests/memory-repo.test.ts';
 import '../tests/memory-repo-links.test.ts';
 import '../tests/repo-lock.test.ts';
+import '../tests/repo-archive.test.ts';
 import '../tests/host-bindings.test.ts';
 import '../tests/memory-repo-cli.test.ts';
 import '../tests/host-sessions.test.ts';

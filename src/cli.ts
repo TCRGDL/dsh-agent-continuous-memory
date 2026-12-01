@@ -17,6 +17,7 @@ import { createRootBackup } from './backup/create.ts';
 import { createAgentExport } from './backup/export.ts';
 import { verifyArchive } from './backup/verify.ts';
 import { readArchiveBounded } from './backup/read-archive.ts';
+import { createRepoArchive, verifyRepoArchive } from './memory-repo/archive.ts';
 import { initAgentWorkspace, migrateAgentWorkspace } from './workspace/initialize.ts';
 import { assertInteractiveTty } from './workspace/tty.ts';
 import { inspectAgent, inspectRoot, personasOf } from './workspace/inspect.ts';
@@ -68,7 +69,7 @@ const STRICT_ACTIONS: Record<string, readonly string[]> = {
   export: ['create', 'verify'],
   agent: ['list', 'status', 'init', 'migrate'],
   persona: ['list', 'create', 'disable'],
-  repo: ['init', 'show'],
+  repo: ['init', 'show', 'backup', 'export', 'verify'],
   host: ['init', 'bind', 'resolve', 'list', 'session-init', 'session-bind', 'session-resolve'],
   memory: ['add', 'list', 'search', 'read', 'context', 'archive', 'supersede', 'update'],
 };
@@ -96,6 +97,9 @@ const STRICT_ALLOWED: Record<string, Record<string, readonly string[]>> = {
   repo: {
     init: ['action', 'repo', 'agent'],
     show: ['action', 'repo', 'json'],
+    backup: ['action', 'repo', 'out', 'json'],
+    export: ['action', 'repo', 'out', 'json'],
+    verify: ['action', 'file', 'json'],
   },
   host: {
     init: ['action', 'bindings', 'primary'],
@@ -757,16 +761,16 @@ function main(argv: readonly string[]): number {
 
     case 'repo': {
       const action = strictAction('repo', args);
-      const repoRoot = required(args, 'repo');
+      const repoRoot = optional(args, 'repo');
       if (action === 'init') {
-        const record = initMemoryRepo(repoRoot, required(args, 'agent'));
+        const record = initMemoryRepo(required(args, 'repo'), required(args, 'agent'));
         console.log(`repo initialised: ${record.agent_id}`);
-        console.log(`root: ${resolve(repoRoot)}`);
+        console.log(`root: ${resolve(required(args, 'repo'))}`);
         console.log(`template: ${record.template_version}`);
         return 0;
       }
       if (action === 'show') {
-        const loaded = loadRepo(repoRoot);
+        const loaded = loadRepo(required(args, 'repo'));
         if (args['json']) {
           console.log(JSON.stringify({ root: loaded.root, repo: loaded.record }, null, 2));
         } else {
@@ -776,6 +780,32 @@ function main(argv: readonly string[]): number {
           console.log(`root: ${loaded.root}`);
         }
         return 0;
+      }
+      if (action === 'backup' || action === 'export') {
+        const manifest = createRepoArchive(
+          action,
+          required(args, 'repo'),
+          required(args, 'out'),
+        );
+        if (args['json']) console.log(JSON.stringify(manifest, null, 2));
+        else {
+          console.log(`${action}: ${manifest.source_agent_id}`);
+          console.log(`files: ${manifest.files.length}`);
+          console.log(`out: ${required(args, 'out')}`);
+        }
+        return 0;
+      }
+      if (action === 'verify') {
+        const report = verifyRepoArchive(required(args, 'file'));
+        if (args['json']) console.log(JSON.stringify(report, null, 2));
+        else {
+          console.log(`file: ${required(args, 'file')}`);
+          console.log(`valid: ${report.valid}`);
+          if (report.format) console.log(`format: ${report.format}`);
+          if (report.source_agent_id) console.log(`source: ${report.source_agent_id}`);
+          for (const error of report.errors) console.log(`  ! ${error}`);
+        }
+        return report.valid ? 0 : 3;
       }
       throw new UsageError(`unsupported repo action: ${action}`);
     }
@@ -1031,6 +1061,9 @@ function main(argv: readonly string[]): number {
           '  agent    migrate --root <dir> --agent <id>',
           '  repo     init --repo <dir> --agent <id>',
           '  repo     show --repo <dir> [--json]',
+          '  repo     backup --repo <dir> --out <file.zip> [--json]',
+          '  repo     export --repo <dir> --out <file.zip> [--json]',
+          '  repo     verify --file <file.zip> [--json]',
           '  memory   add --bindings <f> --sessions <f> --host <h> --session <id> --title <t> --summary <s> --type <type> --scope agent|project [--project <id>] [--tags a,b] --body <text>',
           '  memory   list --bindings <f> --sessions <f> --host <h> --session <id> [--json]',
           '  memory   search --bindings <f> --sessions <f> --host <h> --session <id> [--query <text>] [--tags a,b] [--scope agent|project] [--project <id>] [--status active|archived|superseded] [--type <type>] [--limit N] [--json]',

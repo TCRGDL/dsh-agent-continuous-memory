@@ -27,6 +27,20 @@ export { parseEntryFile, serializeEntryFile } from './frontmatter.ts';
 export { loadRepoContracts } from './contracts.ts';
 export type { RepoContracts } from './contracts.ts';
 export {
+  createRepoArchive,
+  REPO_ARCHIVE_LIMITS,
+  REPO_ARCHIVE_VERSION,
+  REPO_BACKUP_FORMAT,
+  REPO_EXPORT_FORMAT,
+  verifyRepoArchive,
+} from './archive.ts';
+export type {
+  RepoArchiveFile,
+  RepoArchiveKind,
+  RepoArchiveManifest,
+  RepoArchiveReport,
+} from './archive.ts';
+export {
   archiveEntry,
   createEntry,
   initMemoryRepo,
