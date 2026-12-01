@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/agentmemory',
   factory(require) {
     const React = require('react');
@@ -86,7 +86,7 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['backup', 'maxIntervalHours'], value: intervalNumber },
             { op: 'set', path: ['backup', 'dailyAt'], value: dailyAt },
           ]);
-          setStatus(accepted ? '已保存' : '保存被拒绝');
+          setStatus(accepted ? '已保存' : `保存被拒绝（status=${form.state.status}, writable=${form.state.writable}）`);
         } catch (error) {
           setStatus(error && error.message ? error.message : '保存失败');
         }
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
         }, AgentMemoryConfig));
 
         function SettingsPage() {
-          const form = ctx.configForms.get('include:agentmemory');
+          const form = ctx.configForms.get(KEY);
           const [snapshot, setSnapshot] = React.useState(form ? form.getSnapshot() : undefined);
           React.useEffect(() => {
             if (!form) return undefined;
