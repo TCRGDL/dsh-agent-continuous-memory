@@ -26,6 +26,7 @@ window.__ModuleLoader__.load({
     function AgentMemoryConfig(props) {
       const form = props.form;
       const pickDirectory = props.pickDirectory;
+      const listDirectory = props.listDirectory;
       const value = (form && form.state && form.state.value) || {};
       const backup = value.backup || {};
       const [enabled, setEnabled] = React.useState(backup.enabled === true);
@@ -36,7 +37,7 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState('');
       const [manualStatus, setManualStatus] = React.useState('');
       const [manualPending, setManualPending] = React.useState(false);
-      const manualBaseline = React.useRef('');
+      const [manualToken, setManualToken] = React.useState('');
 
       React.useEffect(() => {
         const next = (form && form.state && form.state.value && form.state.value.backup) || {};
@@ -48,16 +49,32 @@ window.__ModuleLoader__.load({
       }, [form && form.state && form.state.revision]);
 
       React.useEffect(() => {
-        if (!manualPending) return undefined;
-        const completed = backup.last_completed_at || '';
-        if (completed !== '' && completed !== manualBaseline.current) {
-          setManualPending(false);
-          setManualStatus(backup.last_result === 'error'
-            ? `备份失败：${backup.last_error || '未知错误'}`
-            : '备份已完成');
-        }
-        return undefined;
-      }, [backup.last_completed_at, backup.last_result, manualPending]);
+        if (!manualPending || manualToken === '' || listDirectory === undefined) return undefined;
+        const statusPath = outDir.replace(/[\\/]+$/, '') + '\\agentmemory-status';
+        let stopped = false;
+        const tick = async () => {
+          if (stopped) return;
+          try {
+            const listing = await listDirectory(statusPath);
+            const names = listing.entries.map((entry) => entry.name);
+            if (names.includes('done-' + manualToken)) {
+              stopped = true;
+              setManualPending(false);
+              setManualStatus('备份已完成');
+            } else if (names.includes('failed-' + manualToken)) {
+              stopped = true;
+              setManualPending(false);
+              setManualStatus('备份失败');
+            }
+          } catch {
+            // The status directory may not exist until the backup starts.
+          }
+        };
+        void tick();
+        const timer = setInterval(tick, 700);
+        timer.unref?.();
+        return () => { stopped = true; clearInterval(timer); };
+      }, [manualPending, manualToken, outDir, listDirectory]);
 
       React.useEffect(() => {
         if (!manualPending) return undefined;
@@ -89,14 +106,15 @@ window.__ModuleLoader__.load({
       };
       const manualBackup = async () => {
         if (!enabled) return;
-        const saved = await save();
+        const saved = await save(false);
         if (!saved) return;
-        manualBaseline.current = backup.last_completed_at || '';
+        const token = String(Date.now());
+        setManualToken(token);
         setManualPending(true);
         setManualStatus('正在备份…');
         try {
           const accepted = await form.mutate([
-            { op: 'set', path: ['backup', 'request'], value: String(Date.now()) },
+            { op: 'set', path: ['backup', 'request'], value: token },
           ]);
           if (!accepted) {
             setManualPending(false);
@@ -108,7 +126,7 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const save = async () => {
+      const save = async (announce = true) => {
         const keepNumber = Number(keep);
         const intervalNumber = Number(maxIntervalHours);
         if (!Number.isInteger(keepNumber) || keepNumber < 0) {
@@ -123,7 +141,7 @@ window.__ModuleLoader__.load({
           setStatus('时间必须使用 HH:MM');
           return false;
         }
-        setStatus('保存中…');
+        if (announce) setStatus('保存中…');
         try {
           const accepted = await form.mutate([
             { op: 'set', path: ['backup', 'enabled'], value: enabled },
@@ -132,10 +150,10 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['backup', 'maxIntervalHours'], value: intervalNumber },
             { op: 'set', path: ['backup', 'dailyAt'], value: dailyAt },
           ]);
-          setStatus(accepted ? '已保存' : `保存被拒绝（status=${form.state.status}, writable=${form.state.writable}）`);
+          if (announce) setStatus(accepted ? '已保存' : `保存被拒绝（status=${form.state.status}, writable=${form.state.writable}）`);
           return accepted;
         } catch (error) {
-          setStatus(error && error.message ? error.message : '保存失败');
+          if (announce) setStatus(error && error.message ? error.message : '保存失败');
           return false;
         }
       };
@@ -213,24 +231,6 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px' } },
           h('button', {
             type: 'button',
-            disabled: disabled || status === '保存中…',
-            onClick: save,
-            style: {
-              padding: '8px 14px',
-              borderRadius: '8px',
-              border: '1px solid var(--dsw-alias-accent, #4d7cff)',
-              background: 'var(--dsw-alias-accent, #4d7cff)',
-              color: '#fff',
-              cursor: disabled ? 'default' : 'pointer',
-            },
-          }, '保存'),
-          h('span', {
-            style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
-          }, status),
-        ),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', marginTop: '12px' } },
-          h('button', {
-            type: 'button',
             disabled: disabled || !enabled || manualPending,
             onClick: manualBackup,
             style: {
@@ -245,6 +245,24 @@ window.__ModuleLoader__.load({
           h('span', {
             style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
           }, manualStatus),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', marginTop: '12px' } },
+          h('button', {
+            type: 'button',
+            disabled: disabled || status === '保存中…',
+            onClick: save,
+            style: {
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-accent, #4d7cff)',
+              background: 'var(--dsw-alias-accent, #4d7cff)',
+              color: '#fff',
+              cursor: disabled ? 'default' : 'pointer',
+            },
+          }, '保存'),
+          h('span', {
+            style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
+          }, status),
         ),
       );
     }
@@ -275,8 +293,9 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const uiWorkspace = ctx.get('uiWorkspace');
         const pickDirectory = uiWorkspace === undefined ? undefined : () => uiWorkspace.pickDirectory();
+        const listDirectory = uiWorkspace === undefined ? undefined : (path) => uiWorkspace.listDirectory(path);
         function ConfigPage(props) {
-          return h(Boundary, null, h(AgentMemoryConfig, { ...props, pickDirectory }));
+          return h(Boundary, null, h(AgentMemoryConfig, { ...props, pickDirectory, listDirectory }));
         }
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
@@ -305,6 +324,7 @@ window.__ModuleLoader__.load({
             return h(Boundary, null, h(AgentMemoryConfig, {
               view: 'page',
               pickDirectory,
+              listDirectory,
               form: { state: snapshot, mutate: (ops, revision) => selected.form.mutate(ops, revision) },
             }));
           } catch (error) {

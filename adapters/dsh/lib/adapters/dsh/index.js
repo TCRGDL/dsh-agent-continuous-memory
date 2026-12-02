@@ -2,6 +2,8 @@ import { registerMemoryTools } from "../../src/dsh-adapter/register.js";
 import { loadHostBindings } from "../../src/host/bindings.js";
 import { runRepoBackup } from "../../src/memory-repo/backup-runner.js";
 import { checkRepo } from "../../src/memory-repo/repo.js";
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { Config } from "./schema.js";
 export { Config };
 export const name = 'agentmemory';
@@ -146,26 +148,6 @@ function scheduleManualBackup(ctx, config) {
         ? ref.get()
         : ref;
     let seen = read()?.request ?? '';
-    const report = async (result, error) => {
-        try {
-            const editor = ctx.get?.('configEditor');
-            const entry = ctx.fiber?.entry;
-            if (editor === undefined || entry === undefined)
-                return;
-            await editor.edit(entry, (current) => ({
-                ...current,
-                backup: {
-                    ...current.backup,
-                    last_result: result,
-                    last_completed_at: new Date().toISOString(),
-                    last_error: error ?? '',
-                },
-            }));
-        }
-        catch (reportError) {
-            console.error('agentmemory: could not write manual backup status:', reportError instanceof Error ? reportError.message : String(reportError));
-        }
-    };
     const check = () => {
         const current = read();
         const request = current?.request ?? '';
@@ -180,6 +162,16 @@ function scheduleManualBackup(ctx, config) {
             console.error('agentmemory: manual backup requested without backup.outDir');
             return;
         }
+        const outDir = current.outDir;
+        const statusRoot = join(outDir, 'agentmemory-status');
+        const token = request.replace(/[^A-Za-z0-9_-]/g, '_');
+        try {
+            rmSync(statusRoot, { recursive: true, force: true });
+            mkdirSync(statusRoot, { recursive: true });
+        }
+        catch (error) {
+            console.error('agentmemory: could not prepare manual backup status:', error instanceof Error ? error.message : String(error));
+        }
         try {
             const host = loadHostBindings(config.presetBindingsPath);
             const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
@@ -187,15 +179,21 @@ function scheduleManualBackup(ctx, config) {
                 throw new Error('no preset binding for the primary Agent');
             runRepoBackup({
                 repoRoot: primary.repo_root,
-                outDir: current.outDir,
+                outDir,
                 keep: current.keep ?? 0,
                 ifDueHours: 0,
             });
-            void report('ok');
+            try {
+                mkdirSync(join(statusRoot, `done-${token}`), { recursive: true });
+            }
+            catch { }
         }
         catch (error) {
             console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
-            void report('error', error instanceof Error ? error.message : String(error));
+            try {
+                mkdirSync(join(statusRoot, `failed-${token}`), { recursive: true });
+            }
+            catch { }
         }
     };
     if (ctx.effect !== undefined) {
