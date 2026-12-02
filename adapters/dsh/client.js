@@ -37,7 +37,6 @@
       const [status, setStatus] = React.useState('');
       const [manualStatus, setManualStatus] = React.useState('');
       const [manualPending, setManualPending] = React.useState(false);
-      const manualPoll = React.useRef(null);
 
       React.useEffect(() => {
         const next = (form && form.state && form.state.value && form.state.value.backup) || {};
@@ -47,10 +46,6 @@
         setMaxIntervalHours(String(next.maxIntervalHours ?? 24));
         setDailyAt(next.dailyAt || '03:00');
       }, [form && form.state && form.state.revision]);
-
-      React.useEffect(() => () => {
-        if (manualPoll.current !== null) manualPoll.current();
-      }, []);
 
       if (props.view === 'summary') {
         return h('span', null, backup.enabled === true
@@ -71,54 +66,6 @@
         background: 'var(--dsw-alias-bg-secondary, #1b1b1b)',
         color: 'var(--dsw-alias-text-primary, #e6e6e6)',
       };
-      const startManualPolling = (token, dir) => {
-        if (manualPoll.current !== null) manualPoll.current();
-        if (listDirectory === undefined) {
-          setManualStatus('目录服务不可用，请检查 H 盘备份目录');
-          setManualPending(false);
-          return;
-        }
-        const statusPath = dir.replace(/[\\/]+$/, '') + '\\agentmemory-status';
-        const statusPaths = [statusPath, statusPath.replace(/\\/g, '/')];
-        let stopped = false;
-        let interval;
-        let timeout;
-        const stop = () => {
-          stopped = true;
-          if (interval !== undefined) clearInterval(interval);
-          if (timeout !== undefined) clearTimeout(timeout);
-        };
-        const tick = async () => {
-          if (stopped) return;
-          let listing;
-          let lastError;
-          for (const candidate of statusPaths) {
-            try { listing = await listDirectory(candidate); break; } catch (error) { lastError = error; }
-          }
-          if (listing === undefined) return;
-          const names = listing.entries.map((entry) => entry.name);
-          if (names.some((name) => name.startsWith('done-'))) {
-            stop();
-            setManualPending(false);
-            setManualStatus('备份已完成');
-          } else if (names.some((name) => name.startsWith('failed-'))) {
-            stop();
-            setManualPending(false);
-            setManualStatus('备份失败');
-          }
-        };
-        void tick();
-        interval = setInterval(tick, 700);
-        interval.unref?.();
-        timeout = setTimeout(() => {
-          if (stopped) return;
-          stop();
-          setManualPending(false);
-          setManualStatus('未收到完成状态，请检查 H 盘备份目录');
-        }, 20000);
-        manualPoll.current = stop;
-      };
-
       const manualBackup = async () => {
         if (!enabled) return;
         const saved = await save(false);
@@ -130,11 +77,8 @@
           const accepted = await form.mutate([
             { op: 'set', path: ['backup', 'request'], value: token },
           ]);
-          if (accepted) startManualPolling(token, outDir);
-          else {
-            setManualPending(false);
-            setManualStatus('手动备份请求被拒绝');
-          }
+          setManualPending(false);
+          setManualStatus(accepted ? '备份已完成' : '手动备份请求被拒绝');
         } catch (error) {
           setManualPending(false);
           setManualStatus(error && error.message ? error.message : '手动备份请求失败');
