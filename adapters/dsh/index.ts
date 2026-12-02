@@ -32,6 +32,10 @@ export interface BackupConfig {
   dailyAt?: string;
   /** UI one-shot manual backup request token. */
   request?: string;
+  /** Last manual backup result, written by the Host. */
+  last_result?: string;
+  last_completed_at?: string;
+  last_error?: string;
 }
 
 export interface HostContextLike {
@@ -48,6 +52,8 @@ export interface HostContextLike {
     presetForSession(session: unknown): string | null;
   };
   effect?(fn: () => unknown, label?: string): unknown;
+  get?(key: string): unknown;
+  fiber?: { entry?: unknown };
 }
 
 export function apply(ctx: HostContextLike, config: AgentMemoryConfig): void {
@@ -183,6 +189,24 @@ function scheduleManualBackup(ctx: HostContextLike, config: AgentMemoryConfig): 
       ? (ref as { get(): BackupConfig }).get()
       : ref as BackupConfig;
   let seen = read()?.request ?? '';
+  const report = async (result: 'ok' | 'error', error?: string): Promise<void> => {
+    try {
+      const editor = ctx.get?.('configEditor') as { edit(entry: unknown, change: (current: Record<string, unknown>) => Record<string, unknown>): Promise<void> } | undefined;
+      const entry = ctx.fiber?.entry;
+      if (editor === undefined || entry === undefined) return;
+      await editor.edit(entry, (current) => ({
+        ...current,
+        backup: {
+          ...(current.backup as Record<string, unknown> | undefined),
+          last_result: result,
+          last_completed_at: new Date().toISOString(),
+          last_error: error ?? '',
+        },
+      }));
+    } catch (reportError) {
+      console.error('agentmemory: could not write manual backup status:', reportError instanceof Error ? reportError.message : String(reportError));
+    }
+  };
   const check = (): void => {
     const current = read();
     const request = current?.request ?? '';
@@ -206,8 +230,10 @@ function scheduleManualBackup(ctx: HostContextLike, config: AgentMemoryConfig): 
         keep: current.keep ?? 0,
         ifDueHours: 0,
       });
+      void report('ok');
     } catch (error) {
       console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
+      void report('error', error instanceof Error ? error.message : String(error));
     }
   };
   if (ctx.effect !== undefined) {

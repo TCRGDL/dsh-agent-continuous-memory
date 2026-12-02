@@ -34,6 +34,9 @@ window.__ModuleLoader__.load({
       const [maxIntervalHours, setMaxIntervalHours] = React.useState(String(backup.maxIntervalHours ?? 24));
       const [dailyAt, setDailyAt] = React.useState(backup.dailyAt || '03:00');
       const [status, setStatus] = React.useState('');
+      const [manualStatus, setManualStatus] = React.useState('');
+      const [manualPending, setManualPending] = React.useState(false);
+      const manualBaseline = React.useRef('');
 
       React.useEffect(() => {
         const next = (form && form.state && form.state.value && form.state.value.backup) || {};
@@ -43,6 +46,27 @@ window.__ModuleLoader__.load({
         setMaxIntervalHours(String(next.maxIntervalHours ?? 24));
         setDailyAt(next.dailyAt || '03:00');
       }, [form && form.state && form.state.revision]);
+
+      React.useEffect(() => {
+        if (!manualPending) return undefined;
+        const completed = backup.last_completed_at || '';
+        if (completed !== '' && completed !== manualBaseline.current) {
+          setManualPending(false);
+          setManualStatus(backup.last_result === 'error'
+            ? `备份失败：${backup.last_error || '未知错误'}`
+            : '备份已完成');
+        }
+        return undefined;
+      }, [backup.last_completed_at, backup.last_result, manualPending]);
+
+      React.useEffect(() => {
+        if (!manualPending) return undefined;
+        const timer = setTimeout(() => {
+          setManualPending(false);
+          setManualStatus('未收到完成状态，请检查 H 盘备份目录');
+        }, 20000);
+        return () => clearTimeout(timer);
+      }, [manualPending]);
 
       if (props.view === 'summary') {
         return h('span', null, backup.enabled === true
@@ -65,14 +89,22 @@ window.__ModuleLoader__.load({
       };
       const manualBackup = async () => {
         if (!enabled) return;
-        setStatus('已请求立即备份…');
+        const saved = await save();
+        if (!saved) return;
+        manualBaseline.current = backup.last_completed_at || '';
+        setManualPending(true);
+        setManualStatus('正在备份…');
         try {
           const accepted = await form.mutate([
             { op: 'set', path: ['backup', 'request'], value: String(Date.now()) },
           ]);
-          setStatus(accepted ? '已请求立即备份' : '手动备份请求被拒绝');
+          if (!accepted) {
+            setManualPending(false);
+            setManualStatus('手动备份请求被拒绝');
+          }
         } catch (error) {
-          setStatus(error && error.message ? error.message : '手动备份请求失败');
+          setManualPending(false);
+          setManualStatus(error && error.message ? error.message : '手动备份请求失败');
         }
       };
 
@@ -81,15 +113,15 @@ window.__ModuleLoader__.load({
         const intervalNumber = Number(maxIntervalHours);
         if (!Number.isInteger(keepNumber) || keepNumber < 0) {
           setStatus('保留份数必须是非负整数');
-          return;
+          return false;
         }
         if (!Number.isInteger(intervalNumber) || intervalNumber < 0) {
           setStatus('检查间隔必须是非负整数');
-          return;
+          return false;
         }
         if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyAt)) {
           setStatus('时间必须使用 HH:MM');
-          return;
+          return false;
         }
         setStatus('保存中…');
         try {
@@ -101,8 +133,10 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['backup', 'dailyAt'], value: dailyAt },
           ]);
           setStatus(accepted ? '已保存' : `保存被拒绝（status=${form.state.status}, writable=${form.state.writable}）`);
+          return accepted;
         } catch (error) {
           setStatus(error && error.message ? error.message : '保存失败');
+          return false;
         }
       };
 
@@ -190,9 +224,14 @@ window.__ModuleLoader__.load({
               cursor: disabled ? 'default' : 'pointer',
             },
           }, '保存'),
+          h('span', {
+            style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
+          }, status),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', marginTop: '12px' } },
           h('button', {
             type: 'button',
-            disabled: disabled || !enabled || status === '已请求立即备份…',
+            disabled: disabled || !enabled || manualPending,
             onClick: manualBackup,
             style: {
               padding: '8px 14px',
@@ -200,12 +239,12 @@ window.__ModuleLoader__.load({
               border: '1px solid var(--dsw-alias-border, #444)',
               background: 'transparent',
               color: 'var(--dsw-alias-text-primary, #e6e6e6)',
-              cursor: disabled || !enabled ? 'default' : 'pointer',
+              cursor: disabled || !enabled || manualPending ? 'default' : 'pointer',
             },
-          }, '立即备份'),
+          }, '立即进行一次手动备份'),
           h('span', {
             style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
-          }, status),
+          }, manualStatus),
         ),
       );
     }

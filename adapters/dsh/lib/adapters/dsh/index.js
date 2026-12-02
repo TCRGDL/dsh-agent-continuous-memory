@@ -146,6 +146,26 @@ function scheduleManualBackup(ctx, config) {
         ? ref.get()
         : ref;
     let seen = read()?.request ?? '';
+    const report = async (result, error) => {
+        try {
+            const editor = ctx.get?.('configEditor');
+            const entry = ctx.fiber?.entry;
+            if (editor === undefined || entry === undefined)
+                return;
+            await editor.edit(entry, (current) => ({
+                ...current,
+                backup: {
+                    ...current.backup,
+                    last_result: result,
+                    last_completed_at: new Date().toISOString(),
+                    last_error: error ?? '',
+                },
+            }));
+        }
+        catch (reportError) {
+            console.error('agentmemory: could not write manual backup status:', reportError instanceof Error ? reportError.message : String(reportError));
+        }
+    };
     const check = () => {
         const current = read();
         const request = current?.request ?? '';
@@ -171,9 +191,11 @@ function scheduleManualBackup(ctx, config) {
                 keep: current.keep ?? 0,
                 ifDueHours: 0,
             });
+            void report('ok');
         }
         catch (error) {
             console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
+            void report('error', error instanceof Error ? error.message : String(error));
         }
     };
     if (ctx.effect !== undefined) {
