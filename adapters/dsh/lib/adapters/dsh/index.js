@@ -1,6 +1,7 @@
 import { registerMemoryTools } from "../../src/dsh-adapter/register.js";
 import { loadHostBindings } from "../../src/host/bindings.js";
 import { runRepoBackup } from "../../src/memory-repo/backup-runner.js";
+import { checkRepo } from "../../src/memory-repo/repo.js";
 import { Config } from "./schema.js";
 export { Config };
 export const name = 'agentmemory';
@@ -13,6 +14,7 @@ export function apply(ctx, config) {
     if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
         throw new Error('agentmemory: sessionsPath is required');
     }
+    scheduleStartupCheck(ctx, config);
     scheduleBackups(ctx, config);
     registerMemoryTools(ctx, {
         presetBindingsPath: config.presetBindingsPath,
@@ -105,5 +107,33 @@ function scheduleBackups(ctx, config) {
             };
             arm();
         }
+    }
+}
+function scheduleStartupCheck(ctx, config) {
+    const run = () => {
+        try {
+            const host = loadHostBindings(config.presetBindingsPath);
+            const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
+            if (primary === undefined) {
+                console.error('agentmemory: startup repo check found no primary binding');
+                return;
+            }
+            const report = checkRepo(primary.repo_root);
+            if (!report.valid) {
+                console.error(`agentmemory: repo check failed for ${primary.repo_root}: ${report.errors.join('; ')}`);
+            }
+        }
+        catch (error) {
+            console.error('agentmemory: startup repo check failed:', error instanceof Error ? error.message : String(error));
+        }
+    };
+    if (ctx.effect !== undefined) {
+        ctx.effect(() => {
+            const timer = setTimeout(run, 0);
+            return () => clearTimeout(timer);
+        }, 'agentmemory: startup repo check');
+    }
+    else {
+        setTimeout(run, 0).unref?.();
     }
 }
