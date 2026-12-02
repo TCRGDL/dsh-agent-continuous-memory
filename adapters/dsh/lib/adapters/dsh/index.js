@@ -16,6 +16,7 @@ export function apply(ctx, config) {
     }
     scheduleStartupCheck(ctx, config);
     scheduleBackups(ctx, config);
+    scheduleManualBackup(ctx, config);
     registerMemoryTools(ctx, {
         presetBindingsPath: config.presetBindingsPath,
         sessionsPath: config.sessionsPath,
@@ -135,5 +136,54 @@ function scheduleStartupCheck(ctx, config) {
     }
     else {
         setTimeout(run, 0).unref?.();
+    }
+}
+function scheduleManualBackup(ctx, config) {
+    const ref = config.backup;
+    if (ref === undefined)
+        return;
+    const read = () => typeof ref.get === 'function'
+        ? ref.get()
+        : ref;
+    let seen = read()?.request ?? '';
+    const check = () => {
+        const current = read();
+        const request = current?.request ?? '';
+        if (request === '' || request === seen)
+            return;
+        seen = request;
+        if (current?.enabled !== true) {
+            console.error('agentmemory: manual backup requested while backup is disabled');
+            return;
+        }
+        if (typeof current.outDir !== 'string' || current.outDir.trim() === '') {
+            console.error('agentmemory: manual backup requested without backup.outDir');
+            return;
+        }
+        try {
+            const host = loadHostBindings(config.presetBindingsPath);
+            const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
+            if (primary === undefined)
+                throw new Error('no preset binding for the primary Agent');
+            runRepoBackup({
+                repoRoot: primary.repo_root,
+                outDir: current.outDir,
+                keep: current.keep ?? 0,
+                ifDueHours: 0,
+            });
+        }
+        catch (error) {
+            console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
+        }
+    };
+    if (ctx.effect !== undefined) {
+        ctx.effect(() => {
+            const timer = setInterval(check, 1000);
+            timer.unref?.();
+            return () => clearInterval(timer);
+        }, 'agentmemory: manual backup request');
+    }
+    else {
+        setInterval(check, 1000).unref?.();
     }
 }

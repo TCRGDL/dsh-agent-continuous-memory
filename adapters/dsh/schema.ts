@@ -11,5 +11,6 @@ export const Config = z.object({
     keep: z.number().step(1).min(0).default(0),
     maxIntervalHours: z.number().step(1).min(0).default(24),
     dailyAt: z.string().default('03:00'),
+    request: z.string().default(''),
   }).volatile().default({}),
 });

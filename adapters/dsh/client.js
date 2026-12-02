@@ -63,6 +63,19 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-bg-secondary, #1b1b1b)',
         color: 'var(--dsw-alias-text-primary, #e6e6e6)',
       };
+      const manualBackup = async () => {
+        if (!enabled) return;
+        setStatus('已请求立即备份…');
+        try {
+          const accepted = await form.mutate([
+            { op: 'set', path: ['backup', 'request'], value: String(Date.now()) },
+          ]);
+          setStatus(accepted ? '已请求立即备份' : '手动备份请求被拒绝');
+        } catch (error) {
+          setStatus(error && error.message ? error.message : '手动备份请求失败');
+        }
+      };
+
       const save = async () => {
         const keepNumber = Number(keep);
         const intervalNumber = Number(maxIntervalHours);
@@ -177,6 +190,19 @@ window.__ModuleLoader__.load({
               cursor: disabled ? 'default' : 'pointer',
             },
           }, '保存'),
+          h('button', {
+            type: 'button',
+            disabled: disabled || !enabled || status === '已请求立即备份…',
+            onClick: manualBackup,
+            style: {
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-border, #444)',
+              background: 'transparent',
+              color: 'var(--dsw-alias-text-primary, #e6e6e6)',
+              cursor: disabled || !enabled ? 'default' : 'pointer',
+            },
+          }, '立即备份'),
           h('span', {
             style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
           }, status),
