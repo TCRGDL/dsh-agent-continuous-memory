@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       const [manualStatus, setManualStatus] = React.useState('');
       const [manualPending, setManualPending] = React.useState(false);
       const [manualToken, setManualToken] = React.useState('');
+      const [pollError, setPollError] = React.useState('');
 
       React.useEffect(() => {
         const next = (form && form.state && form.state.value && form.state.value.backup) || {};
@@ -51,15 +52,27 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!manualPending || manualToken === '' || listDirectory === undefined) return undefined;
         const statusPath = outDir.replace(/[\\/]+$/, '') + '\\agentmemory-status';
+        const statusPaths = [statusPath, statusPath.replace(/\\/g, '/')];
         let stopped = false;
         const tick = async () => {
           if (stopped) return;
           try {
-            const listing = await listDirectory(statusPath);
+            let listing;
+            let lastError;
+            for (const candidate of statusPaths) {
+              try {
+                listing = await listDirectory(candidate);
+                break;
+              } catch (error) {
+                lastError = error;
+              }
+            }
+            if (listing === undefined) throw lastError;
             const names = listing.entries.map((entry) => entry.name);
             if (names.includes('done-' + manualToken)) {
               stopped = true;
               setManualPending(false);
+              setPollError('');
               setManualStatus('备份已完成');
             } else if (names.includes('failed-' + manualToken)) {
               stopped = true;
@@ -80,10 +93,13 @@ window.__ModuleLoader__.load({
         if (!manualPending) return undefined;
         const timer = setTimeout(() => {
           setManualPending(false);
-          setManualStatus('未收到完成状态，请检查 H 盘备份目录');
+          setManualStatus('未收到完成状态' +
+            (listDirectory === undefined ? '（目录服务不可用）' : '') +
+            (pollError === '' ? '' : `（${pollError}）`) +
+            '，请检查 H 盘备份目录');
         }, 20000);
         return () => clearTimeout(timer);
-      }, [manualPending]);
+      }, [manualPending, pollError]);
 
       if (props.view === 'summary') {
         return h('span', null, backup.enabled === true
@@ -289,11 +305,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'configForms'],
+      inject: ['slots', 'configForms', 'uiWorkspace'],
       apply(ctx) {
-        const uiWorkspace = ctx.get('uiWorkspace');
-        const pickDirectory = uiWorkspace === undefined ? undefined : () => uiWorkspace.pickDirectory();
-        const listDirectory = uiWorkspace === undefined ? undefined : (path) => uiWorkspace.listDirectory(path);
+        const uiWorkspace = ctx.uiWorkspace;
+        const pickDirectory = () => uiWorkspace.pickDirectory();
+        const listDirectory = (path) => uiWorkspace.listDirectory(path);
         function ConfigPage(props) {
           return h(Boundary, null, h(AgentMemoryConfig, { ...props, pickDirectory, listDirectory }));
         }

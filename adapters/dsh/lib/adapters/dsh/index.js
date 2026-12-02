@@ -184,14 +184,14 @@ function scheduleManualBackup(ctx, config) {
                 ifDueHours: 0,
             });
             try {
-                mkdirSync(join(statusRoot, `done-${token}`), { recursive: true });
+                mkdirSync(join(statusRoot, `done-${token}`, 'ok'), { recursive: true });
             }
             catch { }
         }
         catch (error) {
             console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
             try {
-                mkdirSync(join(statusRoot, `failed-${token}`), { recursive: true });
+                mkdirSync(join(statusRoot, `failed-${token}`, 'error'), { recursive: true });
             }
             catch { }
         }

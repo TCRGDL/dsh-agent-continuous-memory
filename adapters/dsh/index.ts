@@ -217,10 +217,10 @@ function scheduleManualBackup(ctx: HostContextLike, config: AgentMemoryConfig): 
         keep: current.keep ?? 0,
         ifDueHours: 0,
       });
-      try { mkdirSync(join(statusRoot, `done-${token}`), { recursive: true }); } catch {}
+      try { mkdirSync(join(statusRoot, `done-${token}`, 'ok'), { recursive: true }); } catch {}
     } catch (error) {
       console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
-      try { mkdirSync(join(statusRoot, `failed-${token}`), { recursive: true }); } catch {}
+      try { mkdirSync(join(statusRoot, `failed-${token}`, 'error'), { recursive: true }); } catch {}
     }
   };
   if (ctx.effect !== undefined) {
