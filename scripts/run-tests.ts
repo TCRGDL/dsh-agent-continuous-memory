@@ -69,3 +69,4 @@ import '../tests/memory-repo-cli.test.ts';
 import '../tests/host-sessions.test.ts';
 import '../tests/dsh-adapter.test.ts';
 import '../tests/memory-template.test.ts';
+import '../tests/mcp-server.test.ts';
