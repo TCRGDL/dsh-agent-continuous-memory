@@ -1,4 +1,4 @@
-# AgentMemory 操作手册
+﻿# AgentMemory 操作手册
 
 > 适用：Feiyu 当前真实仓库与 DSH 插件。  
 > 原则：日常只写 Entry；备份由插件负责；恢复是低频操作，必须按步骤走。
