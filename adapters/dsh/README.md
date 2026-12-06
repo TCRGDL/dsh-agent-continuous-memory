@@ -1,34 +1,31 @@
-# AgentMemory DSH adapter
+# AgentMemory for DSH
 
-Host-only DSH bundle exposing the Stage 1a memory tools.
+Local-first, per-Agent memory for DeepSeek Harness.
 
-## Required configuration
+Each Agent gets one Markdown repository:
 
-```yaml
-presetBindingsPath: <absolute host-owned preset bindings file>
-sessionsPath: <absolute host-owned session bindings file>
-host: dsh
-```
+- `contracts/` — P0/P1 contracts loaded at session start;
+- `entries/` — durable entries with generated `index.json`;
+- `workspace/` — free-form files, not indexed;
+- `tombstones/` — deletion ledger.
 
-Both paths are host-owned. They are never tool parameters and must not be provided by a model.
+The plugin exposes memory tools, DSH preset/session binding, repository initialization
+from the bundled template, and optional verified backups.
 
-## Build
+## Settings
 
-From the repository root:
+`Settings -> AgentMemory` has two tabs:
 
-```sh
-node node_modules/typescript/bin/tsc -p adapters/dsh/tsconfig.json
-```
+- `创建 / Agent` — create a new repository from the bundled template;
+- `备份` — configure automatic/manual backups for all bound repositories.
 
-The package entry is then `lib/adapters/dsh/index.js`.
+## Install
 
-## Tools
+This package is a DSH bundle. Install it with the plugin manager, then configure the
+host-owned preset/session binding paths.
 
-- `memory_context`
-- `memory_add`
-- `memory_search`
-- `memory_read`
-- `memory_archive`
-- `memory_supersede`
+## Backups
 
-All tools resolve the Agent only from `exec.agent.id`. Missing or unbound sessions fail closed.
+Backups are disabled by default. When enabled, every unique bound repository is
+archived separately, verified before the previous archive is pruned, and the archive
+format excludes `workspace/` only from Export, not from Backup.
