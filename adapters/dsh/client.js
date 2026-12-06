@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/agentmemory',
   factory(require) {
     const React = require('react');
@@ -41,6 +41,7 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState('');
       const [manualStatus, setManualStatus] = React.useState('');
       const [manualPending, setManualPending] = React.useState(false);
+      const [tab, setTab] = React.useState('init');
 
       React.useEffect(() => {
         const next = (form && form.state && form.state.value && form.state.value.backup) || {};
@@ -154,6 +155,22 @@ window.__ModuleLoader__.load({
           background: 'var(--dsw-alias-bg-secondary, #171717)',
         },
       },
+        h('div', { style: { display: 'flex', gap: '8px', marginBottom: '16px' } },
+          ['init', 'backup'].map((item) => h('button', {
+            key: item,
+            type: 'button',
+            onClick: () => setTab(item),
+            style: {
+              padding: '7px 14px',
+              borderRadius: '8px',
+              border: '1px solid ' + (tab === item ? 'var(--dsw-alias-accent, #4d7cff)' : 'var(--dsw-alias-border, #444)'),
+              background: tab === item ? 'var(--dsw-alias-accent, #4d7cff)' : 'transparent',
+              color: tab === item ? '#fff' : 'var(--dsw-alias-text-secondary, #999)',
+              cursor: 'pointer',
+            },
+          }, item === 'init' ? '创建 / Agent' : '备份')),
+        ),
+        h('div', { style: { display: tab === 'init' ? 'block' : 'none' } },
         h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '创建记忆仓库'),
         field('仓库路径', h('div', { style: { display: 'flex', gap: '8px' } },
           h('input', {
@@ -212,8 +229,9 @@ window.__ModuleLoader__.load({
             style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
           }, initStatus),
         ),
-        h('hr', { style: { border: 0, borderTop: '1px solid var(--dsw-alias-border, #333)', margin: '0 0 16px' } }),
-        h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '自动备份'),
+        ),
+        h('div', { style: { display: tab === 'backup' ? 'block' : 'none' } },
+        h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '备份（所有已绑定仓库）'),
         field('启用自动备份', h('input', {
           type: 'checkbox',
           checked: enabled,
@@ -250,7 +268,7 @@ window.__ModuleLoader__.load({
               cursor: disabled ? 'default' : 'pointer',
             },
           }, '选择…'),
-        ), '必须位于记忆仓库之外。'),
+        ), '所有已绑定仓库都备份到这个目录；必须位于各仓库之外。'),
         field('每日备份时间', h('input', {
           type: 'time',
           value: dailyAt,
@@ -309,6 +327,7 @@ window.__ModuleLoader__.load({
           h('span', {
             style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
           }, status),
+        ),
         ),
       );
     }

@@ -88,6 +88,15 @@ function scheduleRepoInit(ctx, config, templateDir) {
         setInterval(check, 1000).unref?.();
     }
 }
+function uniqueBackupTargets(host) {
+    const seen = new Map();
+    for (const binding of Object.values(host.bindings)) {
+        if (!seen.has(binding.repo_root)) {
+            seen.set(binding.repo_root, { agent_id: binding.agent_id, repo_root: binding.repo_root });
+        }
+    }
+    return [...seen.values()].sort((left, right) => left.agent_id.localeCompare(right.agent_id));
+}
 function scheduleBackups(ctx, config) {
     const backupRef = config.backup;
     const backup = backupRef !== undefined && typeof backupRef.get === 'function'
@@ -102,15 +111,23 @@ function scheduleBackups(ctx, config) {
     const run = () => {
         try {
             const host = loadHostBindings(config.presetBindingsPath);
-            const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
-            if (primary === undefined)
-                throw new Error('no preset binding for the primary Agent');
-            runRepoBackup({
-                repoRoot: primary.repo_root,
-                outDir: backup.outDir,
-                keep: backup.keep ?? 0,
-                ifDueHours: backup.maxIntervalHours ?? 24,
-            });
+            const targets = uniqueBackupTargets(host);
+            if (targets.length === 0)
+                throw new Error('no preset binding for any Agent');
+            for (const target of targets) {
+                try {
+                    runRepoBackup({
+                        repoRoot: target.repo_root,
+                        outDir: backup.outDir,
+                        prefix: target.agent_id,
+                        keep: backup.keep ?? 0,
+                        ifDueHours: backup.maxIntervalHours ?? 24,
+                    });
+                }
+                catch (error) {
+                    console.error(`agentmemory: scheduled backup failed for ${target.agent_id}:`, error instanceof Error ? error.message : String(error));
+                }
+            }
         }
         catch (error) {
             console.error('agentmemory: scheduled backup failed:', error instanceof Error ? error.message : String(error));
@@ -207,15 +224,23 @@ function scheduleManualBackup(ctx, config) {
         const outDir = current.outDir;
         try {
             const host = loadHostBindings(config.presetBindingsPath);
-            const primary = Object.values(host.bindings).find((binding) => binding.agent_id === host.primary_agent_id);
-            if (primary === undefined)
-                throw new Error('no preset binding for the primary Agent');
-            runRepoBackup({
-                repoRoot: primary.repo_root,
-                outDir,
-                keep: current.keep ?? 0,
-                ifDueHours: 0,
-            });
+            const targets = uniqueBackupTargets(host);
+            if (targets.length === 0)
+                throw new Error('no preset binding for any Agent');
+            for (const target of targets) {
+                try {
+                    runRepoBackup({
+                        repoRoot: target.repo_root,
+                        outDir,
+                        prefix: target.agent_id,
+                        keep: current.keep ?? 0,
+                        ifDueHours: 0,
+                    });
+                }
+                catch (error) {
+                    console.error(`agentmemory: manual backup failed for ${target.agent_id}:`, error instanceof Error ? error.message : String(error));
+                }
+            }
         }
         catch (error) {
             console.error('agentmemory: manual backup failed:', error instanceof Error ? error.message : String(error));
