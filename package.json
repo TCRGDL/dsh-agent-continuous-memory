@@ -1,13 +1,13 @@
 {
   "name": "agent-continuous-memory",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.28.5",
   "exports": {
     ".": "./src/index.ts"
   },
-  "description": "Local-first per-agent continuous memory system. Prototype covering plan stage 0 + first MVP slice.",
+  "description": "Local-first per-Agent continuous memory for DeepSeek Harness.",
   "engines": {
     "node": ">=22.18.0"
   },
