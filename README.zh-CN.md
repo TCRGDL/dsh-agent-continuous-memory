@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的本地优先、用户自有的 Agent 连续性记忆系统。
+面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的本地优先、用户自有的 Agent 连续性记忆系统。简单让 agent 保留与用户长期相处的模式与记忆，以期待未来更强力且更省上下文的记忆插件。
 
 一个 Agent 对应一个 Markdown 记忆仓库。模型版本和供应商可以变化，但 Agent 的身份与历史保存在用户本机的独立仓库里。
 
