@@ -16,10 +16,10 @@ function arg(name: string): string | undefined {
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-const packageName = arg('name') ?? 'agentmemory-dsh';
+const packageName = arg('name') ?? 'dsh-agent-continuous-memory';
 const version = arg('version') ?? '0.1.0';
 const license = arg('license') ?? 'UNLICENSED';
-const out = resolve(arg('out') ?? join('dist', 'agentmemory-dsh'));
+const out = resolve(arg('out') ?? join('dist', packageName.replace(/^@/, '').replace(/\//g, '-')));
 const root = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
 if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(packageName)) {

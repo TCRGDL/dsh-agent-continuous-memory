@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Stage 1a per-Agent memory tools for DeepSeek Harness",
+  "description": "Local-first per-Agent continuous memory for DeepSeek Harness",
   "exports": {
     ".": "./lib/adapters/dsh/index.js",
     "./client": "./client.js"
