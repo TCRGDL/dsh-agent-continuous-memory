@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+﻿import { randomBytes } from 'node:crypto';
 import { lstatSync, readdirSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { assertAgentId } from '../core/access-policy.ts';
@@ -189,6 +189,7 @@ export function initMemoryRepo(root: string, agentId: string, options: InitRepoO
   ensureSafeSubdir(absolute, ['entries', 'agent'], true);
   ensureSafeSubdir(absolute, ['entries', 'project'], true);
   ensureSafeSubdir(absolute, ['tombstones'], true);
+  ensureSafeSubdir(absolute, ['workspace'], true);
   writeExclusive(repoPaths(absolute).strongRules, STRONG_RULES_TEMPLATE);
   writeExclusive(repoPaths(absolute).handbook, HANDBOOK_TEMPLATE);
   writeFileAtomic(absolute, 'repo.json', JSON.stringify(record, null, 2) + '\n');

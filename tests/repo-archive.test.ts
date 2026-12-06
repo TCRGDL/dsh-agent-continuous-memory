@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -95,6 +95,25 @@ describe('repository backup and export', () => {
     bytes[marker] = 0x42;
     writeFileSync(backup, bytes);
     assert.throws(() => restoreRepoBackup(backup, join(base, 'from-bad'), NOW), { name: 'IntegrityError' });
+  });
+
+  test('backup carries workspace files and export does not', () => {
+    const root = repo();
+    mkdirSync(join(root, 'workspace', 'skills'), { recursive: true });
+    writeFileSync(join(root, 'workspace', 'skills', 'lesson.md'), 'workspace lesson');
+    const base = temp();
+    const backup = join(base, 'backup.zip');
+    const exported = join(base, 'export.zip');
+    createRepoArchive('backup', root, backup, NOW);
+    assert.equal(verifyRepoArchive(backup).valid, true);
+    const names = listZipEntries(readFileSync(backup));
+    assert.equal(names.includes('workspace/skills/lesson.md'), true);
+    const restored = join(base, 'restored');
+    restoreRepoBackup(backup, restored, NOW);
+    assert.equal(readFileSync(join(restored, 'workspace', 'skills', 'lesson.md'), 'utf8'), 'workspace lesson');
+    createRepoArchive('export', root, exported, NOW);
+    assert.equal(verifyRepoArchive(exported).valid, true);
+    assert.equal(listZipEntries(readFileSync(exported)).some((name) => name.startsWith('workspace/')), false);
   });
 
   test('verify detects tampered bytes', () => {

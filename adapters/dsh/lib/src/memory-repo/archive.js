@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'node:path';
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { assertAgentId } from "../core/access-policy.js";
 import { IntegrityError, NotFoundError, ValidationError } from "../core/errors.js";
 import { withFileLock } from "../core/file-lock.js";
@@ -42,6 +42,8 @@ function allowedPath(kind, path) {
         return true;
     if (path === 'contracts/strong-rules.md' || path === 'contracts/handbook.md')
         return true;
+    if (path.startsWith('workspace/'))
+        return true;
     return (path.startsWith('entries/') && path.endsWith('.md')) || tombstone;
 }
 function fileEntry(root, relativePath) {
@@ -69,6 +71,25 @@ function collectFiles(root, kind) {
     }
     for (const entry of scanEntries(root)) {
         add(entry.path);
+    }
+    if (kind === 'backup') {
+        const walk = (absolute, prefix) => {
+            for (const name of readdirSync(absolute).sort()) {
+                if (name.startsWith('.'))
+                    continue;
+                const child = join(absolute, name);
+                const stat = lstatSync(child);
+                if (stat.isSymbolicLink())
+                    throw new IntegrityError('workspace contains a symlink: ' + child);
+                if (stat.isDirectory())
+                    walk(child, prefix + name + '/');
+                else if (stat.isFile())
+                    add(prefix + name);
+            }
+        };
+        const workspace = ensureSafeSubdir(root, ['workspace'], false);
+        if (workspace !== null)
+            walk(workspace, 'workspace/');
     }
     for (const tombstone of readTombstones(root)) {
         const relative = `tombstones/${tombstone.id}.json`;
@@ -566,7 +587,7 @@ export function restoreRepoBackup(path, targetRoot, when = new Date()) {
             writeOne(`tombstones/${record.id}.json`, Buffer.from(JSON.stringify(record, null, 2) + '\n', 'utf8'));
         }
         // Structural directories that a ZIP cannot represent.
-        for (const dir of [['entries', 'agent'], ['entries', 'project'], ['tombstones']]) {
+        for (const dir of [['entries', 'agent'], ['entries', 'project'], ['tombstones'], ['workspace']]) {
             if (ensureSafeSubdir(staging, dir, true) === null) {
                 throw new IntegrityError(`could not create restored ${dir.join('/')}`);
             }

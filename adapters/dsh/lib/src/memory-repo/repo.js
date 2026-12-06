@@ -135,6 +135,7 @@ export function initMemoryRepo(root, agentId, options = {}) {
     ensureSafeSubdir(absolute, ['entries', 'agent'], true);
     ensureSafeSubdir(absolute, ['entries', 'project'], true);
     ensureSafeSubdir(absolute, ['tombstones'], true);
+    ensureSafeSubdir(absolute, ['workspace'], true);
     writeExclusive(repoPaths(absolute).strongRules, STRONG_RULES_TEMPLATE);
     writeExclusive(repoPaths(absolute).handbook, HANDBOOK_TEMPLATE);
     writeFileAtomic(absolute, 'repo.json', JSON.stringify(record, null, 2) + '\n');

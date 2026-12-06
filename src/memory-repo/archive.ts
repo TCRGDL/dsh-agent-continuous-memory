@@ -1,5 +1,5 @@
 import { basename, dirname, join } from 'node:path';
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { assertAgentId } from '../core/access-policy.ts';
 import { IntegrityError, NotFoundError, ValidationError } from '../core/errors.ts';
 import { withFileLock } from '../core/file-lock.ts';
@@ -72,6 +72,7 @@ function allowedPath(kind: RepoArchiveKind, path: string): boolean {
   }
   if (path === 'repo.json') return true;
   if (path === 'contracts/strong-rules.md' || path === 'contracts/handbook.md') return true;
+  if (path.startsWith('workspace/')) return true;
   return (path.startsWith('entries/') && path.endsWith('.md')) || tombstone;
 }
 
@@ -105,6 +106,20 @@ function collectFiles(
   }
   for (const entry of scanEntries(root)) {
     add(entry.path);
+  }
+  if (kind === 'backup') {
+    const walk = (absolute: string, prefix: string): void => {
+      for (const name of readdirSync(absolute).sort()) {
+        if (name.startsWith('.')) continue;
+        const child = join(absolute, name);
+        const stat = lstatSync(child);
+        if (stat.isSymbolicLink()) throw new IntegrityError('workspace contains a symlink: ' + child);
+        if (stat.isDirectory()) walk(child, prefix + name + '/');
+        else if (stat.isFile()) add(prefix + name);
+      }
+    };
+    const workspace = ensureSafeSubdir(root, ['workspace'], false);
+    if (workspace !== null) walk(workspace, 'workspace/');
   }
   for (const tombstone of readTombstones(root)) {
     const relative = `tombstones/${tombstone.id}.json`;
@@ -594,7 +609,7 @@ export function restoreRepoBackup(
       writeOne(`tombstones/${record.id}.json`, Buffer.from(JSON.stringify(record, null, 2) + '\n', 'utf8'));
     }
     // Structural directories that a ZIP cannot represent.
-    for (const dir of [['entries', 'agent'], ['entries', 'project'], ['tombstones']]) {
+    for (const dir of [['entries', 'agent'], ['entries', 'project'], ['tombstones'], ['workspace']]) {
       if (ensureSafeSubdir(staging, dir, true) === null) {
         throw new IntegrityError(`could not create restored ${dir.join('/')}`);
       }
