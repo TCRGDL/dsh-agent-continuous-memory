@@ -19,6 +19,7 @@ function arg(name: string): string | undefined {
 const packageName = arg('name') ?? 'dsh-agent-continuous-memory';
 const version = arg('version') ?? '0.1.0';
 const license = arg('license') ?? 'MIT';
+const repositoryUrl = 'https://github.com/TCRGDL/dsh-agent-continuous-memory';
 const out = resolve(arg('out') ?? join('dist', packageName.replace(/^@/, '').replace(/\//g, '-')));
 const root = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
@@ -61,6 +62,14 @@ const manifest = {
   license,
   engines: {
     dsh: '>=0.2.2-rc.5',
+  },
+  repository: {
+    type: 'git',
+    url: `${repositoryUrl}.git`,
+  },
+  homepage: `${repositoryUrl}#readme`,
+  bugs: {
+    url: `${repositoryUrl}/issues`,
   },
   exports: {
     '.': './lib/adapters/dsh/index.js',
