@@ -21,8 +21,17 @@ from the bundled template, and optional verified backups.
 
 ## Install
 
-This package is a DSH bundle. Install it with the plugin manager, then configure the
-host-owned preset/session binding paths.
+Published on npm as `dsh-agent-continuous-memory`.
+
+```powershell
+dsh plugin --profile <profile> add dsh-agent-continuous-memory
+```
+
+Or install it through the DSH plugin manager. Then configure the host-owned
+preset/session binding paths.
+
+Repository: <https://github.com/TCRGDL/dsh-agent-continuous-memory>  
+Issues: <https://github.com/TCRGDL/dsh-agent-continuous-memory/issues>
 
 ## Backups
 
