@@ -1,5 +1,7 @@
 # dsh-agent-continuous-memory
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 Local-first, user-owned continuous memory for independent AI Agents on
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
