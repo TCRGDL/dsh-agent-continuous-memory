@@ -6,6 +6,10 @@
         sessionsPath: ''
         host: dsh
         autoBind: false
+        init:
+          target: ''
+          agent_id: ''
+          request: ''
         backup:
           enabled: false
           outDir: ''

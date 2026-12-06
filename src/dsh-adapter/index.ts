@@ -6,6 +6,7 @@ import {
   archiveEntry,
   createEntry,
   deleteEntry,
+  initializeRepoFromTemplate,
   readEntry,
   searchEntries,
   supersedeEntry,
@@ -38,6 +39,8 @@ export interface DshAdapterOptions {
   readonly autoBind?: boolean;
   /** Resolve the current DSH preset from host-only context. */
   readonly resolvePresetForSession?: (exec: DshExecutionLike) => string | null;
+  /** Host-owned directory containing the generic repo template. */
+  readonly templateDir?: string;
 }
 
 export interface DshToolDefinition {
@@ -123,6 +126,17 @@ const SUPERSEDE_OUTPUT = outputSchema({
     status: { type: 'string' },
   },
   required: ['old', 'by', 'status'],
+});
+
+const INIT_OUTPUT = outputSchema({
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    repo_root: { type: 'string' },
+    agent_id: { type: 'string' },
+    files: { type: 'integer' },
+  },
+  required: ['repo_root', 'agent_id', 'files'],
 });
 
 function objectSchema(
@@ -240,6 +254,36 @@ function addInput(args: Record<string, unknown>): CreateEntryInput {
 /** Plain tool definitions; a DSH Host entry can pass these to `ctx.tools.register`. */
 export function createMemoryTools(options: DshAdapterOptions): DshToolDefinition[] {
   return [
+    {
+      name: 'memory_repo_init',
+      description:
+        'Create a new Agent memory repository from the bundled template. The target must be absent or empty; an existing repository is never overwritten. Does not bind the current session.',
+      parameters: objectSchema(
+        {
+          target_path: { type: 'string' },
+          agent_id: { type: 'string' },
+        },
+        ['target_path', 'agent_id'],
+      ),
+      output: INIT_OUTPUT,
+      execute(args) {
+        if (options.templateDir === undefined || options.templateDir.trim() === '') {
+          throw new ValidationError('memory_repo_init is unavailable: templateDir is not configured');
+        }
+        const input = asRecord(args);
+        const target = requiredString(input, 'target_path');
+        const result = initializeRepoFromTemplate(
+          options.templateDir,
+          target,
+          requiredString(input, 'agent_id'),
+        );
+        return {
+          repo_root: target,
+          agent_id: result.record.agent_id,
+          files: result.files,
+        };
+      },
+    },
     {
       name: 'memory_context',
       description:

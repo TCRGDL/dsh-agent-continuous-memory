@@ -1,0 +1,8 @@
+{
+  "format": "agentmemory-repo",
+  "format_version": 1,
+  "agent_id": "<agent_id>",
+  "template_version": "1.0",
+  "created_at": "<created_at ISO 8601>",
+  "death_epoch": 0
+}

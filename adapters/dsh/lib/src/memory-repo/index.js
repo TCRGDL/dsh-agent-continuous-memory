@@ -4,3 +4,4 @@ export { loadRepoContracts } from "./contracts.js";
 export { createRepoArchive, REPO_ARCHIVE_LIMITS, REPO_ARCHIVE_VERSION, REPO_BACKUP_FORMAT, REPO_EXPORT_FORMAT, restoreRepoBackup, verifyRepoArchive, } from "./archive.js";
 export { archiveEntry, checkRepo, createEntry, deleteEntry, gcTombstonedEntries, initMemoryRepo, loadRepo, readEntry, readIndex, rebuildIndex, repoPaths, scanEntries, searchEntries, supersedeEntry, updateEntry, } from "./repo.js";
 export { compactTombstones, parseTombstone, parseTombstoneLedger, readTombstones, TOMBSTONE_FORMAT, TOMBSTONE_LEDGER, TOMBSTONE_VERSION, writeTombstoneLedger, } from "./tombstones.js";
+export { initializeRepoFromTemplate } from "./template.js";

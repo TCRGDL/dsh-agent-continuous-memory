@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/agentmemory',
   factory(require) {
     const React = require('react');
@@ -29,6 +29,10 @@
       const listDirectory = props.listDirectory;
       const value = (form && form.state && form.state.value) || {};
       const backup = value.backup || {};
+      const init = value.init || {};
+      const [initTarget, setInitTarget] = React.useState(init.target || '');
+      const [initAgentId, setInitAgentId] = React.useState(init.agent_id || '');
+      const [initStatus, setInitStatus] = React.useState('');
       const [enabled, setEnabled] = React.useState(backup.enabled === true);
       const [outDir, setOutDir] = React.useState(backup.outDir || '');
       const [keep, setKeep] = React.useState(String(backup.keep ?? 0));
@@ -45,6 +49,12 @@
         setKeep(String(next.keep ?? 0));
         setMaxIntervalHours(String(next.maxIntervalHours ?? 24));
         setDailyAt(next.dailyAt || '03:00');
+      }, [form && form.state && form.state.revision]);
+
+      React.useEffect(() => {
+        const next = (form && form.state && form.state.value && form.state.value.init) || {};
+        setInitTarget(next.target || '');
+        setInitAgentId(next.agent_id || '');
       }, [form && form.state && form.state.revision]);
 
       if (props.view === 'summary') {
@@ -66,8 +76,26 @@
         background: 'var(--dsw-alias-bg-secondary, #1b1b1b)',
         color: 'var(--dsw-alias-text-primary, #e6e6e6)',
       };
-      const manualBackup = async () => {
-        if (!enabled) return;
+      const createRepo = async () => {
+        if (disabled) return;
+        if (initTarget.trim() === '' || initAgentId.trim() === '') {
+          setInitStatus('请填写仓库路径和 Agent ID');
+          return;
+        }
+        setInitStatus('提交中…');
+        try {
+          const accepted = await form.mutate([
+            { op: 'set', path: ['init', 'target'], value: initTarget.trim() },
+            { op: 'set', path: ['init', 'agent_id'], value: initAgentId.trim() },
+            { op: 'set', path: ['init', 'request'], value: String(Date.now()) },
+          ]);
+          setInitStatus(accepted ? '已请求创建，请检查目标目录' : '创建请求被拒绝');
+        } catch (error) {
+          setInitStatus(error && error.message ? error.message : '创建请求失败');
+        }
+      };
+
+      const manualBackup = async () => {        if (!enabled) return;
         const saved = await save(false);
         if (!saved) return;
         const token = String(Date.now());
@@ -126,6 +154,65 @@
           background: 'var(--dsw-alias-bg-secondary, #171717)',
         },
       },
+        h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '创建记忆仓库'),
+        field('仓库路径', h('div', { style: { display: 'flex', gap: '8px' } },
+          h('input', {
+            type: 'text',
+            value: initTarget,
+            disabled: disabled,
+            placeholder: 'C:\\Users\\<you>\\AgentMemory\\<agent_id>',
+            style: inputStyle,
+            onChange: (event) => setInitTarget(event.target.value),
+          }),
+          pickDirectory === undefined ? null : h('button', {
+            type: 'button',
+            disabled: disabled,
+            onClick: async () => {
+              try {
+                const picked = await pickDirectory();
+                if (picked) setInitTarget(picked);
+              } catch (error) {
+                setInitStatus(error && error.message ? error.message : '选择目录失败');
+              }
+            },
+            style: {
+              flex: '0 0 auto',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-border, #444)',
+              background: 'transparent',
+              color: 'var(--dsw-alias-text-primary, #e6e6e6)',
+              cursor: disabled ? 'default' : 'pointer',
+            },
+          }, '选择…'),
+        ), '目标必须不存在或为空；不会覆盖已有仓库。'),
+        field('Agent ID', h('input', {
+          type: 'text',
+          value: initAgentId,
+          disabled: disabled,
+          placeholder: 'feiyu',
+          style: inputStyle,
+          onChange: (event) => setInitAgentId(event.target.value),
+        }), '只允许小写字母、数字、下划线或短横线。'),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '18px' } },
+          h('button', {
+            type: 'button',
+            disabled: disabled,
+            onClick: createRepo,
+            style: {
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid var(--dsw-alias-accent, #4d7cff)',
+              background: 'var(--dsw-alias-accent, #4d7cff)',
+              color: '#fff',
+              cursor: disabled ? 'default' : 'pointer',
+            },
+          }, '创建记忆仓库'),
+          h('span', {
+            style: { color: 'var(--dsw-alias-text-secondary, #999)', fontSize: '12px' },
+          }, initStatus),
+        ),
+        h('hr', { style: { border: 0, borderTop: '1px solid var(--dsw-alias-border, #333)', margin: '0 0 16px' } }),
         h('h3', { style: { margin: '0 0 12px', fontSize: '15px' } }, '自动备份'),
         field('启用自动备份', h('input', {
           type: 'checkbox',

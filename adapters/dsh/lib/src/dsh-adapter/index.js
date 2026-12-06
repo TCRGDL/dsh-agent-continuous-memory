@@ -1,7 +1,7 @@
 import { NotFoundError, ValidationError } from "../core/errors.js";
 import { openSessionContext, renderSessionBootstrap } from "../host/context.js";
 import { bindSession } from "../host/sessions.js";
-import { archiveEntry, createEntry, deleteEntry, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
+import { archiveEntry, createEntry, deleteEntry, initializeRepoFromTemplate, readEntry, searchEntries, supersedeEntry, } from "../memory-repo/index.js";
 import { ENTRY_IMPORTANCES, ENTRY_SCOPES, ENTRY_STATUSES, ENTRY_TYPES } from "../memory-repo/types.js";
 function outputSchema(schema) {
     return {
@@ -68,6 +68,16 @@ const SUPERSEDE_OUTPUT = outputSchema({
         status: { type: 'string' },
     },
     required: ['old', 'by', 'status'],
+});
+const INIT_OUTPUT = outputSchema({
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+        repo_root: { type: 'string' },
+        agent_id: { type: 'string' },
+        files: { type: 'integer' },
+    },
+    required: ['repo_root', 'agent_id', 'files'],
 });
 function objectSchema(properties, required = []) {
     return {
@@ -170,6 +180,28 @@ function addInput(args) {
 /** Plain tool definitions; a DSH Host entry can pass these to `ctx.tools.register`. */
 export function createMemoryTools(options) {
     return [
+        {
+            name: 'memory_repo_init',
+            description: 'Create a new Agent memory repository from the bundled template. The target must be absent or empty; an existing repository is never overwritten. Does not bind the current session.',
+            parameters: objectSchema({
+                target_path: { type: 'string' },
+                agent_id: { type: 'string' },
+            }, ['target_path', 'agent_id']),
+            output: INIT_OUTPUT,
+            execute(args) {
+                if (options.templateDir === undefined || options.templateDir.trim() === '') {
+                    throw new ValidationError('memory_repo_init is unavailable: templateDir is not configured');
+                }
+                const input = asRecord(args);
+                const target = requiredString(input, 'target_path');
+                const result = initializeRepoFromTemplate(options.templateDir, target, requiredString(input, 'agent_id'));
+                return {
+                    repo_root: target,
+                    agent_id: result.record.agent_id,
+                    files: result.files,
+                };
+            },
+        },
         {
             name: 'memory_context',
             description: 'Load this Agent session\'s P0/P1 memory contracts. Does not load the entry index.',

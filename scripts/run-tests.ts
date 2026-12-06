@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Single-process test entry point.
  *
  * `node --test tests/` is the normal way to run this suite, but some restricted
@@ -68,3 +68,4 @@ import '../tests/host-bindings.test.ts';
 import '../tests/memory-repo-cli.test.ts';
 import '../tests/host-sessions.test.ts';
 import '../tests/dsh-adapter.test.ts';
+import '../tests/memory-template.test.ts';

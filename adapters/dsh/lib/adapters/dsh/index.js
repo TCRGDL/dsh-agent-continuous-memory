@@ -1,8 +1,11 @@
 import { registerMemoryTools } from "../../src/dsh-adapter/register.js";
 import { loadHostBindings } from "../../src/host/bindings.js";
 import { runRepoBackup } from "../../src/memory-repo/backup-runner.js";
+import { initializeRepoFromTemplate } from "../../src/memory-repo/template.js";
 import { checkRepo } from "../../src/memory-repo/repo.js";
 import { Config } from "./schema.js";
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 export { Config };
 export const name = 'agentmemory';
 /** DSH tools service and host preset projection. */
@@ -14,7 +17,9 @@ export function apply(ctx, config) {
     if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
         throw new Error('agentmemory: sessionsPath is required');
     }
+    const templateDir = join(dirname(fileURLToPath(import.meta.url)), 'templates', 'repo');
     scheduleStartupCheck(ctx, config);
+    scheduleRepoInit(ctx, config, templateDir);
     scheduleBackups(ctx, config);
     scheduleManualBackup(ctx, config);
     registerMemoryTools(ctx, {
@@ -22,6 +27,7 @@ export function apply(ctx, config) {
         sessionsPath: config.sessionsPath,
         host: config.host ?? 'dsh',
         autoBind: config.autoBind === true,
+        templateDir,
         resolvePresetForSession: (exec) => {
             const session = exec.agent?.session;
             if (session === undefined)
@@ -43,6 +49,44 @@ function dailyDelay(at, now = new Date()) {
     if (next.getTime() <= now.getTime())
         next.setDate(next.getDate() + 1);
     return next.getTime() - now.getTime();
+}
+function scheduleRepoInit(ctx, config, templateDir) {
+    const ref = config.init;
+    if (ref === undefined)
+        return;
+    const read = () => typeof ref.get === 'function'
+        ? ref.get()
+        : ref;
+    let seen = read()?.request ?? '';
+    const check = () => {
+        const current = read();
+        const request = current?.request ?? '';
+        if (request === '' || request === seen)
+            return;
+        seen = request;
+        const target = current?.target ?? '';
+        const agentId = current?.agent_id ?? '';
+        if (target.trim() === '' || agentId.trim() === '') {
+            console.error('agentmemory: repository init requested without target or agent_id');
+            return;
+        }
+        try {
+            initializeRepoFromTemplate(templateDir, target, agentId);
+        }
+        catch (error) {
+            console.error('agentmemory: repository init failed:', error instanceof Error ? error.message : String(error));
+        }
+    };
+    if (ctx.effect !== undefined) {
+        ctx.effect(() => {
+            const timer = setInterval(check, 1000);
+            timer.unref?.();
+            return () => clearInterval(timer);
+        }, 'agentmemory: repository init request');
+    }
+    else {
+        setInterval(check, 1000).unref?.();
+    }
 }
 function scheduleBackups(ctx, config) {
     const backupRef = config.backup;

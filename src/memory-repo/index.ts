@@ -71,3 +71,5 @@ export {
 } from './tombstones.ts';
 export type { TombstoneRecord } from './tombstones.ts';
 export type { EntrySearchQuery, InitRepoOptions, RepoCheckReport } from './repo.ts';
+export { initializeRepoFromTemplate } from './template.ts';
+export type { InitializeFromTemplateResult } from './template.ts';

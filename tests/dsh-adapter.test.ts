@@ -58,10 +58,16 @@ describe('DSH adapter tool boundary', () => {
       sessionsPath: s.sessionsPath,
     });
     assert.equal(tools.some((candidate) => candidate.name === 'memory_context'), true);
-    const schema = JSON.stringify(tools.map((candidate) => candidate.parameters));
+    const schema = JSON.stringify(
+      tools.filter((candidate) => candidate.name !== 'memory_repo_init')
+        .map((candidate) => candidate.parameters),
+    );
     for (const forbidden of ['session_id', 'sessionId', 'agent_id', 'bindings', 'sessions', 'repo_root']) {
       assert.equal(schema.includes(forbidden), false, forbidden);
     }
+    const initSchema = JSON.stringify(tool(tools, 'memory_repo_init').parameters);
+    assert.match(initSchema, /target_path/);
+    assert.match(initSchema, /agent_id/);
 
     const exec = { agent: { id: 's-feiyu' } };
     const context = await tool(tools, 'memory_context').execute({}, exec) as { text: string };

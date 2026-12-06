@@ -1,8 +1,11 @@
 import { registerMemoryTools } from '../../src/dsh-adapter/register.ts';
 import { loadHostBindings } from '../../src/host/bindings.ts';
 import { runRepoBackup } from '../../src/memory-repo/backup-runner.ts';
+import { initializeRepoFromTemplate } from '../../src/memory-repo/template.ts';
 import { checkRepo } from '../../src/memory-repo/repo.ts';
 import { Config } from './schema.ts';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export { Config };
 
@@ -20,8 +23,16 @@ export interface AgentMemoryConfig {
   host?: string;
   /** Bind a new session from its user-selected DSH preset. */
   autoBind?: boolean;
+  /** Settings-page repository initialization request. */
+  init?: InitConfig | { get(): InitConfig };
   /** Optional host-owned backup schedule. */
   backup?: BackupConfig | { get(): BackupConfig };
+}
+
+export interface InitConfig {
+  target?: string;
+  agent_id?: string;
+  request?: string;
 }
 
 export interface BackupConfig {
@@ -57,7 +68,9 @@ export function apply(ctx: HostContextLike, config: AgentMemoryConfig): void {
   if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
     throw new Error('agentmemory: sessionsPath is required');
   }
+  const templateDir = join(dirname(fileURLToPath(import.meta.url)), 'templates', 'repo');
   scheduleStartupCheck(ctx, config);
+  scheduleRepoInit(ctx, config, templateDir);
   scheduleBackups(ctx, config);
   scheduleManualBackup(ctx, config);
   registerMemoryTools(ctx, {
@@ -65,6 +78,7 @@ export function apply(ctx: HostContextLike, config: AgentMemoryConfig): void {
     sessionsPath: config.sessionsPath,
     host: config.host ?? 'dsh',
     autoBind: config.autoBind === true,
+    templateDir,
     resolvePresetForSession: (exec) => {
       const session = exec.agent?.session;
       if (session === undefined) return null;
@@ -84,6 +98,46 @@ function dailyDelay(at: string, now = new Date()): number | null {
   next.setHours(hour, minute, 0, 0);
   if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
   return next.getTime() - now.getTime();
+}
+
+function scheduleRepoInit(
+  ctx: HostContextLike,
+  config: AgentMemoryConfig,
+  templateDir: string,
+): void {
+  const ref = config.init;
+  if (ref === undefined) return;
+  const read = (): InitConfig | undefined =>
+    typeof (ref as { get?: unknown }).get === 'function'
+      ? (ref as { get(): InitConfig }).get()
+      : ref as InitConfig;
+  let seen = read()?.request ?? '';
+  const check = (): void => {
+    const current = read();
+    const request = current?.request ?? '';
+    if (request === '' || request === seen) return;
+    seen = request;
+    const target = current?.target ?? '';
+    const agentId = current?.agent_id ?? '';
+    if (target.trim() === '' || agentId.trim() === '') {
+      console.error('agentmemory: repository init requested without target or agent_id');
+      return;
+    }
+    try {
+      initializeRepoFromTemplate(templateDir, target, agentId);
+    } catch (error) {
+      console.error('agentmemory: repository init failed:', error instanceof Error ? error.message : String(error));
+    }
+  };
+  if (ctx.effect !== undefined) {
+    ctx.effect(() => {
+      const timer = setInterval(check, 1000);
+      timer.unref?.();
+      return () => clearInterval(timer);
+    }, 'agentmemory: repository init request');
+  } else {
+    setInterval(check, 1000).unref?.();
+  }
 }
 
 function scheduleBackups(ctx: HostContextLike, config: AgentMemoryConfig): void {
