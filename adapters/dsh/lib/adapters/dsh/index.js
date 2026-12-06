@@ -8,16 +8,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 export { Config };
 export const name = 'agentmemory';
-/** DSH tools service and host preset projection. */
-export const inject = ['tools', 'agentPresets'];
+/** DSH tools service; preset projection is optional for non-desktop profiles. */
+export const inject = ['tools'];
 export function apply(ctx, config) {
     if (typeof config.presetBindingsPath !== 'string' || config.presetBindingsPath.trim() === '') {
-        throw new Error('agentmemory: presetBindingsPath is required');
+        console.error('agentmemory: disabled until presetBindingsPath is configured');
+        return;
     }
     if (typeof config.sessionsPath !== 'string' || config.sessionsPath.trim() === '') {
-        throw new Error('agentmemory: sessionsPath is required');
+        console.error('agentmemory: disabled until sessionsPath is configured');
+        return;
     }
     const templateDir = join(dirname(fileURLToPath(import.meta.url)), 'templates', 'repo');
+    const agentPresets = ctx.agentPresets ?? ctx.get?.('agentPresets');
     scheduleStartupCheck(ctx, config);
     scheduleRepoInit(ctx, config, templateDir);
     scheduleBackups(ctx, config);
@@ -29,10 +32,12 @@ export function apply(ctx, config) {
         autoBind: config.autoBind === true,
         templateDir,
         resolvePresetForSession: (exec) => {
+            if (agentPresets === undefined)
+                return null;
             const session = exec.agent?.session;
             if (session === undefined)
                 return null;
-            return ctx.agentPresets.presetForSession(session);
+            return agentPresets.presetForSession(session);
         },
     });
 }
