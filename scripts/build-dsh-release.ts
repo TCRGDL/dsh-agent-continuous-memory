@@ -18,7 +18,7 @@ function arg(name: string): string | undefined {
 
 const packageName = arg('name') ?? 'dsh-agent-continuous-memory';
 const version = arg('version') ?? '0.1.0';
-const license = arg('license') ?? 'UNLICENSED';
+const license = arg('license') ?? 'MIT';
 const out = resolve(arg('out') ?? join('dist', packageName.replace(/^@/, '').replace(/\//g, '-')));
 const root = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
@@ -47,6 +47,7 @@ cpSync(join(root, 'adapters/dsh/templates'), join(out, 'templates'), { recursive
 cpSync(join(root, 'adapters/dsh/client.js'), join(out, 'client.js'));
 cpSync(join(root, 'adapters/dsh/cordis.patch.yml'), join(out, 'cordis.patch.yml'));
 cpSync(join(root, 'adapters/dsh/README.md'), join(out, 'README.md'));
+cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'));
 
 const template = JSON.parse(readFileSync(join(root, 'adapters/dsh/package.json'), 'utf8')) as {
   description?: string;
@@ -58,6 +59,9 @@ const manifest = {
   type: 'module',
   description: template.description ?? 'Local-first per-Agent memory for DeepSeek Harness',
   license,
+  engines: {
+    dsh: '>=0.2.2-rc.5',
+  },
   exports: {
     '.': './lib/adapters/dsh/index.js',
     './client': './client.js',
@@ -68,6 +72,7 @@ const manifest = {
     'cordis.patch.yml',
     'templates',
     'README.md',
+    'LICENSE',
   ],
   dependencies: {
     '@deepseek-ai/schemastery': '3.18.4',
